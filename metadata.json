@@ -1,0 +1,6 @@
+{
+  "name": "Tiny Island",
+  "description": "A calming low-poly 3D sandbox where you shape a peaceful floating island with trees, flowers, ponds, cottages, and lanterns.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

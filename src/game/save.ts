@@ -1,0 +1,486 @@
+import { BuildingRecord } from './buildings';
+import { GameMode, MonthlyBudgetRecord, TaxRates } from './cityModel';
+import {
+  DEFAULT_TAX_RATES,
+  GRID_SIZE,
+  HEIGHT_QUANT_SCALE,
+  MAX_BUILDINGS,
+  MAX_FACILITIES,
+  MAX_HEIGHT,
+  MIN_HEIGHT,
+  MilestoneId,
+  SAVE_STORAGE_KEY,
+  SAVE_VERSION,
+  SIM_DAYS_PER_MONTH,
+  STARTING_TREASURY,
+  TOTAL_CELLS,
+} from './constants';
+import {
+  FACILITY_DEFS,
+  FacilityRecord,
+  FacilityType,
+  VALID_FACILITY_TYPES,
+} from './facilities';
+import { ROAD_HIGHWAY } from './roads';
+import { SimSpeed, SimState, createInitialSimState } from './sim';
+import { TerrainState, cellIndex, generateTerrain, isValidCell } from './terrain';
+import { ZONE_IND, ZONE_RES_LOW } from './zones';
+
+export interface CityWorldData {
+  terrain: TerrainState;
+  roads: Uint8Array;
+  zones: Uint8Array;
+  buildings: BuildingRecord[];
+  facilities: FacilityRecord[];
+  treasury: number;
+  nextBuildingId: number;
+  nextFacilityId: number;
+  sim: SimState;
+  muted: boolean;
+  volume: number;
+}
+
+export interface SerializedFacilityRow {
+  id: number;
+  type: FacilityType;
+  gx: number;
+  gz: number;
+  yaw: number;
+  active: boolean;
+}
+
+export interface CompactCitySave {
+  version: number;
+  seed: string;
+  treasury: number;
+  nextBuildingId: number;
+  nextFacilityId: number;
+  simYear: number;
+  simMonth: number;
+  simDay: number;
+  totalDays: number;
+  dayTime: number;
+  speed: SimSpeed;
+  mode: GameMode;
+  sandbox: boolean;
+  negativeMonths: number;
+  taxRates: TaxRates;
+  serviceBudgetPct: number;
+  budgetHistory: MonthlyBudgetRecord[];
+  unlockedMilestones: MilestoneId[];
+  muted: boolean;
+  volume: number;
+  heightsB64: string;
+  roadsB64: string;
+  zonesB64: string;
+  treeGridB64: string;
+  buildings: number[][];
+  facilities: SerializedFacilityRow[];
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  if (typeof Buffer !== 'undefined') {
+    return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64');
+  }
+  let binary = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    const slice = bytes.subarray(i, Math.min(i + chunk, bytes.length));
+    binary += String.fromCharCode(...slice);
+  }
+  return btoa(binary);
+}
+
+function base64ToBytes(b64: string): Uint8Array | null {
+  if (typeof b64 !== 'string' || b64.length === 0) return null;
+  try {
+    if (typeof Buffer !== 'undefined') {
+      if (!/^[A-Za-z0-9+/]+={0,2}$/.test(b64)) return null;
+      const buf = Buffer.from(b64, 'base64');
+      return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+    }
+    const binary = atob(b64);
+    const out = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      out[i] = binary.charCodeAt(i);
+    }
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+export function createNewCityWorld(
+  seed: string,
+  mode: GameMode = 'relaxed',
+  sandbox = false
+): CityWorldData {
+  return {
+    terrain: generateTerrain(seed),
+    roads: new Uint8Array(TOTAL_CELLS),
+    zones: new Uint8Array(TOTAL_CELLS),
+    buildings: [],
+    facilities: [],
+    treasury: STARTING_TREASURY,
+    nextBuildingId: 1,
+    nextFacilityId: 1,
+    sim: createInitialSimState(mode, sandbox),
+    muted: false,
+    volume: 0.45,
+  };
+}
+
+export function serializeCitySave(data: CityWorldData): CompactCitySave {
+  const quantHeights = new Int16Array(TOTAL_CELLS);
+  for (let i = 0; i < TOTAL_CELLS; i++) {
+    const q = Math.round(data.terrain.heights[i] * HEIGHT_QUANT_SCALE);
+    quantHeights[i] = Math.max(-32767, Math.min(32767, q));
+  }
+  const heightBytes = new Uint8Array(quantHeights.buffer, quantHeights.byteOffset, quantHeights.byteLength);
+
+  return {
+    version: SAVE_VERSION,
+    seed: data.terrain.seed,
+    treasury: Math.round(data.treasury),
+    nextBuildingId: data.nextBuildingId,
+    nextFacilityId: data.nextFacilityId,
+    simYear: data.sim.year,
+    simMonth: data.sim.month,
+    simDay: data.sim.day,
+    totalDays: data.sim.totalDays,
+    dayTime: Number(data.sim.dayTime.toFixed(4)),
+    speed: data.sim.speed,
+    mode: data.sim.mode,
+    sandbox: data.sim.sandbox,
+    negativeMonths: data.sim.negativeMonths,
+    taxRates: { ...data.sim.taxRates },
+    serviceBudgetPct: data.sim.serviceBudgetPct,
+    budgetHistory: data.sim.budgetHistory.slice(-12),
+    unlockedMilestones: [...data.sim.unlockedMilestones],
+    muted: data.muted,
+    volume: Number(data.volume.toFixed(3)),
+    heightsB64: bytesToBase64(heightBytes),
+    roadsB64: bytesToBase64(data.roads),
+    zonesB64: bytesToBase64(data.zones),
+    treeGridB64: bytesToBase64(data.terrain.treeGrid),
+    buildings: data.buildings.map((b) => [
+      b.id,
+      b.zoneCode,
+      b.level,
+      b.gx,
+      b.gz,
+      b.footprint,
+      Number(b.yaw.toFixed(3)),
+      Number(b.spawnElapsed.toFixed(2)),
+      b.colorVariant,
+      b.residents,
+      b.jobs,
+      b.happiness,
+      b.landValue,
+      b.hasPower ? 1 : 0,
+      b.hasWater ? 1 : 0,
+      b.unservedTicks,
+      b.abandoned ? 1 : 0,
+    ]),
+    facilities: data.facilities.map((f) => ({
+      id: f.id,
+      type: f.type,
+      gx: f.gx,
+      gz: f.gz,
+      yaw: Number(f.yaw.toFixed(3)),
+      active: f.active,
+    })),
+  };
+}
+
+const VALID_MILESTONE_IDS = new Set<MilestoneId>([
+  'hamlet',
+  'village',
+  'town',
+  'city',
+  'metropolis',
+]);
+
+export function validateAndDecodeCitySave(rawObj: unknown): CityWorldData | null {
+  if (!rawObj || typeof rawObj !== 'object') return null;
+  const raw = rawObj as Partial<CompactCitySave>;
+
+  if (raw.version !== SAVE_VERSION) return null;
+  if (typeof raw.seed !== 'string' || raw.seed.trim().length === 0 || raw.seed.length > 64) {
+    return null;
+  }
+  if (
+    typeof raw.treasury !== 'number' ||
+    !Number.isFinite(raw.treasury) ||
+    raw.treasury < -10_000_000 ||
+    raw.treasury > 100_000_000
+  ) {
+    return null;
+  }
+
+  const heightBytes = base64ToBytes(raw.heightsB64 ?? '');
+  const roadsBytes = base64ToBytes(raw.roadsB64 ?? '');
+  const zonesBytes = base64ToBytes(raw.zonesB64 ?? '');
+  const treeBytes = base64ToBytes(raw.treeGridB64 ?? '');
+
+  if (!heightBytes || !roadsBytes || !zonesBytes || !treeBytes) return null;
+  if (heightBytes.byteLength !== TOTAL_CELLS * 2) return null;
+  if (roadsBytes.length !== TOTAL_CELLS) return null;
+  if (zonesBytes.length !== TOTAL_CELLS) return null;
+  if (treeBytes.length !== TOTAL_CELLS) return null;
+
+  const heights = new Float32Array(TOTAL_CELLS);
+  const view = new DataView(heightBytes.buffer, heightBytes.byteOffset, heightBytes.byteLength);
+  for (let i = 0; i < TOTAL_CELLS; i++) {
+    const h = view.getInt16(i * 2, true) / HEIGHT_QUANT_SCALE;
+    if (!Number.isFinite(h) || h < MIN_HEIGHT - 1 || h > MAX_HEIGHT + 1) return null;
+    heights[i] = h;
+  }
+
+  for (let i = 0; i < TOTAL_CELLS; i++) {
+    if (roadsBytes[i] > ROAD_HIGHWAY) return null;
+    if (zonesBytes[i] > ZONE_IND) return null;
+    if (treeBytes[i] !== 0 && treeBytes[i] !== 1) return null;
+  }
+
+  const baseTerrain = generateTerrain(raw.seed);
+  const trees = baseTerrain.trees.filter((t) => treeBytes[cellIndex(t.gx, t.gz)] === 1);
+
+  if (!Array.isArray(raw.buildings)) return null;
+  const buildings: BuildingRecord[] = [];
+  let maxId = 0;
+
+  for (let i = 0; i < raw.buildings.length && buildings.length < MAX_BUILDINGS; i++) {
+    const row = raw.buildings[i];
+    if (!Array.isArray(row) || row.length < 9) return null;
+    const [
+      id,
+      zoneCode,
+      level,
+      gx,
+      gz,
+      footprint,
+      yaw,
+      spawnElapsed,
+      colorVariant,
+      residents = 0,
+      jobs = 0,
+      happiness = 72,
+      landValue = 35,
+      hasPower = 1,
+      hasWater = 1,
+      unservedTicks = 0,
+      abandoned = 0,
+    ] = row;
+
+    if (
+      !Number.isInteger(id) ||
+      id <= 0 ||
+      !Number.isInteger(zoneCode) ||
+      zoneCode < ZONE_RES_LOW ||
+      zoneCode > ZONE_IND ||
+      (level !== 1 && level !== 2 && level !== 3) ||
+      !isValidCell(gx, gz) ||
+      (footprint !== 1 && footprint !== 2) ||
+      gx + footprint > GRID_SIZE ||
+      gz + footprint > GRID_SIZE ||
+      typeof yaw !== 'number' ||
+      !Number.isFinite(yaw) ||
+      typeof spawnElapsed !== 'number' ||
+      !Number.isFinite(spawnElapsed) ||
+      !Number.isInteger(colorVariant)
+    ) {
+      return null;
+    }
+
+    buildings.push({
+      id,
+      zoneCode,
+      level,
+      gx,
+      gz,
+      footprint,
+      yaw,
+      spawnElapsed: Math.max(0, spawnElapsed),
+      colorVariant: Math.abs(colorVariant) % 4,
+      residents: typeof residents === 'number' && Number.isFinite(residents) ? Math.max(0, Math.round(residents)) : 0,
+      jobs: typeof jobs === 'number' && Number.isFinite(jobs) ? Math.max(0, Math.round(jobs)) : 0,
+      happiness: typeof happiness === 'number' && Number.isFinite(happiness) ? Math.max(0, Math.min(100, Math.round(happiness))) : 72,
+      landValue: typeof landValue === 'number' && Number.isFinite(landValue) ? Math.max(0, Math.min(100, Math.round(landValue))) : 35,
+      hasPower: hasPower !== 0,
+      hasWater: hasWater !== 0,
+      unservedTicks: typeof unservedTicks === 'number' && Number.isFinite(unservedTicks) ? Math.max(0, Math.round(unservedTicks)) : 0,
+      abandoned: abandoned === 1,
+    });
+    if (id > maxId) maxId = id;
+  }
+
+  if (!Array.isArray(raw.facilities)) return null;
+  const facilities: FacilityRecord[] = [];
+  let maxFacId = 0;
+
+  for (let i = 0; i < raw.facilities.length && facilities.length < MAX_FACILITIES; i++) {
+    const row = raw.facilities[i];
+    if (!row || typeof row !== 'object') return null;
+    if (
+      !Number.isInteger(row.id) ||
+      row.id <= 0 ||
+      !VALID_FACILITY_TYPES.includes(row.type as FacilityType) ||
+      !isValidCell(row.gx, row.gz) ||
+      typeof row.yaw !== 'number' ||
+      !Number.isFinite(row.yaw)
+    ) {
+      return null;
+    }
+    const def = FACILITY_DEFS[row.type];
+    if (row.gx + def.footprint > GRID_SIZE || row.gz + def.footprint > GRID_SIZE) {
+      return null;
+    }
+    facilities.push({
+      id: row.id,
+      type: row.type,
+      gx: row.gx,
+      gz: row.gz,
+      footprint: def.footprint,
+      yaw: row.yaw,
+      active: row.active !== false,
+    });
+    if (row.id > maxFacId) maxFacId = row.id;
+  }
+
+  const mode: GameMode = raw.mode === 'classic' ? 'classic' : 'relaxed';
+  const sim = createInitialSimState(mode, Boolean(raw.sandbox));
+
+  if (typeof raw.simYear === 'number' && Number.isInteger(raw.simYear) && raw.simYear >= 1) {
+    sim.year = raw.simYear;
+  }
+  if (
+    typeof raw.simMonth === 'number' &&
+    Number.isInteger(raw.simMonth) &&
+    raw.simMonth >= 1 &&
+    raw.simMonth <= 12
+  ) {
+    sim.month = raw.simMonth;
+  }
+  if (
+    typeof raw.simDay === 'number' &&
+    Number.isInteger(raw.simDay) &&
+    raw.simDay >= 1 &&
+    raw.simDay <= SIM_DAYS_PER_MONTH
+  ) {
+    sim.day = raw.simDay;
+  }
+  if (typeof raw.totalDays === 'number' && Number.isInteger(raw.totalDays) && raw.totalDays >= 1) {
+    sim.totalDays = raw.totalDays;
+  }
+  if (typeof raw.dayTime === 'number' && Number.isFinite(raw.dayTime)) {
+    sim.dayTime = ((raw.dayTime % 1) + 1) % 1;
+  }
+  if (raw.speed === 0 || raw.speed === 1 || raw.speed === 2 || raw.speed === 3) {
+    sim.speed = raw.speed;
+  }
+  if (typeof raw.negativeMonths === 'number' && Number.isInteger(raw.negativeMonths) && raw.negativeMonths >= 0) {
+    sim.negativeMonths = raw.negativeMonths;
+  }
+  if (raw.taxRates && typeof raw.taxRates === 'object') {
+    const clampTax = (v: unknown, fb: number) =>
+      typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(20, Math.round(v))) : fb;
+    sim.taxRates = {
+      residential: clampTax(raw.taxRates.residential, DEFAULT_TAX_RATES.residential),
+      commercial: clampTax(raw.taxRates.commercial, DEFAULT_TAX_RATES.commercial),
+      industrial: clampTax(raw.taxRates.industrial, DEFAULT_TAX_RATES.industrial),
+    };
+  }
+  if (typeof raw.serviceBudgetPct === 'number' && Number.isFinite(raw.serviceBudgetPct)) {
+    sim.serviceBudgetPct = Math.max(50, Math.min(150, Math.round(raw.serviceBudgetPct)));
+  }
+  if (Array.isArray(raw.budgetHistory)) {
+    sim.budgetHistory = raw.budgetHistory
+      .filter(
+        (h): h is MonthlyBudgetRecord =>
+          Boolean(h) &&
+          typeof h.monthLabel === 'string' &&
+          typeof h.income === 'number' &&
+          Number.isFinite(h.income) &&
+          typeof h.expenses === 'number' &&
+          Number.isFinite(h.expenses)
+      )
+      .slice(-12);
+  }
+  if (Array.isArray(raw.unlockedMilestones)) {
+    const valid = raw.unlockedMilestones.filter((m): m is MilestoneId => VALID_MILESTONE_IDS.has(m));
+    sim.unlockedMilestones = valid.includes('hamlet') ? valid : ['hamlet', ...valid];
+  }
+
+  const nextBuildingId =
+    typeof raw.nextBuildingId === 'number' &&
+    Number.isInteger(raw.nextBuildingId) &&
+    raw.nextBuildingId > maxId
+      ? raw.nextBuildingId
+      : maxId + 1;
+
+  const nextFacilityId =
+    typeof raw.nextFacilityId === 'number' &&
+    Number.isInteger(raw.nextFacilityId) &&
+    raw.nextFacilityId > maxFacId
+      ? raw.nextFacilityId
+      : maxFacId + 1;
+
+  return {
+    terrain: {
+      seed: baseTerrain.seed,
+      heights,
+      trees,
+      treeGrid: new Uint8Array(treeBytes),
+    },
+    roads: new Uint8Array(roadsBytes),
+    zones: new Uint8Array(zonesBytes),
+    buildings,
+    facilities,
+    treasury: Math.round(raw.treasury),
+    nextBuildingId,
+    nextFacilityId,
+    sim,
+    muted: Boolean(raw.muted),
+    volume:
+      typeof raw.volume === 'number' && Number.isFinite(raw.volume)
+        ? Math.max(0, Math.min(1, raw.volume))
+        : 0.45,
+  };
+}
+
+export function loadCitySaveFromStorage(): CityWorldData {
+  try {
+    const raw = window.localStorage.getItem(SAVE_STORAGE_KEY);
+    if (raw) {
+      const decoded = validateAndDecodeCitySave(JSON.parse(raw));
+      if (decoded) return decoded;
+    }
+  } catch {
+    // Fallback cleanly to a fresh seeded city
+  }
+  return createNewCityWorld('cedar-101');
+}
+
+export function persistCitySaveToStorage(data: CityWorldData): boolean {
+  try {
+    const compact = serializeCitySave(data);
+    window.localStorage.setItem(SAVE_STORAGE_KEY, JSON.stringify(compact));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function exportCitySaveJson(data: CityWorldData): string {
+  return JSON.stringify(serializeCitySave(data), null, 2);
+}
+
+export function parseAndValidateCitySaveJson(jsonText: string): CityWorldData | null {
+  try {
+    const parsed = JSON.parse(jsonText);
+    return validateAndDecodeCitySave(parsed);
+  } catch {
+    return null;
+  }
+}
