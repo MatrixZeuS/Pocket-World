@@ -604,7 +604,8 @@ export function stepCityFieldsSlice(
   serviceActiveFactor: number,
   lastFrameMs: number,
   state: CityFieldState,
-  explicitRowBudget?: number
+  explicitRowBudget?: number,
+  liveCellCongestion?: Float32Array
 ): boolean {
   if (!state.waterProximity) {
     state.waterProximity = computeWaterProximityField(heights);
@@ -682,17 +683,19 @@ export function stepCityFieldsSlice(
       const idx = cellIndex(gx, gz);
       const rCode = roads[idx];
 
-      // Local traffic & noise from road tier + adjacent buildings
+      // Local traffic & noise from real vehicle congestion + road tier
       let traffic = 0;
       if (rCode !== ROAD_NONE) {
-        traffic =
+        const tierBase =
           rCode === ROAD_HIGHWAY
-            ? 0.82
+            ? 0.28
             : rCode === ROAD_AVENUE || rCode === ROAD_BRIDGE_AVENUE
-              ? 0.52
-              : 0.24;
+              ? 0.18
+              : 0.1;
+        const live = liveCellCongestion ? liveCellCongestion[idx] : 0;
+        traffic = Math.max(tierBase, live);
       } else {
-        // Check 1-cell road neighbor spillover
+        // Check 1-cell road neighbor spillover for noise
         let adjMax = 0;
         if (gx > 0 && roads[idx - 1] !== ROAD_NONE) adjMax = Math.max(adjMax, roads[idx - 1] === ROAD_HIGHWAY ? 0.55 : roads[idx - 1] === ROAD_AVENUE ? 0.32 : 0.14);
         if (gx < GRID_SIZE - 1 && roads[idx + 1] !== ROAD_NONE) adjMax = Math.max(adjMax, roads[idx + 1] === ROAD_HIGHWAY ? 0.55 : roads[idx + 1] === ROAD_AVENUE ? 0.32 : 0.14);
@@ -860,7 +863,8 @@ export function evaluateCityEconomyAndDemand(
     abandonedCount: number;
   },
   state: CityFieldState,
-  allowLevelChanges: boolean
+  allowLevelChanges: boolean,
+  commutePenalty = 0
 ): {
   metrics: CityMetricsSummary;
   demand: { residential: number; commercial: number; industrial: number };
@@ -908,8 +912,9 @@ export function evaluateCityEconomyAndDemand(
           : taxRates.industrial;
     const taxAdj = (9 - zoneTaxRate) * 1.8;
 
+    const commuteHapHit = Math.round(Math.max(0, Math.min(1, commutePenalty)) * 16);
     const rawHap = Math.round(
-      Math.max(5, Math.min(100, fieldHap * 68 + utilityScore + taxAdj + (b.abandoned ? -40 : 12)))
+      Math.max(5, Math.min(100, fieldHap * 68 + utilityScore + taxAdj + (b.abandoned ? -40 : 12) - commuteHapHit))
     );
     b.happiness = rawHap;
 
@@ -927,10 +932,12 @@ export function evaluateCityEconomyAndDemand(
       totalResidents += b.residents;
       incomeRes += b.residents * (taxRates.residential * 0.11) * (0.7 + b.level * 0.15);
     } else {
+      const ciOutputMult = 1 - Math.max(0, Math.min(1, commutePenalty)) * 0.28;
       const occRatio =
-        (b.hasPower ? 0.5 : 0.22) +
-        (b.hasWater ? 0.35 : 0.12) +
-        (rawHap / 100) * 0.13;
+        ((b.hasPower ? 0.5 : 0.22) +
+          (b.hasWater ? 0.35 : 0.12) +
+          (rawHap / 100) * 0.13) *
+        ciOutputMult;
       b.jobs = Math.max(1, Math.round(cap.jobs * Math.min(1, occRatio)));
       totalJobs += b.jobs;
       const cids = findConnectedRoadComponents(roads, state.roadComponents, b.gx, b.gz, b.footprint);
@@ -938,9 +945,9 @@ export function evaluateCityEconomyAndDemand(
         compJobs.set(cids[k], (compJobs.get(cids[k]) ?? 0) + b.jobs);
       }
       if (b.zoneCode === ZONE_IND) {
-        incomeInd += b.jobs * (taxRates.industrial * 0.14) * (0.75 + b.level * 0.15);
+        incomeInd += b.jobs * (taxRates.industrial * 0.14) * (0.75 + b.level * 0.15) * ciOutputMult;
       } else {
-        incomeCom += b.jobs * (taxRates.commercial * 0.15) * (0.75 + b.level * 0.15);
+        incomeCom += b.jobs * (taxRates.commercial * 0.15) * (0.75 + b.level * 0.15) * ciOutputMult;
       }
     }
 
@@ -1104,9 +1111,14 @@ export function generateAdvisorSuggestions(
   mode: GameMode,
   sandbox: boolean,
   buildings: ReadonlyArray<BuildingRecord>,
-  nightFactor: number
+  nightFactor: number,
+  trafficOverloaded = false
 ): string[] {
   const tips: string[] = [];
+
+  if (trafficOverloaded) {
+    tips.push('This road is busy. Try an Avenue or a second route.');
+  }
 
   if (!sandbox && treasury < 0) {
     if (mode === 'classic') {

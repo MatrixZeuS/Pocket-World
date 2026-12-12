@@ -26,6 +26,7 @@ export interface ActiveToolState {
 export interface InputCallbacks {
   onFirstGesture: () => void;
   onHoverCell: (cell: { gx: number; gz: number } | null) => void;
+  onPointerScreenPos?: (pos: { x: number; y: number } | null) => void;
   onDragUpdate: (
     startCell: { gx: number; gz: number },
     endCell: { gx: number; gz: number },
@@ -151,6 +152,7 @@ export class CityInputController {
       const cell = this.raycastCell(e.clientX, e.clientY);
       if (!cell) return;
 
+      this.callbacks.onPointerScreenPos?.({ x: e.clientX, y: e.clientY });
       this.callbacks.onHoverCell(cell);
 
       if (this.activeTool.category === 'info') {
@@ -184,6 +186,7 @@ export class CityInputController {
       if (!this.isEnabled) return;
 
       if (this.isDragging && e.pointerId === this.activePointerId && this.dragStartCell) {
+        this.callbacks.onPointerScreenPos?.({ x: e.clientX, y: e.clientY });
         const cell = this.raycastCell(e.clientX, e.clientY);
         if (!cell) return;
         this.dragCurrentCell = { ...cell };
@@ -196,6 +199,7 @@ export class CityInputController {
       if (now - this.lastHoverMs < 30) return;
       this.lastHoverMs = now;
       const cell = this.raycastCell(e.clientX, e.clientY);
+      this.callbacks.onPointerScreenPos?.(cell ? { x: e.clientX, y: e.clientY } : null);
       this.callbacks.onHoverCell(cell);
     };
 
@@ -242,6 +246,7 @@ export class CityInputController {
 
     const onPointerLeave = () => {
       if (!this.isDragging) {
+        this.callbacks.onPointerScreenPos?.(null);
         this.callbacks.onHoverCell(null);
       }
     };

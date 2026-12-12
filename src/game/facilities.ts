@@ -513,13 +513,15 @@ export function removeFacilitiesAtCells(
 function colorGeo(geo: THREE.BufferGeometry, colorHex: number): THREE.BufferGeometry {
   const g = geo.index ? geo.toNonIndexed() : geo.clone();
   g.computeVertexNormals();
-  const count = g.attributes.position.count;
+  const pos = g.attributes.position;
+  const count = pos.count;
   const cols = new Float32Array(count * 3);
   const c = new THREE.Color(colorHex);
   for (let i = 0; i < count; i++) {
-    cols[i * 3] = c.r;
-    cols[i * 3 + 1] = c.g;
-    cols[i * 3 + 2] = c.b;
+    const ao = 0.76 + 0.24 * Math.max(0, Math.min(1, pos.getY(i) / 0.32));
+    cols[i * 3] = c.r * ao;
+    cols[i * 3 + 1] = c.g * ao;
+    cols[i * 3 + 2] = c.b * ao;
   }
   g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
   geo.dispose();
@@ -657,16 +659,28 @@ function buildFacilityGeometry(type: FacilityType): THREE.BufferGeometry {
       p.push(fCone(0.18, 0.34, 6, -0.26, 0.24, -0.26, 0x448255));
       p.push(fCyl(0.04, 0.05, 0.22, 6, 0.26, 0.05, 0.26, 0x6d513c));
       p.push(fCone(0.16, 0.3, 6, 0.26, 0.22, 0.26, 0x589c60));
+      // Park benches
+      p.push(fBox(0.18, 0.04, 0.07, 0.24, 0.09, -0.18, 0x9c6b43));
+      p.push(fBox(0.18, 0.06, 0.025, 0.24, 0.11, -0.21, 0x7c5332));
+      p.push(fBox(0.18, 0.04, 0.07, -0.24, 0.09, 0.18, 0x9c6b43));
+      p.push(fBox(0.18, 0.06, 0.025, -0.24, 0.11, 0.21, 0x7c5332));
       break;
     case 'large_park':
       // Scaled for 2x2 footprint (~1.84 width)
       p.push(fBox(1.84, 0.06, 1.84, 0, 0, 0, 0x6eb563));
+      p.push(fBox(0.28, 0.05, 1.8, 0, 0.04, 0, 0xd4cebe));
+      p.push(fBox(1.8, 0.05, 0.28, 0, 0.04, 0, 0xd4cebe));
       p.push(fCyl(0.38, 0.42, 0.12, 12, 0, 0.06, 0, 0xd9d4c7));
       p.push(fCyl(0.3, 0.3, 0.08, 12, 0, 0.12, 0, 0x54a8d6));
       p.push(fCyl(0.08, 0.12, 0.32, 8, 0, 0.12, 0, 0xeae5dc));
       for (const [tx, tz] of [[-0.64, -0.64], [0.64, -0.64], [-0.64, 0.64], [0.64, 0.64]]) {
         p.push(fCyl(0.06, 0.08, 0.32, 6, tx, 0.06, tz, 0x6d513c));
         p.push(fCone(0.26, 0.46, 6, tx, 0.32, tz, 0x417d52));
+      }
+      // 4 park benches around central plaza
+      for (const [bx, bz] of [[-0.48, -0.22], [0.48, -0.22], [-0.48, 0.22], [0.48, 0.22]]) {
+        p.push(fBox(0.2, 0.05, 0.08, bx, 0.08, bz, 0x9c6b43));
+        p.push(fBox(0.2, 0.06, 0.025, bx, 0.11, bz + (bz > 0 ? 0.03 : -0.03), 0x7a5030));
       }
       break;
     case 'city_hall':

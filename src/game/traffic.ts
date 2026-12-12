@@ -1,0 +1,1724 @@
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { BuildingRecord } from './buildings';
+import {
+  CELL_SIZE,
+  DriveSide,
+  GRID_SIZE,
+  MAX_PATH_REQUESTS_PER_FRAME,
+  MAX_PEDESTRIANS,
+  MAX_VEHICLES,
+  ROAD_TRAFFIC_SPECS,
+  TOTAL_CELLS,
+  TRAFFIC_BUSY_THRESHOLD,
+  TRAFFIC_INTERSECTION_SLOW_FACTOR,
+  TRAFFIC_PATH_BUDGET_MS,
+  TRAFFIC_SAFE_HEADWAY,
+  WATER_LEVEL,
+} from './constants';
+import { FacilityRecord } from './facilities';
+import {
+  ROAD_AVENUE,
+  ROAD_BRIDGE_AVENUE,
+  ROAD_BRIDGE_STREET,
+  ROAD_HIGHWAY,
+  ROAD_NONE,
+  ROAD_STREET,
+  isBridgeCode,
+} from './roads';
+import { cellIndex, cellToWorld, getCellHeight, isValidCell } from './terrain';
+import { ZONE_COM_HIGH, ZONE_COM_LOW, ZONE_IND, ZONE_RES_HIGH, ZONE_RES_LOW } from './zones';
+
+export interface RoadGraphNode {
+  id: number;
+  gx: number;
+  gz: number;
+  degree: number;
+}
+
+export interface RoadGraphEdge {
+  id: number;
+  nodeA: number;
+  nodeB: number;
+  cells: Array<{ gx: number; gz: number; code: number }>;
+  length: number; // grid steps >= 1
+  lanes: number;
+  speed: number;
+  capacity: number;
+  isStreetTier: boolean;
+}
+
+export interface RoadGraph {
+  version: number;
+  nodes: RoadGraphNode[];
+  edges: RoadGraphEdge[];
+  adj: Map<number, Array<{ edgeId: number; toNode: number; forward: boolean }>>;
+  nodeByCell: Map<number, number>;
+  edgesByCell: Map<number, number[]>;
+}
+
+export interface RouteStep {
+  edgeId: number;
+  forward: boolean;
+}
+
+interface CachedRoute {
+  steps: RouteStep[];
+  minGx: number;
+  maxGx: number;
+  minGz: number;
+  maxGz: number;
+  graphVersion: number;
+  lastUsedTick: number;
+}
+
+interface PendingPathRequest {
+  vehicleId: number;
+  startNode: number;
+  endNode: number;
+}
+
+export type VehicleKind = 'car' | 'truck';
+
+export interface VehicleAgent {
+  id: number;
+  kind: VehicleKind;
+  colorVariant: number;
+  laneSlot: number; // 0 or 1 for multi-lane avenues/highways
+  originNode: number;
+  destNode: number;
+  route: RouteStep[];
+  stepIndex: number;
+  distOnEdge: number;
+  speed: number;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  gx: number;
+  gz: number;
+  tripElapsedSec: number;
+  freeFlowSec: number;
+  waitingForRoute: boolean;
+}
+
+export interface PedestrianAgent {
+  id: number;
+  mode: 'road' | 'park';
+  gx: number;
+  gz: number;
+  targetGx: number;
+  targetGz: number;
+  progress: number;
+  speed: number;
+  sideSign: number;
+  parkCenterX: number;
+  parkCenterZ: number;
+  parkHalfSpan: number;
+  angle: number;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  colorVariant: number;
+}
+
+export interface TrafficStatsSnapshot {
+  activeVehicles: number;
+  activePedestrians: number;
+  pathRequestsPerFrame: number;
+  pathComputeMs: number;
+  avgCommuteRatio: number;
+  commutePenalty: number; // 0..1
+  overloadedStreetCount: number;
+  overloadedStreetCell: { gx: number; gz: number } | null;
+  maxCongestion: number;
+  edgeCount: number;
+  nodeCount: number;
+}
+
+const ORTHO_DIRS: ReadonlyArray<[number, number]> = [
+  [0, -1],
+  [1, 0],
+  [0, 1],
+  [-1, 0],
+];
+
+function getRoadTrafficTier(code: number): keyof typeof ROAD_TRAFFIC_SPECS {
+  switch (code) {
+    case ROAD_AVENUE:
+      return 'avenue';
+    case ROAD_BRIDGE_STREET:
+      return 'bridge_street';
+    case ROAD_BRIDGE_AVENUE:
+      return 'bridge_avenue';
+    case ROAD_HIGHWAY:
+      return 'highway';
+    case ROAD_STREET:
+    default:
+      return 'street';
+  }
+}
+
+/**
+ * Builds an undirected multi-graph from the 64x64 road grid.
+ * Nodes sit at intersections (deg >= 3), dead-ends (deg <= 1), corners, tier changes,
+ * and opposite anchors on pure closed loops so closed loops always split into >=2 edges.
+ */
+export function buildRoadGraph(roads: Uint8Array, version = 1): RoadGraph {
+  const isRoad = (gx: number, gz: number) =>
+    isValidCell(gx, gz) && roads[cellIndex(gx, gz)] !== ROAD_NONE;
+
+  const isNodeCell = new Uint8Array(TOTAL_CELLS);
+  const roadCells: number[] = [];
+
+  for (let gz = 0; gz < GRID_SIZE; gz++) {
+    for (let gx = 0; gx < GRID_SIZE; gx++) {
+      const idx = cellIndex(gx, gz);
+      const code = roads[idx];
+      if (code === ROAD_NONE) continue;
+      roadCells.push(idx);
+
+      let n = false;
+      let e = false;
+      let s = false;
+      let w = false;
+      let deg = 0;
+      let tierChange = false;
+      const myTier = getRoadTrafficTier(code);
+
+      if (isRoad(gx, gz - 1)) {
+        n = true;
+        deg++;
+        if (getRoadTrafficTier(roads[cellIndex(gx, gz - 1)]) !== myTier) tierChange = true;
+      }
+      if (isRoad(gx + 1, gz)) {
+        e = true;
+        deg++;
+        if (getRoadTrafficTier(roads[cellIndex(gx + 1, gz)]) !== myTier) tierChange = true;
+      }
+      if (isRoad(gx, gz + 1)) {
+        s = true;
+        deg++;
+        if (getRoadTrafficTier(roads[cellIndex(gx, gz + 1)]) !== myTier) tierChange = true;
+      }
+      if (isRoad(gx - 1, gz)) {
+        w = true;
+        deg++;
+        if (getRoadTrafficTier(roads[cellIndex(gx - 1, gz)]) !== myTier) tierChange = true;
+      }
+
+      const isStraightOpposite = (n && s && !e && !w) || (e && w && !n && !s);
+      if (deg !== 2 || !isStraightOpposite || tierChange) {
+        isNodeCell[idx] = 1;
+      }
+    }
+  }
+
+  // Handle pure deg===2 closed loops with zero natural nodes (if any exist)
+  const loopVisited = new Uint8Array(TOTAL_CELLS);
+  for (let i = 0; i < roadCells.length; i++) {
+    const startIdx = roadCells[i];
+    if (isNodeCell[startIdx] || loopVisited[startIdx]) continue;
+
+    const component: number[] = [];
+    const queue = [startIdx];
+    loopVisited[startIdx] = 1;
+    let hasNaturalNode = false;
+
+    while (queue.length > 0) {
+      const cur = queue.pop()!;
+      component.push(cur);
+      if (isNodeCell[cur]) hasNaturalNode = true;
+      const gx = cur % GRID_SIZE;
+      const gz = Math.floor(cur / GRID_SIZE);
+      for (let d = 0; d < 4; d++) {
+        const nx = gx + ORTHO_DIRS[d][0];
+        const nz = gz + ORTHO_DIRS[d][1];
+        if (!isRoad(nx, nz)) continue;
+        const nIdx = cellIndex(nx, nz);
+        if (!loopVisited[nIdx]) {
+          loopVisited[nIdx] = 1;
+          queue.push(nIdx);
+        }
+      }
+    }
+
+    if (!hasNaturalNode && component.length >= 2) {
+      isNodeCell[component[0]] = 1;
+      isNodeCell[component[Math.floor(component.length / 2)]] = 1;
+    }
+  }
+
+  const nodes: RoadGraphNode[] = [];
+  const nodeByCell = new Map<number, number>();
+  for (let i = 0; i < roadCells.length; i++) {
+    const idx = roadCells[i];
+    if (!isNodeCell[idx]) continue;
+    const gx = idx % GRID_SIZE;
+    const gz = Math.floor(idx / GRID_SIZE);
+    let deg = 0;
+    for (let d = 0; d < 4; d++) {
+      if (isRoad(gx + ORTHO_DIRS[d][0], gz + ORTHO_DIRS[d][1])) deg++;
+    }
+    const id = nodes.length;
+    nodes.push({ id, gx, gz, degree: deg });
+    nodeByCell.set(idx, id);
+  }
+
+  const edges: RoadGraphEdge[] = [];
+  const adj = new Map<number, Array<{ edgeId: number; toNode: number; forward: boolean }>>();
+  const edgesByCell = new Map<number, number[]>();
+  for (let i = 0; i < nodes.length; i++) adj.set(i, []);
+
+  // Track directed half-steps out of nodes so each undirected edge is built once
+  const traversedDir = new Set<string>();
+
+  for (let nIdx = 0; nIdx < nodes.length; nIdx++) {
+    const startNode = nodes[nIdx];
+    for (let d = 0; d < 4; d++) {
+      const nx = startNode.gx + ORTHO_DIRS[d][0];
+      const nz = startNode.gz + ORTHO_DIRS[d][1];
+      if (!isRoad(nx, nz)) continue;
+
+      const startDirKey = `${startNode.gx},${startNode.gz}->${nx},${nz}`;
+      if (traversedDir.has(startDirKey)) continue;
+
+      const cells: Array<{ gx: number; gz: number; code: number }> = [
+        {
+          gx: startNode.gx,
+          gz: startNode.gz,
+          code: roads[cellIndex(startNode.gx, startNode.gz)],
+        },
+      ];
+
+      let prevX = startNode.gx;
+      let prevZ = startNode.gz;
+      let curX = nx;
+      let curZ = nz;
+      let endNodeId = -1;
+      let guard = 0;
+
+      while (guard++ < TOTAL_CELLS) {
+        const cIdx = cellIndex(curX, curZ);
+        cells.push({ gx: curX, gz: curZ, code: roads[cIdx] });
+
+        const maybeNode = nodeByCell.get(cIdx);
+        if (maybeNode !== undefined) {
+          endNodeId = maybeNode;
+          const reverseKey = `${curX},${curZ}->${prevX},${prevZ}`;
+          traversedDir.add(reverseKey);
+          break;
+        }
+
+        // Continue along deg === 2 chain
+        let nextX = -1;
+        let nextZ = -1;
+        for (let k = 0; k < 4; k++) {
+          const tx = curX + ORTHO_DIRS[k][0];
+          const tz = curZ + ORTHO_DIRS[k][1];
+          if ((tx === prevX && tz === prevZ) || !isRoad(tx, tz)) continue;
+          nextX = tx;
+          nextZ = tz;
+          break;
+        }
+        if (nextX === -1) break;
+        prevX = curX;
+        prevZ = curZ;
+        curX = nextX;
+        curZ = nextZ;
+      }
+
+      if (endNodeId === -1 || cells.length < 2) continue;
+      traversedDir.add(startDirKey);
+
+      const length = Math.max(1, cells.length - 1);
+      let minSpeed = 99;
+      let minCap = 999;
+      let minLanes = 99;
+      let hasStreetTier = false;
+
+      // Evaluate road characteristics across segment (excluding endpoints only if multi-cell, or all if 2-cell)
+      const evalStart = cells.length > 2 ? 1 : 0;
+      const evalEnd = cells.length > 2 ? cells.length - 1 : cells.length;
+      for (let c = evalStart; c < evalEnd; c++) {
+        const tier = getRoadTrafficTier(cells[c].code);
+        const spec = ROAD_TRAFFIC_SPECS[tier];
+        if (spec.speed < minSpeed) minSpeed = spec.speed;
+        if (spec.capacity < minCap) minCap = spec.capacity;
+        if (spec.lanes < minLanes) minLanes = spec.lanes;
+        if (tier === 'street' || tier === 'bridge_street') hasStreetTier = true;
+      }
+
+      const edgeId = edges.length;
+      const capacity = Number((minCap * (0.75 + length * 0.14)).toFixed(2));
+      const edge: RoadGraphEdge = {
+        id: edgeId,
+        nodeA: startNode.id,
+        nodeB: endNodeId,
+        cells,
+        length,
+        lanes: minLanes,
+        speed: minSpeed,
+        capacity,
+        isStreetTier: hasStreetTier,
+      };
+      edges.push(edge);
+
+      adj.get(startNode.id)!.push({ edgeId, toNode: endNodeId, forward: true });
+      adj.get(endNodeId)!.push({ edgeId, toNode: startNode.id, forward: false });
+
+      for (let c = 0; c < cells.length; c++) {
+        const ci = cellIndex(cells[c].gx, cells[c].gz);
+        const list = edgesByCell.get(ci) ?? [];
+        if (!list.includes(edgeId)) list.push(edgeId);
+        edgesByCell.set(ci, list);
+      }
+    }
+  }
+
+  return { version, nodes, edges, adj, nodeByCell, edgesByCell };
+}
+
+class MinHeap<T> {
+  private items: Array<{ key: number; val: T }> = [];
+
+  public get size(): number {
+    return this.items.length;
+  }
+
+  public push(key: number, val: T): void {
+    this.items.push({ key, val });
+    let idx = this.items.length - 1;
+    while (idx > 0) {
+      const parent = (idx - 1) >> 1;
+      if (this.items[parent].key <= this.items[idx].key) break;
+      const tmp = this.items[parent];
+      this.items[parent] = this.items[idx];
+      this.items[idx] = tmp;
+      idx = parent;
+    }
+  }
+
+  public pop(): T | undefined {
+    const top = this.items[0];
+    const last = this.items.pop();
+    if (this.items.length > 0 && last) {
+      this.items[0] = last;
+      let idx = 0;
+      const len = this.items.length;
+      while (true) {
+        const l = idx * 2 + 1;
+        const r = l + 1;
+        let smallest = idx;
+        if (l < len && this.items[l].key < this.items[smallest].key) smallest = l;
+        if (r < len && this.items[r].key < this.items[smallest].key) smallest = r;
+        if (smallest === idx) break;
+        const tmp = this.items[idx];
+        this.items[idx] = this.items[smallest];
+        this.items[smallest] = tmp;
+        idx = smallest;
+      }
+    }
+    return top?.val;
+  }
+}
+
+/**
+ * A* pathfinder on the RoadGraph minimizing length / (speed * (1 - congestion)).
+ */
+export function findAStarRoute(
+  graph: RoadGraph,
+  startNode: number,
+  endNode: number,
+  edgeCongestion: Float32Array | number[]
+): RouteStep[] | null {
+  if (
+    startNode < 0 ||
+    endNode < 0 ||
+    startNode >= graph.nodes.length ||
+    endNode >= graph.nodes.length
+  ) {
+    return null;
+  }
+  if (startNode === endNode) return [];
+
+  const nCount = graph.nodes.length;
+  const gScore = new Float32Array(nCount).fill(Infinity);
+  const closed = new Uint8Array(nCount);
+  const cameNode = new Int32Array(nCount).fill(-1);
+  const cameEdge = new Int32Array(nCount).fill(-1);
+  const cameFwd = new Uint8Array(nCount);
+
+  const goal = graph.nodes[endNode];
+  const maxSpeed = ROAD_TRAFFIC_SPECS.highway.speed;
+
+  const heuristic = (nodeId: number) => {
+    const n = graph.nodes[nodeId];
+    return Math.hypot(n.gx - goal.gx, n.gz - goal.gz) / maxSpeed;
+  };
+
+  gScore[startNode] = 0;
+  const open = new MinHeap<number>();
+  open.push(heuristic(startNode), startNode);
+
+  while (open.size > 0) {
+    const current = open.pop()!;
+    if (current === endNode) {
+      const steps: RouteStep[] = [];
+      let trace = endNode;
+      while (trace !== startNode && trace !== -1) {
+        steps.push({
+          edgeId: cameEdge[trace],
+          forward: cameFwd[trace] === 1,
+        });
+        trace = cameNode[trace];
+      }
+      steps.reverse();
+      return steps;
+    }
+    if (closed[current]) continue;
+    closed[current] = 1;
+
+    const neighbors = graph.adj.get(current);
+    if (!neighbors) continue;
+    const baseG = gScore[current];
+
+    for (let i = 0; i < neighbors.length; i++) {
+      const link = neighbors[i];
+      if (closed[link.toNode]) continue;
+      const edge = graph.edges[link.edgeId];
+      const cong = Math.max(0, Math.min(0.92, edgeCongestion[edge.id] ?? 0));
+      const effectiveSpeed = edge.speed * Math.max(0.08, 1 - cong);
+      const stepCost = edge.length / effectiveSpeed;
+      const tentative = baseG + stepCost;
+
+      if (tentative < gScore[link.toNode]) {
+        gScore[link.toNode] = tentative;
+        cameNode[link.toNode] = current;
+        cameEdge[link.toNode] = link.edgeId;
+        cameFwd[link.toNode] = link.forward ? 1 : 0;
+        open.push(tentative + heuristic(link.toNode), link.toNode);
+      }
+    }
+  }
+
+  return null;
+}
+
+export class TrafficRouter {
+  private cache = new Map<string, CachedRoute>();
+  private queue: PendingPathRequest[] = [];
+  private queuedVehicles = new Set<number>();
+  private tickCounter = 0;
+
+  public lastPathRequests = 0;
+  public lastPathComputeMs = 0;
+
+  public clearAll(): void {
+    this.cache.clear();
+    this.queue.length = 0;
+    this.queuedVehicles.clear();
+  }
+
+  public invalidateNearCells(changedCells: ReadonlyArray<{ gx: number; gz: number }>, radius = 5): void {
+    if (changedCells.length === 0) {
+      this.cache.clear();
+      return;
+    }
+    for (const [key, entry] of this.cache.entries()) {
+      let overlaps = false;
+      for (let i = 0; i < changedCells.length; i++) {
+        const c = changedCells[i];
+        if (
+          c.gx >= entry.minGx - radius &&
+          c.gx <= entry.maxGx + radius &&
+          c.gz >= entry.minGz - radius &&
+          c.gz <= entry.maxGz + radius
+        ) {
+          overlaps = true;
+          break;
+        }
+      }
+      if (overlaps) {
+        this.cache.delete(key);
+      }
+    }
+  }
+
+  public getCachedRoute(
+    graph: RoadGraph,
+    startNode: number,
+    endNode: number
+  ): RouteStep[] | null {
+    const key = `${startNode}:${endNode}`;
+    const cached = this.cache.get(key);
+    if (!cached) return null;
+    if (cached.graphVersion !== graph.version) {
+      // Validate if cached nodes & edges still match cleanly; otherwise drop stale route
+      this.cache.delete(key);
+      return null;
+    }
+    cached.lastUsedTick = this.tickCounter;
+    return cached.steps;
+  }
+
+  public enqueueRequest(vehicleId: number, startNode: number, endNode: number): void {
+    if (this.queuedVehicles.has(vehicleId)) return;
+    if (this.queue.length >= 240) return;
+    this.queuedVehicles.add(vehicleId);
+    this.queue.push({ vehicleId, startNode, endNode });
+  }
+
+  public solveAndCache(
+    graph: RoadGraph,
+    startNode: number,
+    endNode: number,
+    edgeCongestion: Float32Array | number[]
+  ): RouteStep[] | null {
+    const cached = this.getCachedRoute(graph, startNode, endNode);
+    if (cached) return cached;
+
+    const steps = findAStarRoute(graph, startNode, endNode, edgeCongestion);
+    if (!steps || steps.length === 0) return null;
+
+    let minGx = GRID_SIZE;
+    let maxGx = 0;
+    let minGz = GRID_SIZE;
+    let maxGz = 0;
+    for (let i = 0; i < steps.length; i++) {
+      const edge = graph.edges[steps[i].edgeId];
+      for (let c = 0; c < edge.cells.length; c++) {
+        const cell = edge.cells[c];
+        if (cell.gx < minGx) minGx = cell.gx;
+        if (cell.gx > maxGx) maxGx = cell.gx;
+        if (cell.gz < minGz) minGz = cell.gz;
+        if (cell.gz > maxGz) maxGz = cell.gz;
+      }
+    }
+
+    if (this.cache.size > 600) {
+      const firstKey = this.cache.keys().next().value;
+      if (firstKey !== undefined) this.cache.delete(firstKey);
+    }
+
+    this.cache.set(`${startNode}:${endNode}`, {
+      steps,
+      minGx,
+      maxGx,
+      minGz,
+      maxGz,
+      graphVersion: graph.version,
+      lastUsedTick: this.tickCounter,
+    });
+    return steps;
+  }
+
+  public processQueuedRequests(
+    graph: RoadGraph,
+    edgeCongestion: Float32Array | number[],
+    vehiclesById: Map<number, VehicleAgent>,
+    heights: Float32Array,
+    driveSide: DriveSide,
+    nowFn: () => number = () => performance.now()
+  ): void {
+    this.tickCounter++;
+    this.lastPathRequests = 0;
+    const t0 = nowFn();
+
+    while (
+      this.queue.length > 0 &&
+      this.lastPathRequests < MAX_PATH_REQUESTS_PER_FRAME &&
+      nowFn() - t0 < TRAFFIC_PATH_BUDGET_MS
+    ) {
+      const req = this.queue.shift()!;
+      this.queuedVehicles.delete(req.vehicleId);
+      const v = vehiclesById.get(req.vehicleId);
+      if (!v) continue;
+
+      let steps = this.getCachedRoute(graph, req.startNode, req.endNode);
+      if (!steps) {
+        this.lastPathRequests++;
+        steps = this.solveAndCache(graph, req.startNode, req.endNode, edgeCongestion);
+      }
+
+      if (steps && steps.length > 0) {
+        v.route = steps;
+        v.stepIndex = 0;
+        v.distOnEdge = 0;
+        v.waitingForRoute = false;
+        v.tripElapsedSec = 0;
+        v.freeFlowSec = computeRouteFreeFlowSeconds(graph, steps);
+        updateVehicleTransform(v, graph, heights, driveSide);
+      } else {
+        v.route = [];
+        v.waitingForRoute = false;
+      }
+    }
+
+    this.lastPathComputeMs = nowFn() - t0;
+  }
+}
+
+function computeRouteFreeFlowSeconds(graph: RoadGraph, steps: ReadonlyArray<RouteStep>): number {
+  let sum = 0;
+  for (let i = 0; i < steps.length; i++) {
+    const e = graph.edges[steps[i].edgeId];
+    if (e) sum += e.length / e.speed;
+  }
+  return Math.max(0.5, sum);
+}
+
+function findNearestRoadNode(
+  graph: RoadGraph,
+  roads: Uint8Array,
+  gx: number,
+  gz: number,
+  maxRadius = 3
+): number {
+  let bestNode = -1;
+  let bestDistSq = Infinity;
+
+  const minX = Math.max(0, gx - maxRadius);
+  const maxX = Math.min(GRID_SIZE - 1, gx + maxRadius);
+  const minZ = Math.max(0, gz - maxRadius);
+  const maxZ = Math.min(GRID_SIZE - 1, gz + maxRadius);
+
+  for (let cz = minZ; cz <= maxZ; cz++) {
+    for (let cx = minX; cx <= maxX; cx++) {
+      const idx = cellIndex(cx, cz);
+      if (roads[idx] === ROAD_NONE) continue;
+      const nodeId = graph.nodeByCell.get(idx);
+      if (nodeId !== undefined) {
+        const dSq = (cx - gx) * (cx - gx) + (cz - gz) * (cz - gz);
+        if (dSq < bestDistSq) {
+          bestDistSq = dSq;
+          bestNode = nodeId;
+        }
+      } else {
+        const eIds = graph.edgesByCell.get(idx);
+        if (eIds && eIds.length > 0) {
+          const edge = graph.edges[eIds[0]];
+          const nA = graph.nodes[edge.nodeA];
+          const nB = graph.nodes[edge.nodeB];
+          const dA = (nA.gx - gx) * (nA.gx - gx) + (nA.gz - gz) * (nA.gz - gz);
+          const dB = (nB.gx - gx) * (nB.gx - gx) + (nB.gz - gz) * (nB.gz - gz);
+          const cand = dA <= dB ? edge.nodeA : edge.nodeB;
+          const dMin = Math.min(dA, dB);
+          if (dMin < bestDistSq) {
+            bestDistSq = dMin;
+            bestNode = cand;
+          }
+        }
+      }
+    }
+  }
+
+  return bestNode;
+}
+
+function updateVehicleTransform(
+  v: VehicleAgent,
+  graph: RoadGraph,
+  heights: Float32Array,
+  driveSide: DriveSide
+): void {
+  const step = v.route[v.stepIndex];
+  if (!step) return;
+  const edge = graph.edges[step.edgeId];
+  if (!edge || edge.cells.length < 2) return;
+
+  const cellCount = edge.cells.length;
+  const maxIdx = cellCount - 2;
+  const clampedDist = Math.max(0, Math.min(edge.length - 1e-4, v.distOnEdge));
+  const seg = Math.min(maxIdx, Math.floor(clampedDist));
+  const frac = clampedDist - seg;
+
+  const c0 = step.forward ? edge.cells[seg] : edge.cells[cellCount - 1 - seg];
+  const c1 = step.forward ? edge.cells[seg + 1] : edge.cells[cellCount - 2 - seg];
+
+  const p0 = cellToWorld(c0.gx, c0.gz);
+  const p1 = cellToWorld(c1.gx, c1.gz);
+
+  const rawDx = p1.x - p0.x;
+  const rawDz = p1.z - p0.z;
+  const len = Math.hypot(rawDx, rawDz) || 1;
+  const dx = rawDx / len;
+  const dz = rawDz / len;
+
+  // Right-hand side perpendicular in XZ plane when facing (dx, 0, dz): (-dz, dx)
+  const rightX = -dz;
+  const rightZ = dx;
+  const sideSign = driveSide === 'right' ? 1 : -1;
+  const laneDist = edge.lanes >= 2 ? (v.laneSlot === 1 ? 0.25 : 0.16) : 0.145;
+
+  const baseX = p0.x + rawDx * frac;
+  const baseZ = p0.z + rawDz * frac;
+
+  v.x = baseX + rightX * sideSign * laneDist;
+  v.z = baseZ + rightZ * sideSign * laneDist;
+  v.yaw = Math.atan2(dx, dz);
+
+  const onBridge = isBridgeCode(c0.code) || isBridgeCode(c1.code);
+  const y0 = isBridgeCode(c0.code) ? WATER_LEVEL + 0.44 : getCellHeight(heights, c0.gx, c0.gz) + 0.085;
+  const y1 = isBridgeCode(c1.code) ? WATER_LEVEL + 0.44 : getCellHeight(heights, c1.gx, c1.gz) + 0.085;
+  v.y = onBridge ? Math.max(y0, y1) : y0 + (y1 - y0) * frac;
+
+  const curCell = frac < 0.5 ? c0 : c1;
+  v.gx = curCell.gx;
+  v.gz = curCell.gz;
+}
+
+export class TrafficSimulation {
+  public graph: RoadGraph;
+  public readonly router = new TrafficRouter();
+  public vehicles: VehicleAgent[] = [];
+  public pedestrians: PedestrianAgent[] = [];
+  public edgeCongestion = new Float32Array(0);
+  public cellCongestion = new Float32Array(TOTAL_CELLS);
+
+  private graphVersion = 1;
+  private nextVehicleId = 1;
+  private nextPedId = 1;
+  private spawnAccumSec = 0;
+  private pedSpawnAccumSec = 0;
+  private commuteSamples: number[] = [];
+  private avgCommuteRatio = 1.0;
+  private overloadedStreetCount = 0;
+  private overloadedStreetCell: { gx: number; gz: number } | null = null;
+  private maxCongestion = 0;
+
+  constructor(roads: Uint8Array) {
+    this.graph = buildRoadGraph(roads, this.graphVersion);
+    this.edgeCongestion = new Float32Array(this.graph.edges.length);
+  }
+
+  public reset(roads: Uint8Array): void {
+    this.graphVersion++;
+    this.graph = buildRoadGraph(roads, this.graphVersion);
+    this.edgeCongestion = new Float32Array(this.graph.edges.length);
+    this.cellCongestion.fill(0);
+    this.router.clearAll();
+    this.vehicles = [];
+    this.pedestrians = [];
+    this.commuteSamples = [];
+    this.avgCommuteRatio = 1.0;
+    this.overloadedStreetCount = 0;
+    this.overloadedStreetCell = null;
+    this.maxCongestion = 0;
+  }
+
+  /**
+   * Rebuilds the road graph incrementally on road changes, invalidates nearby cached routes,
+   * and ensures active vehicles either reroute cleanly onto surviving roads or despawn.
+   */
+  public onRoadsChanged(
+    roads: Uint8Array,
+    heights: Float32Array,
+    changedCells: ReadonlyArray<{ gx: number; gz: number }>,
+    driveSide: DriveSide
+  ): void {
+    this.graphVersion++;
+    const newGraph = buildRoadGraph(roads, this.graphVersion);
+    this.router.invalidateNearCells(changedCells, 5);
+    this.graph = newGraph;
+    this.edgeCongestion = new Float32Array(newGraph.edges.length);
+
+    // Reroute or cleanly despawn vehicles affected by road removal
+    const surviving: VehicleAgent[] = [];
+    for (let i = 0; i < this.vehicles.length; i++) {
+      const v = this.vehicles[i];
+      const cellIdx = isValidCell(v.gx, v.gz) ? cellIndex(v.gx, v.gz) : -1;
+      if (cellIdx < 0 || roads[cellIdx] === ROAD_NONE) {
+        // Road underneath vehicle was deleted -> despawn cleanly
+        continue;
+      }
+
+      const candidateEdgeIds = newGraph.edgesByCell.get(cellIdx);
+      if (!candidateEdgeIds || candidateEdgeIds.length === 0) {
+        continue;
+      }
+
+      const nearestStart = findNearestRoadNode(newGraph, roads, v.gx, v.gz, 2);
+      if (nearestStart < 0) continue;
+
+      let targetNode = v.destNode;
+      if (targetNode < 0 || targetNode >= newGraph.nodes.length) {
+        // Destination node index shifted/deleted -> pick an alternate node in same graph
+        const altEdge = newGraph.edges[candidateEdgeIds[0]];
+        targetNode = altEdge.nodeA === nearestStart ? altEdge.nodeB : altEdge.nodeA;
+      }
+
+      const rerouted = findAStarRoute(newGraph, nearestStart, targetNode, this.edgeCongestion);
+      if (!rerouted || rerouted.length === 0) {
+        // Try local loop neighbor so isolated vehicles on remaining fragment survive if connected
+        const links = newGraph.adj.get(nearestStart);
+        if (!links || links.length === 0) continue;
+        v.route = [{ edgeId: links[0].edgeId, forward: links[0].forward }];
+        v.originNode = nearestStart;
+        v.destNode = links[0].toNode;
+      } else {
+        v.route = rerouted;
+        v.originNode = nearestStart;
+        v.destNode = targetNode;
+      }
+
+      v.stepIndex = 0;
+      v.distOnEdge = 0;
+      v.waitingForRoute = false;
+      updateVehicleTransform(v, newGraph, heights, driveSide);
+      surviving.push(v);
+    }
+
+    this.vehicles = surviving;
+
+    // Also prune pedestrians standing on deleted road tiles
+    this.pedestrians = this.pedestrians.filter((p) => {
+      if (p.mode === 'park') return true;
+      return isValidCell(p.gx, p.gz) && roads[cellIndex(p.gx, p.gz)] !== ROAD_NONE;
+    });
+  }
+
+  private pickTripEndpoints(
+    roads: Uint8Array,
+    buildings: ReadonlyArray<BuildingRecord>,
+    rand: () => number
+  ): { startNode: number; endNode: number; kind: VehicleKind } | null {
+    if (this.graph.edges.length === 0 || this.graph.nodes.length < 2) return null;
+
+    const resNodes: number[] = [];
+    const comNodes: number[] = [];
+    const indNodes: number[] = [];
+
+    for (let i = 0; i < buildings.length; i++) {
+      const b = buildings[i];
+      if (b.abandoned) continue;
+      const node = findNearestRoadNode(this.graph, roads, b.gx, b.gz, 3);
+      if (node < 0) continue;
+      if (b.zoneCode === ZONE_RES_LOW || b.zoneCode === ZONE_RES_HIGH) {
+        resNodes.push(node);
+      } else if (b.zoneCode === ZONE_COM_LOW || b.zoneCode === ZONE_COM_HIGH) {
+        comNodes.push(node);
+      } else if (b.zoneCode === ZONE_IND) {
+        indNodes.push(node);
+      }
+    }
+
+    let kind: VehicleKind = 'car';
+    let startNode = -1;
+    let endNode = -1;
+
+    if (indNodes.length > 0 && rand() < 0.28) {
+      kind = 'truck';
+      startNode = indNodes[Math.floor(rand() * indNodes.length)];
+      const targets = comNodes.length > 0 ? comNodes : resNodes;
+      if (targets.length > 0) {
+        endNode = targets[Math.floor(rand() * targets.length)];
+      }
+    } else if (resNodes.length > 0 && (comNodes.length > 0 || indNodes.length > 0)) {
+      kind = 'car';
+      startNode = resNodes[Math.floor(rand() * resNodes.length)];
+      const jobs = comNodes.length > 0 && (indNodes.length === 0 || rand() < 0.6) ? comNodes : indNodes;
+      endNode = jobs[Math.floor(rand() * jobs.length)];
+    } else if (resNodes.length > 0 || comNodes.length > 0 || indNodes.length > 0) {
+      const pool = [...resNodes, ...comNodes, ...indNodes];
+      startNode = pool[Math.floor(rand() * pool.length)];
+      kind = indNodes.length > 0 && resNodes.length === 0 && rand() < 0.45 ? 'truck' : 'car';
+    }
+
+    // Fallback or if startNode === endNode (e.g. closed loop with nearby buildings): pick another reachable node
+    if (startNode < 0) {
+      const e = this.graph.edges[Math.floor(rand() * this.graph.edges.length)];
+      startNode = e.nodeA;
+      endNode = e.nodeB;
+    } else if (endNode < 0 || endNode === startNode) {
+      const links = this.graph.adj.get(startNode);
+      if (links && links.length > 0) {
+        const pickedLink = links[Math.floor(rand() * links.length)];
+        endNode = pickedLink.toNode;
+      } else {
+        const other = Math.floor(rand() * this.graph.nodes.length);
+        if (other !== startNode) endNode = other;
+      }
+    }
+
+    if (startNode < 0 || endNode < 0 || startNode === endNode) return null;
+    return { startNode, endNode, kind };
+  }
+
+  public step(
+    dt: number,
+    roads: Uint8Array,
+    heights: Float32Array,
+    buildings: ReadonlyArray<BuildingRecord>,
+    facilities: ReadonlyArray<FacilityRecord>,
+    population: number,
+    driveSide: DriveSide,
+    vehicleCap: number,
+    pedCap: number,
+    rand: () => number = Math.random,
+    syncImmediate = false
+  ): void {
+    const cappedVehicleLimit = Math.max(0, Math.min(MAX_VEHICLES, vehicleCap));
+    const cappedPedLimit = Math.max(0, Math.min(MAX_PEDESTRIANS, pedCap));
+
+    // Trim if adaptive quality reduced caps
+    if (this.vehicles.length > cappedVehicleLimit) {
+      this.vehicles.length = cappedVehicleLimit;
+    }
+    if (this.pedestrians.length > cappedPedLimit) {
+      this.pedestrians.length = cappedPedLimit;
+    }
+
+    // 1. Spawn demand-scaled vehicles
+    const desiredVehicles =
+      this.graph.edges.length === 0
+        ? 0
+        : Math.min(
+            cappedVehicleLimit,
+            Math.max(
+              buildings.length > 0 ? Math.min(8, buildings.length * 2) : 0,
+              Math.round(population * 0.28 + buildings.length * 1.1)
+            )
+          );
+
+    this.spawnAccumSec += dt;
+    if (this.vehicles.length < desiredVehicles && this.spawnAccumSec >= 0.08) {
+      this.spawnAccumSec = 0;
+      const batch = syncImmediate ? Math.min(12, desiredVehicles - this.vehicles.length) : 2;
+      for (let b = 0; b < batch; b++) {
+        const trip = this.pickTripEndpoints(roads, buildings, rand);
+        if (!trip) break;
+
+        const v: VehicleAgent = {
+          id: this.nextVehicleId++,
+          kind: trip.kind,
+          colorVariant: Math.floor(rand() * (trip.kind === 'car' ? 5 : 3)),
+          laneSlot: rand() < 0.5 ? 0 : 1,
+          originNode: trip.startNode,
+          destNode: trip.endNode,
+          route: [],
+          stepIndex: 0,
+          distOnEdge: 0,
+          speed: 1.5,
+          x: 0,
+          y: 0,
+          z: 0,
+          yaw: 0,
+          gx: this.graph.nodes[trip.startNode].gx,
+          gz: this.graph.nodes[trip.startNode].gz,
+          tripElapsedSec: 0,
+          freeFlowSec: 1,
+          waitingForRoute: true,
+        };
+
+        if (syncImmediate) {
+          const steps = this.router.solveAndCache(
+            this.graph,
+            trip.startNode,
+            trip.endNode,
+            this.edgeCongestion
+          );
+          if (steps && steps.length > 0) {
+            v.route = steps;
+            v.waitingForRoute = false;
+            v.freeFlowSec = computeRouteFreeFlowSeconds(this.graph, steps);
+            updateVehicleTransform(v, this.graph, heights, driveSide);
+            this.vehicles.push(v);
+          }
+        } else {
+          const cached = this.router.getCachedRoute(this.graph, trip.startNode, trip.endNode);
+          if (cached && cached.length > 0) {
+            v.route = cached;
+            v.waitingForRoute = false;
+            v.freeFlowSec = computeRouteFreeFlowSeconds(this.graph, cached);
+            updateVehicleTransform(v, this.graph, heights, driveSide);
+            this.vehicles.push(v);
+          } else {
+            this.vehicles.push(v);
+            this.router.enqueueRequest(v.id, trip.startNode, trip.endNode);
+          }
+        }
+      }
+    }
+
+    // 2. Process bounded per-frame A* pathfinding queue (<= 4ms & <= 18 reqs)
+    const vehiclesById = new Map<number, VehicleAgent>();
+    for (let i = 0; i < this.vehicles.length; i++) {
+      vehiclesById.set(this.vehicles[i].id, this.vehicles[i]);
+    }
+    this.router.processQueuedRequests(
+      this.graph,
+      this.edgeCongestion,
+      vehiclesById,
+      heights,
+      driveSide
+    );
+
+    // Drop any vehicles whose queued path had no valid route after processing
+    this.vehicles = this.vehicles.filter((v) => v.waitingForRoute || v.route.length > 0);
+
+    // 3. Lane headway grouping & movement
+    const lanes = new Map<string, VehicleAgent[]>();
+    for (let i = 0; i < this.vehicles.length; i++) {
+      const v = this.vehicles[i];
+      if (v.waitingForRoute || v.route.length === 0) continue;
+      const step = v.route[v.stepIndex];
+      if (!step) continue;
+      const edge = this.graph.edges[step.edgeId];
+      if (!edge) continue;
+      const key = `${step.edgeId}:${step.forward ? 1 : 0}:${edge.lanes >= 2 ? v.laneSlot : 0}`;
+      const arr = lanes.get(key) ?? [];
+      arr.push(v);
+      lanes.set(key, arr);
+    }
+
+    for (const laneVehicles of lanes.values()) {
+      laneVehicles.sort((a, b) => b.distOnEdge - a.distOnEdge);
+      for (let i = 0; i < laneVehicles.length; i++) {
+        const v = laneVehicles[i];
+        const step = v.route[v.stepIndex];
+        const edge = this.graph.edges[step.edgeId];
+        const cong = this.edgeCongestion[edge.id] ?? 0;
+
+        let targetSpeed = edge.speed * (1 - cong * 0.65) * (v.kind === 'truck' ? 0.86 : 1.0);
+
+        // Slow near intersection node at end of current edge
+        const toNodeId = step.forward ? edge.nodeB : edge.nodeA;
+        const toNode = this.graph.nodes[toNodeId];
+        if (toNode && toNode.degree >= 3 && edge.length - v.distOnEdge < 0.85) {
+          targetSpeed *= TRAFFIC_INTERSECTION_SLOW_FACTOR;
+        }
+
+        // Follow vehicle ahead in same lane at safe distance without overlapping
+        let maxAllowedDist = edge.length + 0.5;
+        if (i > 0) {
+          const ahead = laneVehicles[i - 1];
+          const gap = ahead.distOnEdge - v.distOnEdge;
+          if (gap < TRAFFIC_SAFE_HEADWAY) {
+            const brake = Math.max(0, (gap - 0.36) / (TRAFFIC_SAFE_HEADWAY - 0.36));
+            targetSpeed = Math.min(targetSpeed, ahead.speed * brake);
+          }
+          maxAllowedDist = Math.max(v.distOnEdge, ahead.distOnEdge - 0.38);
+        }
+
+        const accel = targetSpeed > v.speed ? 4.2 : 7.5;
+        v.speed += (targetSpeed - v.speed) * Math.min(1, dt * accel);
+        v.speed = Math.max(0, v.speed);
+
+        let nextDist = Math.min(maxAllowedDist, v.distOnEdge + v.speed * dt);
+        v.tripElapsedSec += dt;
+
+        if (nextDist >= edge.length) {
+          const overflow = nextDist - edge.length;
+          if (v.stepIndex + 1 < v.route.length) {
+            v.stepIndex++;
+            v.distOnEdge = Math.min(
+              this.graph.edges[v.route[v.stepIndex].edgeId].length * 0.5,
+              overflow
+            );
+          } else {
+            // Reached destination! Record commute ratio and queue return / next trip if still needed
+            const ratio = Math.max(1, v.tripElapsedSec / Math.max(0.5, v.freeFlowSec));
+            this.commuteSamples.push(ratio);
+            if (this.commuteSamples.length > 80) this.commuteSamples.shift();
+
+            if (this.vehicles.length <= desiredVehicles) {
+              const prevOrigin = v.originNode;
+              v.originNode = v.destNode;
+              const nextTrip = this.pickTripEndpoints(roads, buildings, rand);
+              v.destNode =
+                nextTrip && nextTrip.endNode !== v.originNode
+                  ? nextTrip.endNode
+                  : prevOrigin;
+
+              const cached = this.router.getCachedRoute(this.graph, v.originNode, v.destNode);
+              if (cached && cached.length > 0) {
+                v.route = cached;
+                v.stepIndex = 0;
+                v.distOnEdge = 0;
+                v.tripElapsedSec = 0;
+                v.freeFlowSec = computeRouteFreeFlowSeconds(this.graph, cached);
+              } else if (syncImmediate) {
+                const solved = this.router.solveAndCache(
+                  this.graph,
+                  v.originNode,
+                  v.destNode,
+                  this.edgeCongestion
+                );
+                if (solved && solved.length > 0) {
+                  v.route = solved;
+                  v.stepIndex = 0;
+                  v.distOnEdge = 0;
+                  v.tripElapsedSec = 0;
+                  v.freeFlowSec = computeRouteFreeFlowSeconds(this.graph, solved);
+                } else {
+                  v.route = [];
+                }
+              } else {
+                v.waitingForRoute = true;
+                this.router.enqueueRequest(v.id, v.originNode, v.destNode);
+              }
+            } else {
+              v.route = [];
+            }
+          }
+        } else {
+          v.distOnEdge = nextDist;
+        }
+
+        if (!v.waitingForRoute && v.route.length > 0) {
+          updateVehicleTransform(v, this.graph, heights, driveSide);
+        }
+      }
+    }
+
+    this.vehicles = this.vehicles.filter((v) => v.waitingForRoute || v.route.length > 0);
+
+    // 4. Compute per-edge congestion & write cellCongestion
+    if (this.edgeCongestion.length !== this.graph.edges.length) {
+      this.edgeCongestion = new Float32Array(this.graph.edges.length);
+    }
+    const edgeCounts = new Uint16Array(this.graph.edges.length);
+    for (let i = 0; i < this.vehicles.length; i++) {
+      const v = this.vehicles[i];
+      if (v.waitingForRoute) continue;
+      const step = v.route[v.stepIndex];
+      if (step && step.edgeId < edgeCounts.length) {
+        edgeCounts[step.edgeId]++;
+      }
+    }
+
+    this.cellCongestion.fill(0);
+    let overloadedCount = 0;
+    let overloadedCell: { gx: number; gz: number } | null = null;
+    let maxCong = 0;
+
+    for (let eIdx = 0; eIdx < this.graph.edges.length; eIdx++) {
+      const edge = this.graph.edges[eIdx];
+      const targetCong = Math.min(1, edgeCounts[eIdx] / Math.max(1, edge.capacity));
+      // Smoothly damp edge congestion so traffic colors/speeds don't flicker
+      const prev = this.edgeCongestion[eIdx];
+      const next = syncImmediate ? targetCong : prev + (targetCong - prev) * Math.min(1, dt * 3.0);
+      this.edgeCongestion[eIdx] = next;
+
+      if (next > maxCong) maxCong = next;
+      if (edge.isStreetTier && next >= TRAFFIC_BUSY_THRESHOLD) {
+        overloadedCount++;
+        if (!overloadedCell && edge.cells.length > 0) {
+          const mid = edge.cells[Math.floor(edge.cells.length / 2)];
+          overloadedCell = { gx: mid.gx, gz: mid.gz };
+        }
+      }
+
+      for (let c = 0; c < edge.cells.length; c++) {
+        const ci = cellIndex(edge.cells[c].gx, edge.cells[c].gz);
+        if (next > this.cellCongestion[ci]) {
+          this.cellCongestion[ci] = next;
+        }
+      }
+    }
+
+    this.overloadedStreetCount = overloadedCount;
+    this.overloadedStreetCell = overloadedCell;
+    this.maxCongestion = maxCong;
+
+    if (this.commuteSamples.length > 0) {
+      let sum = 0;
+      for (let i = 0; i < this.commuteSamples.length; i++) sum += this.commuteSamples[i];
+      this.avgCommuteRatio = sum / this.commuteSamples.length;
+    } else {
+      this.avgCommuteRatio = 1 + maxCong * 0.4;
+    }
+
+    // 5. Step Pedestrians (sidewalks + parks, capped at 150)
+    this.stepPedestrians(dt, roads, heights, facilities, population, cappedPedLimit, rand);
+  }
+
+  private stepPedestrians(
+    dt: number,
+    roads: Uint8Array,
+    heights: Float32Array,
+    facilities: ReadonlyArray<FacilityRecord>,
+    population: number,
+    pedCap: number,
+    rand: () => number
+  ): void {
+    const parks = facilities.filter((f) => f.type === 'small_park' || f.type === 'large_park');
+    const desiredPeds =
+      this.graph.edges.length === 0 && parks.length === 0
+        ? 0
+        : Math.min(
+            pedCap,
+            Math.round(population * 0.14 + parks.length * 6 + Math.min(20, this.graph.edges.length * 1.5))
+          );
+
+    this.pedSpawnAccumSec += dt;
+    if (this.pedestrians.length < desiredPeds && this.pedSpawnAccumSec >= 0.12) {
+      this.pedSpawnAccumSec = 0;
+      const toSpawn = Math.min(3, desiredPeds - this.pedestrians.length);
+      for (let s = 0; s < toSpawn; s++) {
+        if (parks.length > 0 && (this.graph.edges.length === 0 || rand() < 0.35)) {
+          const pk = parks[Math.floor(rand() * parks.length)];
+          const base = cellToWorld(pk.gx, pk.gz);
+          const off = pk.footprint === 2 ? CELL_SIZE * 0.5 : 0;
+          const angle = rand() * Math.PI * 2;
+          const span = pk.footprint === 2 ? 0.62 : 0.32;
+          const x = base.x + off + Math.cos(angle) * span;
+          const z = base.z + off + Math.sin(angle) * span;
+          const y = getCellHeight(heights, pk.gx, pk.gz) + 0.08;
+          this.pedestrians.push({
+            id: this.nextPedId++,
+            mode: 'park',
+            gx: pk.gx,
+            gz: pk.gz,
+            targetGx: pk.gx,
+            targetGz: pk.gz,
+            progress: 0,
+            speed: 0.42 + rand() * 0.25,
+            sideSign: 1,
+            parkCenterX: base.x + off,
+            parkCenterZ: base.z + off,
+            parkHalfSpan: span,
+            angle,
+            x,
+            y,
+            z,
+            yaw: angle + Math.PI / 2,
+            colorVariant: Math.floor(rand() * 5),
+          });
+        } else if (this.graph.edges.length > 0) {
+          const edge = this.graph.edges[Math.floor(rand() * this.graph.edges.length)];
+          const ci = Math.floor(rand() * edge.cells.length);
+          const c = edge.cells[ci];
+          if (roads[cellIndex(c.gx, c.gz)] === ROAD_HIGHWAY) continue;
+          const neighbors: Array<{ gx: number; gz: number }> = [];
+          for (let d = 0; d < 4; d++) {
+            const nx = c.gx + ORTHO_DIRS[d][0];
+            const nz = c.gz + ORTHO_DIRS[d][1];
+            if (isValidCell(nx, nz) && roads[cellIndex(nx, nz)] !== ROAD_NONE && roads[cellIndex(nx, nz)] !== ROAD_HIGHWAY) {
+              neighbors.push({ gx: nx, gz: nz });
+            }
+          }
+          const target = neighbors.length > 0 ? neighbors[Math.floor(rand() * neighbors.length)] : c;
+          const w = cellToWorld(c.gx, c.gz);
+          this.pedestrians.push({
+            id: this.nextPedId++,
+            mode: 'road',
+            gx: c.gx,
+            gz: c.gz,
+            targetGx: target.gx,
+            targetGz: target.gz,
+            progress: rand(),
+            speed: 0.48 + rand() * 0.25,
+            sideSign: rand() < 0.5 ? 1 : -1,
+            parkCenterX: 0,
+            parkCenterZ: 0,
+            parkHalfSpan: 0,
+            angle: 0,
+            x: w.x,
+            y: getCellHeight(heights, c.gx, c.gz) + 0.08,
+            z: w.z,
+            yaw: 0,
+            colorVariant: Math.floor(rand() * 5),
+          });
+        }
+      }
+    }
+
+    for (let i = 0; i < this.pedestrians.length; i++) {
+      const p = this.pedestrians[i];
+      if (p.mode === 'park') {
+        p.angle = (p.angle + dt * p.speed * 0.85) % (Math.PI * 2);
+        const r = p.parkHalfSpan * (0.72 + 0.25 * Math.sin(p.id + p.angle * 2));
+        p.x = p.parkCenterX + Math.cos(p.angle) * r;
+        p.z = p.parkCenterZ + Math.sin(p.angle) * r;
+        p.y = getCellHeight(heights, p.gx, p.gz) + 0.08;
+        p.yaw = Math.atan2(-Math.sin(p.angle), Math.cos(p.angle));
+      } else {
+        p.progress += dt * p.speed;
+        if (p.progress >= 1) {
+          p.progress -= 1;
+          const prevGx = p.gx;
+          const prevGz = p.gz;
+          p.gx = p.targetGx;
+          p.gz = p.targetGz;
+
+          const choices: Array<{ gx: number; gz: number }> = [];
+          for (let d = 0; d < 4; d++) {
+            const nx = p.gx + ORTHO_DIRS[d][0];
+            const nz = p.gz + ORTHO_DIRS[d][1];
+            if (!isValidCell(nx, nz)) continue;
+            const code = roads[cellIndex(nx, nz)];
+            if (code === ROAD_NONE || code === ROAD_HIGHWAY) continue;
+            choices.push({ gx: nx, gz: nz });
+          }
+          const forwardChoices = choices.filter((c) => c.gx !== prevGx || c.gz !== prevGz);
+          const pool = forwardChoices.length > 0 ? forwardChoices : choices;
+          if (pool.length > 0) {
+            const next = pool[Math.floor(rand() * pool.length)];
+            p.targetGx = next.gx;
+            p.targetGz = next.gz;
+          }
+        }
+
+        const a = cellToWorld(p.gx, p.gz);
+        const b = cellToWorld(p.targetGx, p.targetGz);
+        const rawDx = b.x - a.x;
+        const rawDz = b.z - a.z;
+        const len = Math.hypot(rawDx, rawDz) || 1;
+        const dx = rawDx / len;
+        const dz = rawDz / len;
+        const rx = -dz;
+        const rz = dx;
+        const sidewalkOffset = 0.39 * p.sideSign;
+
+        p.x = a.x + rawDx * p.progress + rx * sidewalkOffset;
+        p.z = a.z + rawDz * p.progress + rz * sidewalkOffset;
+        const cA = roads[cellIndex(p.gx, p.gz)];
+        const cB = roads[cellIndex(p.targetGx, p.targetGz)];
+        const yA = isBridgeCode(cA) ? WATER_LEVEL + 0.44 : getCellHeight(heights, p.gx, p.gz) + 0.085;
+        const yB = isBridgeCode(cB) ? WATER_LEVEL + 0.44 : getCellHeight(heights, p.targetGx, p.targetGz) + 0.085;
+        p.y = yA + (yB - yA) * p.progress;
+        p.yaw = Math.atan2(dx, dz);
+      }
+    }
+  }
+
+  public getStats(): TrafficStatsSnapshot {
+    const ratio = this.avgCommuteRatio;
+    // Long commutes (> 1.25x free-flow) or heavy congestion penalize happiness & C/I output (0..1)
+    const commutePenalty = Math.max(
+      0,
+      Math.min(1, (ratio - 1.2) * 0.65 + Math.max(0, this.maxCongestion - 0.5) * 0.5)
+    );
+    return {
+      activeVehicles: this.vehicles.length,
+      activePedestrians: this.pedestrians.length,
+      pathRequestsPerFrame: this.router.lastPathRequests,
+      pathComputeMs: this.router.lastPathComputeMs,
+      avgCommuteRatio: Number(ratio.toFixed(2)),
+      commutePenalty: Number(commutePenalty.toFixed(2)),
+      overloadedStreetCount: this.overloadedStreetCount,
+      overloadedStreetCell: this.overloadedStreetCell,
+      maxCongestion: Number(this.maxCongestion.toFixed(2)),
+      edgeCount: this.graph.edges.length,
+      nodeCount: this.graph.nodes.length,
+    };
+  }
+}
+
+// --- 3D Instanced Traffic & Pedestrian Renderer ---
+
+const CAR_PALETTE = [0xd95f52, 0x4b89dc, 0xe8b548, 0x48a878, 0xe8edf2] as const;
+const TRUCK_PALETTE = [0xebeef2, 0xd98a3c, 0x6b7b8c] as const;
+const PED_PALETTE = [0xef6f6c, 0x4ea8de, 0xf2cc8f, 0x81b29a, 0x7c6f9c] as const;
+
+const _dummy = new THREE.Object3D();
+const _color = new THREE.Color();
+
+function colorPart(geo: THREE.BufferGeometry, colorHex: number): THREE.BufferGeometry {
+  const g = geo.index ? geo.toNonIndexed() : geo.clone();
+  g.computeVertexNormals();
+  const count = g.attributes.position.count;
+  const cols = new Float32Array(count * 3);
+  const c = new THREE.Color(colorHex);
+  for (let i = 0; i < count; i++) {
+    cols[i * 3] = c.r;
+    cols[i * 3 + 1] = c.g;
+    cols[i * 3 + 2] = c.b;
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+  geo.dispose();
+  return g;
+}
+
+function vBox(
+  w: number,
+  h: number,
+  d: number,
+  x: number,
+  y: number,
+  z: number,
+  colorHex: number
+): THREE.BufferGeometry {
+  const g = new THREE.BoxGeometry(w, h, d);
+  g.translate(x, y + h * 0.5, z);
+  return colorPart(g, colorHex);
+}
+
+function buildCarGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [
+    // Chassis (white base so instanceColor tints cleanly)
+    vBox(0.16, 0.065, 0.3, 0, 0.025, 0, 0xffffff),
+    // Cabin glass
+    vBox(0.13, 0.055, 0.16, 0, 0.09, -0.02, 0x42576b),
+    // Wheels
+    vBox(0.03, 0.04, 0.06, -0.08, 0, 0.09, 0x22262b),
+    vBox(0.03, 0.04, 0.06, 0.08, 0, 0.09, 0x22262b),
+    vBox(0.03, 0.04, 0.06, -0.08, 0, -0.09, 0x22262b),
+    vBox(0.03, 0.04, 0.06, 0.08, 0, -0.09, 0x22262b),
+  ];
+  const merged = mergeGeometries(parts, false);
+  parts.forEach((p) => p.dispose());
+  merged.computeBoundingSphere();
+  return merged;
+}
+
+function buildTruckGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [
+    // Cargo box (white base tinted by instanceColor)
+    vBox(0.18, 0.13, 0.24, 0, 0.04, -0.06, 0xffffff),
+    // Cab front (+Z)
+    vBox(0.165, 0.105, 0.1, 0, 0.035, 0.12, 0xdbe2e8),
+    // Windshield
+    vBox(0.145, 0.04, 0.02, 0, 0.09, 0.165, 0x3b4d5e),
+    // Wheels
+    vBox(0.035, 0.045, 0.065, -0.09, 0, 0.11, 0x202328),
+    vBox(0.035, 0.045, 0.065, 0.09, 0, 0.11, 0x202328),
+    vBox(0.035, 0.045, 0.065, -0.09, 0, -0.1, 0x202328),
+    vBox(0.035, 0.045, 0.065, 0.09, 0, -0.1, 0x202328),
+  ];
+  const merged = mergeGeometries(parts, false);
+  parts.forEach((p) => p.dispose());
+  merged.computeBoundingSphere();
+  return merged;
+}
+
+function buildHeadlightGeometry(): THREE.BufferGeometry {
+  // Dual subtle forward light cones lying just above asphalt (+Z)
+  const left = new THREE.PlaneGeometry(0.12, 0.28);
+  left.rotateX(-Math.PI / 2);
+  left.translate(-0.055, 0.03, 0.28);
+  const right = new THREE.PlaneGeometry(0.12, 0.28);
+  right.rotateX(-Math.PI / 2);
+  right.translate(0.055, 0.03, 0.28);
+  const merged = mergeGeometries([left, right], false);
+  left.dispose();
+  right.dispose();
+  return merged;
+}
+
+function buildPedestrianGeometry(): THREE.BufferGeometry {
+  const head = new THREE.SphereGeometry(0.032, 6, 4);
+  head.translate(0, 0.145, 0);
+  const parts: THREE.BufferGeometry[] = [
+    vBox(0.055, 0.07, 0.04, 0, 0.055, 0, 0xffffff), // torso tinted by instanceColor
+    vBox(0.045, 0.055, 0.035, 0, 0, 0, 0x3b4252), // legs
+    colorPart(head, 0xf2d1b3), // head
+  ];
+  const merged = mergeGeometries(parts, false);
+  parts.forEach((p) => p.dispose());
+  merged.computeBoundingSphere();
+  return merged;
+}
+
+function createVehicleBlobShadowTexture(): THREE.CanvasTexture {
+  const size = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const half = size / 2;
+  const grad = ctx.createRadialGradient(half, half, 4, half, half, half - 2);
+  grad.addColorStop(0, 'rgba(12, 16, 26, 0.56)');
+  grad.addColorStop(0.65, 'rgba(12, 16, 26, 0.28)');
+  grad.addColorStop(1, 'rgba(12, 16, 26, 0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+export class TrafficRenderer {
+  public readonly group: THREE.Group;
+
+  private carMesh: THREE.InstancedMesh;
+  private truckMesh: THREE.InstancedMesh;
+  private shadowMesh: THREE.InstancedMesh;
+  private headlightMesh: THREE.InstancedMesh;
+  private headlightMat: THREE.MeshBasicMaterial;
+  private pedMesh: THREE.InstancedMesh;
+  private disposables: Array<{ dispose: () => void }> = [];
+
+  constructor(scene: THREE.Scene) {
+    this.group = new THREE.Group();
+    scene.add(this.group);
+
+    const vehicleMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.55,
+      metalness: 0.15,
+      flatShading: true,
+    });
+
+    const carGeo = buildCarGeometry();
+    this.carMesh = new THREE.InstancedMesh(carGeo, vehicleMat, MAX_VEHICLES);
+    this.carMesh.castShadow = true;
+    this.carMesh.receiveShadow = true;
+    this.carMesh.frustumCulled = false;
+    this.carMesh.count = 0;
+
+    const truckGeo = buildTruckGeometry();
+    this.truckMesh = new THREE.InstancedMesh(truckGeo, vehicleMat, MAX_VEHICLES);
+    this.truckMesh.castShadow = true;
+    this.truckMesh.receiveShadow = true;
+    this.truckMesh.frustumCulled = false;
+    this.truckMesh.count = 0;
+
+    const hlGeo = buildHeadlightGeometry();
+    this.headlightMat = new THREE.MeshBasicMaterial({
+      color: 0xfff1ba,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    this.headlightMesh = new THREE.InstancedMesh(hlGeo, this.headlightMat, MAX_VEHICLES);
+    this.headlightMesh.frustumCulled = false;
+    this.headlightMesh.count = 0;
+    this.headlightMesh.visible = false;
+
+    const pedGeo = buildPedestrianGeometry();
+    const pedMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.85,
+      flatShading: true,
+    });
+    this.pedMesh = new THREE.InstancedMesh(pedGeo, pedMat, MAX_PEDESTRIANS);
+    this.pedMesh.castShadow = true;
+    this.pedMesh.frustumCulled = false;
+    this.pedMesh.count = 0;
+
+    const shadowGeo = new THREE.PlaneGeometry(0.28, 0.42);
+    shadowGeo.rotateX(-Math.PI / 2);
+    const shadowTex = createVehicleBlobShadowTexture();
+    const shadowMat = new THREE.MeshBasicMaterial({
+      map: shadowTex,
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+    this.shadowMesh = new THREE.InstancedMesh(shadowGeo, shadowMat, MAX_VEHICLES);
+    this.shadowMesh.frustumCulled = false;
+    this.shadowMesh.count = 0;
+    this.shadowMesh.renderOrder = 2;
+
+    this.group.add(
+      this.shadowMesh,
+      this.carMesh,
+      this.truckMesh,
+      this.headlightMesh,
+      this.pedMesh
+    );
+    this.disposables.push(
+      vehicleMat,
+      carGeo,
+      truckGeo,
+      hlGeo,
+      this.headlightMat,
+      pedGeo,
+      pedMat,
+      shadowGeo,
+      shadowTex,
+      shadowMat
+    );
+  }
+
+  public sync(
+    vehicles: ReadonlyArray<VehicleAgent>,
+    pedestrians: ReadonlyArray<PedestrianAgent>,
+    nightFactor: number,
+    rainFactor: number
+  ): void {
+    let carCount = 0;
+    let truckCount = 0;
+    let shadowCount = 0;
+    let hlCount = 0;
+
+    const hlStrength = Math.max(0, Math.min(1, nightFactor * 1.15 + rainFactor * 0.45 - 0.15));
+    const showHeadlights = hlStrength > 0.02;
+    this.headlightMesh.visible = showHeadlights;
+    this.headlightMat.opacity = hlStrength * 0.42;
+
+    for (let i = 0; i < vehicles.length; i++) {
+      const v = vehicles[i];
+      if (v.waitingForRoute || v.route.length === 0) continue;
+
+      _dummy.position.set(v.x, v.y, v.z);
+      _dummy.rotation.set(0, v.yaw, 0);
+      _dummy.scale.setScalar(1);
+      _dummy.updateMatrix();
+
+      if (v.kind === 'truck') {
+        if (truckCount < MAX_VEHICLES) {
+          this.truckMesh.setMatrixAt(truckCount, _dummy.matrix);
+          _color.setHex(TRUCK_PALETTE[v.colorVariant % TRUCK_PALETTE.length]);
+          this.truckMesh.setColorAt(truckCount, _color);
+          truckCount++;
+        }
+      } else {
+        if (carCount < MAX_VEHICLES) {
+          this.carMesh.setMatrixAt(carCount, _dummy.matrix);
+          _color.setHex(CAR_PALETTE[v.colorVariant % CAR_PALETTE.length]);
+          this.carMesh.setColorAt(carCount, _color);
+          carCount++;
+        }
+      }
+
+      if (shadowCount < MAX_VEHICLES) {
+        _dummy.position.set(v.x, v.y - 0.004, v.z);
+        _dummy.rotation.set(0, v.yaw, 0);
+        _dummy.scale.set(v.kind === 'truck' ? 1.16 : 1.0, 1, v.kind === 'truck' ? 1.2 : 1.0);
+        _dummy.updateMatrix();
+        this.shadowMesh.setMatrixAt(shadowCount++, _dummy.matrix);
+      }
+
+      if (showHeadlights && hlCount < MAX_VEHICLES) {
+        _dummy.position.set(v.x, v.y, v.z);
+        _dummy.rotation.set(0, v.yaw, 0);
+        _dummy.scale.setScalar(1);
+        _dummy.updateMatrix();
+        this.headlightMesh.setMatrixAt(hlCount++, _dummy.matrix);
+      }
+    }
+
+    this.carMesh.count = carCount;
+    this.carMesh.instanceMatrix.needsUpdate = true;
+    if (this.carMesh.instanceColor) this.carMesh.instanceColor.needsUpdate = true;
+
+    this.truckMesh.count = truckCount;
+    this.truckMesh.instanceMatrix.needsUpdate = true;
+    if (this.truckMesh.instanceColor) this.truckMesh.instanceColor.needsUpdate = true;
+
+    this.shadowMesh.count = shadowCount;
+    this.shadowMesh.visible = shadowCount > 0;
+    if (shadowCount > 0) this.shadowMesh.instanceMatrix.needsUpdate = true;
+
+    this.headlightMesh.count = hlCount;
+    if (showHeadlights) this.headlightMesh.instanceMatrix.needsUpdate = true;
+
+    let pedCount = 0;
+    for (let i = 0; i < pedestrians.length && pedCount < MAX_PEDESTRIANS; i++) {
+      const p = pedestrians[i];
+      _dummy.position.set(p.x, p.y, p.z);
+      _dummy.rotation.set(0, p.yaw, 0);
+      _dummy.scale.setScalar(1);
+      _dummy.updateMatrix();
+      this.pedMesh.setMatrixAt(pedCount, _dummy.matrix);
+      _color.setHex(PED_PALETTE[p.colorVariant % PED_PALETTE.length]);
+      this.pedMesh.setColorAt(pedCount, _color);
+      pedCount++;
+    }
+    this.pedMesh.count = pedCount;
+    this.pedMesh.instanceMatrix.needsUpdate = true;
+    if (this.pedMesh.instanceColor) this.pedMesh.instanceColor.needsUpdate = true;
+  }
+
+  public dispose(): void {
+    this.disposables.forEach((d) => d.dispose());
+  }
+}

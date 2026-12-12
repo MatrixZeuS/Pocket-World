@@ -1,7 +1,10 @@
 import { BuildingRecord } from './buildings';
 import { GameMode, MonthlyBudgetRecord, TaxRates } from './cityModel';
 import {
+  CitySettings,
+  DEFAULT_CITY_SETTINGS,
   DEFAULT_TAX_RATES,
+  DriveSide,
   GRID_SIZE,
   HEIGHT_QUANT_SCALE,
   MAX_BUILDINGS,
@@ -9,11 +12,14 @@ import {
   MAX_HEIGHT,
   MIN_HEIGHT,
   MilestoneId,
+  QualityPreset,
   SAVE_STORAGE_KEY,
   SAVE_VERSION,
   SIM_DAYS_PER_MONTH,
   STARTING_TREASURY,
   TOTAL_CELLS,
+  TextureSetting,
+  WeatherType,
 } from './constants';
 import {
   FACILITY_DEFS,
@@ -38,6 +44,7 @@ export interface CityWorldData {
   sim: SimState;
   muted: boolean;
   volume: number;
+  settings: CitySettings;
 }
 
 export interface SerializedFacilityRow {
@@ -70,6 +77,7 @@ export interface CompactCitySave {
   unlockedMilestones: MilestoneId[];
   muted: boolean;
   volume: number;
+  settings?: Partial<CitySettings>;
   heightsB64: string;
   roadsB64: string;
   zonesB64: string;
@@ -127,6 +135,7 @@ export function createNewCityWorld(
     sim: createInitialSimState(mode, sandbox),
     muted: false,
     volume: 0.45,
+    settings: { ...DEFAULT_CITY_SETTINGS },
   };
 }
 
@@ -159,6 +168,7 @@ export function serializeCitySave(data: CityWorldData): CompactCitySave {
     unlockedMilestones: [...data.sim.unlockedMilestones],
     muted: data.muted,
     volume: Number(data.volume.toFixed(3)),
+    settings: { ...data.settings },
     heightsB64: bytesToBase64(heightBytes),
     roadsB64: bytesToBase64(data.roads),
     zonesB64: bytesToBase64(data.zones),
@@ -426,6 +436,31 @@ export function validateAndDecodeCitySave(rawObj: unknown): CityWorldData | null
       ? raw.nextFacilityId
       : maxFacId + 1;
 
+  const rawSettings = raw.settings && typeof raw.settings === 'object' ? raw.settings : {};
+  const validQuality: QualityPreset =
+    rawSettings.quality === 'low' ||
+    rawSettings.quality === 'medium' ||
+    rawSettings.quality === 'high' ||
+    rawSettings.quality === 'auto'
+      ? rawSettings.quality
+      : DEFAULT_CITY_SETTINGS.quality;
+  const validWeather: WeatherType =
+    rawSettings.weather === 'rain' ||
+    rawSettings.weather === 'fog' ||
+    rawSettings.weather === 'clear'
+      ? rawSettings.weather
+      : DEFAULT_CITY_SETTINGS.weather;
+  const validDriveSide: DriveSide =
+    rawSettings.driveSide === 'left' || rawSettings.driveSide === 'right'
+      ? rawSettings.driveSide
+      : DEFAULT_CITY_SETTINGS.driveSide;
+  const validTextures: TextureSetting =
+    rawSettings.textures === 'on' ||
+    rawSettings.textures === 'off' ||
+    rawSettings.textures === 'auto'
+      ? rawSettings.textures
+      : DEFAULT_CITY_SETTINGS.textures;
+
   return {
     terrain: {
       seed: baseTerrain.seed,
@@ -446,6 +481,20 @@ export function validateAndDecodeCitySave(rawObj: unknown): CityWorldData | null
       typeof raw.volume === 'number' && Number.isFinite(raw.volume)
         ? Math.max(0, Math.min(1, raw.volume))
         : 0.45,
+    settings: {
+      quality: validQuality,
+      textures: validTextures,
+      miniatureLook:
+        typeof rawSettings.miniatureLook === 'boolean'
+          ? rawSettings.miniatureLook
+          : DEFAULT_CITY_SETTINGS.miniatureLook,
+      weather: validWeather,
+      driveSide: validDriveSide,
+      reduceMotion:
+        typeof rawSettings.reduceMotion === 'boolean'
+          ? rawSettings.reduceMotion
+          : DEFAULT_CITY_SETTINGS.reduceMotion,
+    },
   };
 }
 

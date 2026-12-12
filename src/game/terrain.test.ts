@@ -9,13 +9,23 @@ import {
   COST_STREET,
   DAY_CYCLE_DURATION_SEC,
   GRID_SIZE,
+  MAX_PEDESTRIANS,
   MAX_UNDO_STEPS,
+  MAX_VEHICLES,
+  PHONE_TEXTURE_MEMORY_BUDGET_MB,
   SAVE_VERSION,
   SIM_DAYS_PER_MONTH,
   STARTING_TREASURY,
   TOTAL_CELLS,
   WATER_LEVEL,
 } from './constants';
+import {
+  estimateTextureGpuBytes,
+  parseAssetManifest,
+  resolveTextureQualityConfig,
+  resolveTexturesEnabled,
+  selectTextureVariantPath,
+} from './assetManager';
 import {
   BuildingRecord,
   createBuildingDefaults,
@@ -28,7 +38,9 @@ import {
   createCityFieldState,
   distributeUtilities,
   evaluateCityEconomyAndDemand,
+  generateAdvisorSuggestions,
   getSolarOutputMultiplier,
+  markRoadNetworkDirty,
   stepCityFieldsSlice,
   stepRoadComponentsBFS,
 } from './cityModel';
@@ -78,6 +90,17 @@ import {
   getZoneBrushCells,
   getZoneRectCells,
 } from './zones';
+import { OVERLAY_OPTIONS } from './overlays';
+import {
+  TrafficSimulation,
+  buildRoadGraph,
+  findAStarRoute,
+} from './traffic';
+import {
+  computePopulationTrend,
+  computeTexelSnappedShadowTarget,
+  resolveEffectiveQualityConfig,
+} from './engine';
 
 function makeFlatWorld(seed = 'unit-flat') {
   const terrain = generateTerrain(seed);
@@ -529,4 +552,384 @@ test('compact base64 save v2 roundtrips facilities/modes/taxes and rejects malfo
   assert.equal(validateAndDecodeCitySave({ ...compact, roadsB64: 'AAAA' }), null);
   assert.equal(validateAndDecodeCitySave({ ...compact, treasury: -99_000_000 }), null);
   assert.equal(parseAndValidateCitySaveJson('{bad json'), null);
+
+  // Backward compatibility: v2 save without settings falls back cleanly to defaults
+  const noSettings = { ...compact } as Record<string, unknown>;
+  delete noSettings.settings;
+  const decodedLegacy = validateAndDecodeCitySave(noSettings);
+  assert.ok(decodedLegacy !== null);
+  assert.equal(decodedLegacy.settings.driveSide, 'right');
+  assert.equal(decodedLegacy.settings.weather, 'clear');
 });
+
+test('Self-test 1: closed road loop circulates vehicles & pedestrians cleanly with right vs left lane offsets', () => {
+  const { terrain, roads } = makeFlatWorld();
+
+  // Build an 8x8 closed loop from (15,15) to (22,22)
+  for (let x = 15; x <= 22; x++) {
+    roads[cellIndex(x, 15)] = ROAD_STREET;
+    roads[cellIndex(x, 22)] = ROAD_STREET;
+  }
+  for (let z = 15; z <= 22; z++) {
+    roads[cellIndex(15, z)] = ROAD_STREET;
+    roads[cellIndex(22, z)] = ROAD_STREET;
+  }
+
+  const graph = buildRoadGraph(roads, 1);
+  assert.ok(graph.nodes.length >= 4, 'loop corners must form graph nodes');
+  assert.ok(graph.edges.length >= 4, 'loop edges must connect corners');
+
+  const buildings: BuildingRecord[] = [
+    makeBuilding({ id: 1, zoneCode: ZONE_RES_LOW, gx: 16, gz: 14, residents: 25 }),
+    makeBuilding({ id: 2, zoneCode: ZONE_COM_HIGH, gx: 21, gz: 23, jobs: 40 }),
+    makeBuilding({ id: 3, zoneCode: ZONE_IND, gx: 23, gz: 18, jobs: 30 }),
+  ];
+  const facilities: FacilityRecord[] = [
+    { id: 1, type: 'small_park', gx: 18, gz: 18, footprint: 1, yaw: 0, active: true },
+  ];
+
+  const simTraffic = new TrafficSimulation(roads);
+  for (let i = 0; i < 40; i++) {
+    simTraffic.step(0.1, roads, terrain.heights, buildings, facilities, 80, 'right', MAX_VEHICLES, MAX_PEDESTRIANS, () => ((i * 37) % 100) / 100, true);
+  }
+
+  assert.ok(simTraffic.vehicles.length > 0, 'vehicles should spawn and circulate around loop');
+  assert.ok(simTraffic.pedestrians.length > 0, 'pedestrians should walk sidewalks and park');
+  assert.ok(simTraffic.vehicles.length <= MAX_VEHICLES);
+  assert.ok(simTraffic.pedestrians.length <= MAX_PEDESTRIANS);
+
+  // Confirm lane offset flips cleanly between right and left drive sides
+  const sampleV = simTraffic.vehicles[0];
+  const rightPos = { x: sampleV.x, z: sampleV.z };
+  simTraffic.onRoadsChanged(roads, terrain.heights, [], 'left');
+  const leftV = simTraffic.vehicles.find((v) => v.id === sampleV.id);
+  assert.ok(leftV !== undefined);
+  const distBetweenLanes = Math.hypot(leftV.x - rightPos.x, leftV.z - rightPos.z);
+  assert.ok(distBetweenLanes > 0.1, 'switching right->left driving must mirror lane side');
+});
+
+test('Self-test 2: disconnected power plant causes buildings to lose power until reconnected', () => {
+  const { roads } = makeFlatWorld();
+  for (let x = 10; x <= 20; x++) roads[cellIndex(x, 12)] = ROAD_STREET;
+
+  const facilities: FacilityRecord[] = [
+    { id: 1, type: 'coal_plant', gx: 10, gz: 13, footprint: 2, yaw: 0, active: true },
+  ];
+  const home = makeBuilding({ id: 1, zoneCode: ZONE_RES_LOW, gx: 19, gz: 11 });
+  const fields = createCityFieldState();
+
+  stepRoadComponentsBFS(roads, fields, TOTAL_CELLS * 2);
+  distributeUtilities(roads, [home], facilities, 0, 'relaxed', fields, false);
+  assert.equal(home.hasPower, true, 'connected building receives power');
+
+  // Sever road at x=15 -> building loses power
+  bulldozeRoadCell(roads, 15, 12);
+  markRoadNetworkDirty(fields);
+  stepRoadComponentsBFS(roads, fields, TOTAL_CELLS * 2);
+  distributeUtilities(roads, [home], facilities, 0, 'relaxed', fields, false);
+  assert.equal(home.hasPower, false, 'disconnected building must lose power');
+});
+
+test('Self-test 3: deleting road underneath a moving vehicle reroutes or despawns cleanly without crashing', () => {
+  const { terrain, roads } = makeFlatWorld();
+  // Build two parallel routes between (10,10) and (16,10)
+  for (let x = 10; x <= 16; x++) {
+    roads[cellIndex(x, 10)] = ROAD_STREET;
+    roads[cellIndex(x, 13)] = ROAD_STREET;
+  }
+  for (let z = 10; z <= 13; z++) {
+    roads[cellIndex(10, z)] = ROAD_STREET;
+    roads[cellIndex(16, z)] = ROAD_STREET;
+  }
+
+  const buildings = [
+    makeBuilding({ id: 1, zoneCode: ZONE_RES_LOW, gx: 10, gz: 9, residents: 30 }),
+    makeBuilding({ id: 2, zoneCode: ZONE_COM_HIGH, gx: 16, gz: 14, jobs: 30 }),
+  ];
+
+  const traffic = new TrafficSimulation(roads);
+  for (let i = 0; i < 30; i++) {
+    traffic.step(0.1, roads, terrain.heights, buildings, [], 60, 'right', 60, 40, () => 0.3, true);
+  }
+  assert.ok(traffic.vehicles.length > 0);
+
+  // Pick a road tile currently occupied by a vehicle and delete it
+  const victim = traffic.vehicles[0];
+  const delGx = victim.gx;
+  const delGz = victim.gz;
+  roads[cellIndex(delGx, delGz)] = ROAD_NONE;
+
+  traffic.onRoadsChanged(roads, terrain.heights, [{ gx: delGx, gz: delGz }], 'right');
+  // Step again to confirm remaining vehicles proceed cleanly with finite coords
+  traffic.step(0.1, roads, terrain.heights, buildings, [], 60, 'right', 60, 40, () => 0.3, false);
+
+  for (const v of traffic.vehicles) {
+    assert.ok(Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z));
+    assert.notEqual(roads[cellIndex(v.gx, v.gz)], ROAD_NONE, 'no surviving vehicle sits on deleted road');
+  }
+});
+
+test('Self-test 4: saving & reloading a large city preserves >=120 buildings and CitySettings', () => {
+  const world = createNewCityWorld('metro-909', 'relaxed', false);
+  world.settings = {
+    quality: 'high',
+    textures: 'auto',
+    miniatureLook: true,
+    weather: 'rain',
+    driveSide: 'left',
+    reduceMotion: true,
+  };
+
+  for (let z = 8; z < 56; z += 4) {
+    for (let x = 8; x < 56; x++) {
+      world.roads[cellIndex(x, z)] = x % 2 === 0 ? ROAD_AVENUE : ROAD_STREET;
+    }
+  }
+
+  let bId = 1;
+  for (let z = 9; z < 55 && world.buildings.length < 130; z += 4) {
+    for (let x = 8; x < 54 && world.buildings.length < 130; x += 2) {
+      world.zones[cellIndex(x, z)] = ZONE_RES_LOW;
+      world.buildings.push(
+        makeBuilding({
+          id: bId++,
+          zoneCode: bId % 3 === 0 ? ZONE_COM_HIGH : ZONE_RES_LOW,
+          gx: x,
+          gz: z,
+          level: ((bId % 3) + 1) as 1 | 2 | 3,
+          residents: bId % 3 === 0 ? 0 : 24,
+          jobs: bId % 3 === 0 ? 18 : 0,
+        })
+      );
+    }
+  }
+  world.nextBuildingId = bId;
+
+  const compact = serializeCitySave(world);
+  const reloaded = validateAndDecodeCitySave(compact);
+  assert.ok(reloaded !== null);
+  assert.ok(reloaded.buildings.length >= 120);
+  assert.deepEqual(reloaded.settings, world.settings);
+});
+
+test('A* routing favors uncongested Avenues over congested Streets, and congestion reduces happiness & C/I output', () => {
+  const { roads } = makeFlatWorld();
+  // Route 1 (top, z=10): Street across x=10..20
+  // Route 2 (bottom, z=15): Avenue across x=10..20 with side connectors at x=10 and x=20
+  for (let x = 10; x <= 20; x++) {
+    roads[cellIndex(x, 10)] = ROAD_STREET;
+    roads[cellIndex(x, 15)] = ROAD_AVENUE;
+  }
+  for (let z = 10; z <= 15; z++) {
+    roads[cellIndex(10, z)] = ROAD_STREET;
+    roads[cellIndex(20, z)] = ROAD_STREET;
+  }
+
+  const graph = buildRoadGraph(roads, 1);
+  const startNode = graph.nodeByCell.get(cellIndex(10, 10))!;
+  const endNode = graph.nodeByCell.get(cellIndex(20, 10))!;
+  assert.ok(startNode >= 0 && endNode >= 0);
+
+  // Mark the direct Street edge heavily congested
+  const congestion = new Float32Array(graph.edges.length);
+  for (let i = 0; i < graph.edges.length; i++) {
+    if (graph.edges[i].cells.some((c) => c.gz === 10 && c.gx === 15)) {
+      congestion[i] = 0.9;
+    }
+  }
+
+  const route = findAStarRoute(graph, startNode, endNode, congestion);
+  assert.ok(route !== null && route.length > 0);
+  const usedAvenue = route.some((step) =>
+    graph.edges[step.edgeId].cells.some((c) => c.gz === 15)
+  );
+  assert.equal(usedAvenue, true, 'A* should detour via Avenue when Street is heavily congested');
+
+  // Economy impact of commutePenalty + busy street advisor tip
+  const fields = createCityFieldState();
+  const buildings = [
+    makeBuilding({ id: 1, zoneCode: ZONE_RES_LOW, gx: 11, gz: 9, residents: 40, hasPower: true, hasWater: true }),
+    makeBuilding({ id: 2, zoneCode: ZONE_COM_HIGH, gx: 12, gz: 9, jobs: 40, hasPower: true, hasWater: true }),
+  ];
+  const baseEval = evaluateCityEconomyAndDemand(
+    roads,
+    buildings,
+    [],
+    { residential: 9, commercial: 9, industrial: 9 },
+    100,
+    0,
+    'relaxed',
+    { powerCapacity: 200, powerDemand: 20, waterCapacity: 200, waterDemand: 20, abandonedCount: 0, unpoweredCount: 0, unwateredCount: 0 },
+    fields,
+    false,
+    0
+  );
+  const jammedEval = evaluateCityEconomyAndDemand(
+    roads,
+    buildings,
+    [],
+    { residential: 9, commercial: 9, industrial: 9 },
+    100,
+    0,
+    'relaxed',
+    { powerCapacity: 200, powerDemand: 20, waterCapacity: 200, waterDemand: 20, abandonedCount: 0, unpoweredCount: 0, unwateredCount: 0 },
+    fields,
+    false,
+    0.85
+  );
+  assert.ok(jammedEval.metrics.happiness < baseEval.metrics.happiness, 'long commutes lower happiness');
+  assert.ok(
+    jammedEval.metrics.incomeCom < baseEval.metrics.incomeCom,
+    'long commutes reduce commercial output'
+  );
+
+  const tips = generateAdvisorSuggestions(
+    jammedEval.metrics,
+    jammedEval.demand,
+    [],
+    50000,
+    0,
+    'relaxed',
+    false,
+    buildings,
+    0,
+    true
+  );
+  assert.ok(
+    tips.some((t) => t.includes('This road is busy. Try an Avenue or a second route.')),
+    'busy street advisor tip should surface'
+  );
+
+  assert.ok(OVERLAY_OPTIONS.some((o) => o.id === 'traffic'), 'traffic overlay registered');
+});
+
+test('AssetManager manifest parsing, variant selection, quality resolution, and phone <96MB budget', () => {
+  const parsed = parseAssetManifest({
+    game: 'Tiny Metropolis',
+    format: 'webp',
+    quality: 0.85,
+    assets: [
+      {
+        id: 'ground-grass',
+        category: 'ground',
+        paths: {
+          '1024': 'assets/ground/ground-grass-1024.webp',
+          '512': 'assets/ground/ground-grass-512.webp',
+          bump: 'assets/ground/ground-grass-bump.webp',
+        },
+        tileScale: 4,
+        flags: { transparent: false, seamless: true, derivedMaps: true, isSpriteSheet: false },
+      },
+    ],
+  });
+  assert.ok(parsed !== null && parsed.assets.length === 1);
+  assert.equal(parsed.assets[0].tileScale, 4);
+
+  // Variant selection honors touch/Low 512 vs Desktop 1024 and respects existingFiles
+  const entry = parsed.assets[0];
+  assert.equal(
+    selectTextureVariantPath(entry, true, new Set(['assets/ground/ground-grass-512.webp', 'assets/ground/ground-grass-1024.webp'])),
+    'assets/ground/ground-grass-512.webp'
+  );
+  assert.equal(
+    selectTextureVariantPath(entry, false, new Set(['assets/ground/ground-grass-512.webp', 'assets/ground/ground-grass-1024.webp'])),
+    'assets/ground/ground-grass-1024.webp'
+  );
+  // Missing 1024 gracefully selects 512 if present
+  assert.equal(
+    selectTextureVariantPath(entry, false, new Set(['assets/ground/ground-grass-512.webp'])),
+    'assets/ground/ground-grass-512.webp'
+  );
+
+  // Textures setting resolution: Auto = on for Medium and up, off for Low
+  assert.equal(resolveTexturesEnabled('auto', 'low'), false);
+  assert.equal(resolveTexturesEnabled('auto', 'medium'), true);
+  assert.equal(resolveTexturesEnabled('auto', 'high'), true);
+  assert.equal(resolveTexturesEnabled('auto', 'auto'), true);
+  assert.equal(resolveTexturesEnabled('on', 'low'), true);
+  assert.equal(resolveTexturesEnabled('off', 'high'), false);
+
+  // Quality ladder: touch selects 512, adaptiveTier 1 drops to 512, adaptiveTier 2 disables decals
+  const touchCfg = resolveTextureQualityConfig({
+    setting: 'auto',
+    quality: 'auto',
+    adaptiveTier: 0,
+    isTouch: true,
+    maxHardwareAnisotropy: 8,
+  });
+  assert.equal(touchCfg.enabled, true);
+  assert.equal(touchCfg.prefer512, true);
+  assert.equal(touchCfg.detailDecals, true);
+
+  const tier2Cfg = resolveTextureQualityConfig({
+    setting: 'auto',
+    quality: 'auto',
+    adaptiveTier: 2,
+    isTouch: false,
+    maxHardwareAnisotropy: 16,
+  });
+  assert.equal(tier2Cfg.prefer512, true);
+  assert.equal(tier2Cfg.detailDecals, false);
+  assert.equal(tier2Cfg.anisotropy, 1);
+
+  // Estimate phone texture memory across full pack at 512px (well below 96 MB budget)
+  const perTex512Bytes = estimateTextureGpuBytes(512, 512, true);
+  const fullPackCount = 46; // ground/roads/materials/sky/vfx + bump/roughness + atlases
+  const totalPhoneMb = (perTex512Bytes * fullPackCount) / (1024 * 1024);
+  assert.ok(totalPhoneMb < PHONE_TEXTURE_MEMORY_BUDGET_MB, `expected ${totalPhoneMb.toFixed(1)} MB < ${PHONE_TEXTURE_MEMORY_BUDGET_MB} MB`);
+
+  // Save round-trip preserves textures: 'off'
+  const w = createNewCityWorld('tex-save', 'relaxed', false);
+  w.settings.textures = 'off';
+  const rt = validateAndDecodeCitySave(serializeCitySave(w));
+  assert.ok(rt !== null);
+  assert.equal(rt.settings.textures, 'off');
+});
+
+test('Texel-snapped shadow bounds quantize movement and stay clamped to visible distance', () => {
+  const sunDir = { x: 0.45, y: 0.78, z: 0.43 };
+  // Lateral vector perpendicular to sunDir in XZ plane: (-sunDir.z, 0, sunDir.x)
+  const s1 = computeTexelSnappedShadowTarget(12.0, 0, -4.0, 34, sunDir, 1024);
+  const s2 = computeTexelSnappedShadowTarget(12.0 - 0.008 * sunDir.z, 0, -4.0 + 0.008 * sunDir.x, 34, sunDir, 1024);
+
+  assert.ok(Math.abs(s1.x - s2.x) < 1e-6, 'sub-texel pan snaps to exact same world texel X');
+  assert.ok(Math.abs(s1.y - s2.y) < 1e-6, 'sub-texel pan snaps to exact same world texel Y');
+  assert.ok(Math.abs(s1.z - s2.z) < 1e-6, 'sub-texel pan snaps to exact same world texel Z');
+  assert.ok(s1.orthoRadius >= 18 && s1.orthoRadius <= 48, 'ortho radius remains clamped');
+
+  const far = computeTexelSnappedShadowTarget(20, 0, 15, 34, sunDir, 1024);
+  assert.ok(Math.hypot(far.x - 20, far.z - 15) < 0.2, 'snapped target stays tightly anchored around view target');
+});
+
+test('Population trend arrow and effective quality resolution obey Low/Medium/High/SoftwareGL rules', () => {
+  assert.equal(computePopulationTrend(100, 120), 1);
+  assert.equal(computePopulationTrend(120, 95), -1);
+  assert.equal(computePopulationTrend(100, 100), 0);
+
+  const low = resolveEffectiveQualityConfig('low', 0, false, false);
+  assert.equal(low.allowPost, false);
+  assert.equal(low.allowSsao, false);
+  assert.equal(low.allowFlora, false);
+  assert.equal(low.allowStreetProps, false);
+
+  const med = resolveEffectiveQualityConfig('medium', 0, false, false);
+  assert.equal(med.allowPost, false);
+  assert.equal(med.allowSsao, false);
+  assert.equal(med.allowFlora, true);
+
+  const highDesktop = resolveEffectiveQualityConfig('high', 0, false, false);
+  assert.equal(highDesktop.allowPost, true);
+  assert.equal(highDesktop.allowNightBloom, true);
+  assert.equal(highDesktop.allowSsao, true);
+
+  const highTouch = resolveEffectiveQualityConfig('high', 0, true, false);
+  assert.equal(highTouch.allowPost, true);
+  assert.equal(highTouch.allowSsao, false, 'SSAO disabled on touch devices');
+
+  const highSoftware = resolveEffectiveQualityConfig('high', 0, false, true);
+  assert.equal(highSoftware.allowPost, false, 'Post-processing disabled under software WebGL');
+  assert.equal(highSoftware.allowSsao, false);
+});
+
+
+

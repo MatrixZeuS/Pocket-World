@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
   BULLDOZE_ROAD_REFUND_RATE,
   CELL_SIZE,
@@ -10,6 +11,7 @@ import {
   MAX_BRIDGE_LENGTH,
   PALETTE,
   SLOPE_LIMIT,
+  TOTAL_CELLS,
   UPKEEP_AVENUE,
   UPKEEP_BRIDGE,
   UPKEEP_HIGHWAY,
@@ -358,95 +360,212 @@ export function classifyRoadMask(mask: number): { shape: RoadPieceShape; rotY: n
   return { shape: 'cross', rotY: 0 };
 }
 
-function createRoadTileCanvasTexture(
-  shape: RoadPieceShape,
-  tier: 'street' | 'avenue' | 'highway',
-  maxAnisotropy: number
-): THREE.CanvasTexture {
+type DecalKind =
+  | 'dashed'
+  | 'edge'
+  | 'crosswalk'
+  | 'stopline'
+  | 'median'
+  | 'manhole'
+  | 'arrow';
+
+const DECAL_ASSET_IDS: Record<DecalKind, string> = {
+  dashed: 'decal-dashed-center-line',
+  edge: 'decal-solid-edge-line',
+  crosswalk: 'decal-crosswalk',
+  stopline: 'decal-stop-line',
+  median: 'decal-avenue-median',
+  manhole: 'decal-manhole',
+  arrow: 'decal-arrow',
+};
+
+function createProceduralDecalTexture(kind: DecalKind): THREE.CanvasTexture {
   const size = 128;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
   const ctx = canvas.getContext('2d')!;
-
-  ctx.fillStyle = tier === 'highway' ? '#9fa5ab' : '#c8c4ba';
-  ctx.fillRect(0, 0, size, size);
-
-  const roadMargin = tier === 'highway' ? 8 : tier === 'avenue' ? 14 : 24;
   const half = size / 2;
-  const roadColor =
-    tier === 'highway' ? '#2a2f36' : tier === 'avenue' ? '#373c42' : '#43484f';
 
-  ctx.fillStyle = roadColor;
-  ctx.fillRect(roadMargin, roadMargin, size - roadMargin * 2, size - roadMargin * 2);
+  if (kind === 'dashed') {
+    ctx.fillStyle = '#e8c458';
+    ctx.fillRect(half - 4, 8, 8, 34);
+    ctx.fillRect(half - 4, 72, 8, 34);
+  } else if (kind === 'edge') {
+    ctx.fillStyle = 'rgba(244, 241, 234, 0.9)';
+    ctx.fillRect(half - 4, 0, 8, size);
+  } else if (kind === 'crosswalk') {
+    ctx.fillStyle = 'rgba(248, 246, 240, 0.92)';
+    for (let x = 22; x <= 94; x += 18) {
+      ctx.fillRect(x, half - 18, 10, 36);
+    }
+  } else if (kind === 'stopline') {
+    ctx.fillStyle = 'rgba(248, 246, 240, 0.94)';
+    ctx.fillRect(22, half - 5, 84, 10);
+  } else if (kind === 'median') {
+    ctx.fillStyle = '#d4d0c5';
+    ctx.fillRect(half - 10, 4, 20, size - 8);
+    ctx.fillStyle = '#6da167';
+    ctx.fillRect(half - 7, 10, 14, size - 20);
+    ctx.fillStyle = '#48824e';
+    ctx.beginPath();
+    ctx.arc(half, 34, 6, 0, Math.PI * 2);
+    ctx.arc(half, 94, 6, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (kind === 'manhole') {
+    ctx.fillStyle = '#6b7280';
+    ctx.beginPath();
+    ctx.arc(half, half, 26, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#9ca3af';
+    ctx.lineWidth = 4;
+    ctx.stroke();
+  } else if (kind === 'arrow') {
+    ctx.fillStyle = 'rgba(248, 246, 240, 0.92)';
+    ctx.beginPath();
+    ctx.moveTo(half, 18);
+    ctx.lineTo(half + 24, 52);
+    ctx.lineTo(half + 9, 52);
+    ctx.lineTo(half + 9, 108);
+    ctx.lineTo(half - 9, 108);
+    ctx.lineTo(half - 9, 52);
+    ctx.lineTo(half - 24, 52);
+    ctx.closePath();
+    ctx.fill();
+  }
 
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function drawTiledTexSample(
+  ctx: CanvasRenderingContext2D,
+  tex: THREE.Texture | null,
+  fallbackColor: string,
+  size: number,
+  tintAlpha = 0.85
+): void {
+  ctx.fillStyle = fallbackColor;
+  ctx.fillRect(0, 0, size, size);
+  const img = tex?.image as CanvasImageSource | undefined;
+  if (!img) return;
+  ctx.save();
+  ctx.globalAlpha = tintAlpha;
+  ctx.drawImage(img, 0, 0, size, size);
+  ctx.restore();
+}
+
+function paintRoadPieceCanvas(
+  canvas: HTMLCanvasElement,
+  shape: RoadPieceShape,
+  tier: 'street' | 'avenue' | 'highway',
+  options: {
+    asphaltTex: THREE.Texture | null;
+    sidewalkTex: THREE.Texture | null;
+    bakeProceduralMarkings: boolean;
+  }
+): void {
+  const size = canvas.width;
+  const ctx = canvas.getContext('2d')!;
+  const half = size / 2;
+  const roadMargin =
+    tier === 'highway'
+      ? Math.round(size * 0.0625)
+      : tier === 'avenue'
+        ? Math.round(size * 0.11)
+        : Math.round(size * 0.1875);
+
+  // Sidewalk base
+  drawTiledTexSample(
+    ctx,
+    options.sidewalkTex,
+    tier === 'highway' ? '#9fa5ab' : '#c8c4ba',
+    size,
+    0.85
+  );
+
+  // Clip road asphalt arms
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(roadMargin, roadMargin, size - roadMargin * 2, size - roadMargin * 2);
   const armN = shape !== 'isolated';
   const armS = shape === 'straight' || shape === 'tee' || shape === 'cross';
   const armE = shape === 'corner' || shape === 'tee' || shape === 'cross';
   const armW = shape === 'cross';
+  if (armN) ctx.rect(roadMargin, 0, size - roadMargin * 2, half);
+  if (armS) ctx.rect(roadMargin, half, size - roadMargin * 2, half);
+  if (armE) ctx.rect(half, roadMargin, half, size - roadMargin * 2);
+  if (armW) ctx.rect(0, roadMargin, half, size - roadMargin * 2);
+  ctx.clip();
 
-  if (armN) ctx.fillRect(roadMargin, 0, size - roadMargin * 2, half);
-  if (armS) ctx.fillRect(roadMargin, half, size - roadMargin * 2, half);
-  if (armE) ctx.fillRect(half, roadMargin, half, size - roadMargin * 2);
-  if (armW) ctx.fillRect(0, roadMargin, half, size - roadMargin * 2);
+  const roadColor =
+    tier === 'highway' ? '#2a2f36' : tier === 'avenue' ? '#373c42' : '#43484f';
+  drawTiledTexSample(ctx, options.asphaltTex, roadColor, size, 0.88);
+  ctx.restore();
 
+  if (!options.bakeProceduralMarkings) {
+    return;
+  }
+
+  const s = size / 128;
   if (tier === 'highway') {
-    // Highway concrete barrier median + 2 lanes each side
     ctx.fillStyle = '#d4d8dc';
     if (shape === 'straight') {
-      ctx.fillRect(half - 4, 0, 8, size);
+      ctx.fillRect(half - 4 * s, 0, 8 * s, size);
     } else if (shape === 'deadend') {
-      ctx.fillRect(half - 4, 0, 8, half - 6);
+      ctx.fillRect(half - 4 * s, 0, 8 * s, half - 6 * s);
     }
     ctx.strokeStyle = '#eae8e1';
-    ctx.lineWidth = 2;
-    ctx.setLineDash([10, 8]);
+    ctx.lineWidth = 2 * s;
+    ctx.setLineDash([10 * s, 8 * s]);
     if (armN) {
       ctx.beginPath();
-      ctx.moveTo(half - 22, 0);
-      ctx.lineTo(half - 22, half);
-      ctx.moveTo(half + 22, 0);
-      ctx.lineTo(half + 22, half);
+      ctx.moveTo(half - 22 * s, 0);
+      ctx.lineTo(half - 22 * s, half);
+      ctx.moveTo(half + 22 * s, 0);
+      ctx.lineTo(half + 22 * s, half);
       ctx.stroke();
     }
     if (armS) {
       ctx.beginPath();
-      ctx.moveTo(half - 22, half);
-      ctx.lineTo(half - 22, size);
-      ctx.moveTo(half + 22, half);
-      ctx.lineTo(half + 22, size);
+      ctx.moveTo(half - 22 * s, half);
+      ctx.lineTo(half - 22 * s, size);
+      ctx.moveTo(half + 22 * s, half);
+      ctx.lineTo(half + 22 * s, size);
       ctx.stroke();
     }
   } else if (tier === 'avenue') {
     ctx.fillStyle = '#6da167';
     if (shape === 'straight') {
-      ctx.fillRect(half - 5, 0, 10, size);
+      ctx.fillRect(half - 5 * s, 0, 10 * s, size);
     } else if (shape === 'deadend') {
-      ctx.fillRect(half - 5, 0, 10, half - 8);
+      ctx.fillRect(half - 5 * s, 0, 10 * s, half - 8 * s);
     }
     ctx.strokeStyle = '#eae8e1';
-    ctx.lineWidth = 2;
-    ctx.setLineDash([8, 8]);
+    ctx.lineWidth = 2 * s;
+    ctx.setLineDash([8 * s, 8 * s]);
     if (armN) {
       ctx.beginPath();
-      ctx.moveTo(half - 18, 0);
-      ctx.lineTo(half - 18, half);
-      ctx.moveTo(half + 18, 0);
-      ctx.lineTo(half + 18, half);
+      ctx.moveTo(half - 18 * s, 0);
+      ctx.lineTo(half - 18 * s, half);
+      ctx.moveTo(half + 18 * s, 0);
+      ctx.lineTo(half + 18 * s, half);
       ctx.stroke();
     }
     if (armS) {
       ctx.beginPath();
-      ctx.moveTo(half - 18, half);
-      ctx.lineTo(half - 18, size);
-      ctx.moveTo(half + 18, half);
-      ctx.lineTo(half + 18, size);
+      ctx.moveTo(half - 18 * s, half);
+      ctx.lineTo(half - 18 * s, size);
+      ctx.moveTo(half + 18 * s, half);
+      ctx.lineTo(half + 18 * s, size);
       ctx.stroke();
     }
   } else {
     ctx.strokeStyle = '#e6be53';
-    ctx.lineWidth = 3;
-    ctx.setLineDash([10, 10]);
+    ctx.lineWidth = 3 * s;
+    ctx.setLineDash([10 * s, 10 * s]);
     ctx.beginPath();
     if (armN) {
       ctx.moveTo(half, 0);
@@ -466,28 +585,113 @@ function createRoadTileCanvasTexture(
     }
     ctx.stroke();
   }
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = maxAnisotropy;
-  tex.needsUpdate = true;
-  return tex;
 }
+
+const ROAD_SHAPES: readonly RoadPieceShape[] = [
+  'isolated',
+  'deadend',
+  'straight',
+  'corner',
+  'tee',
+  'cross',
+];
+
+function colorPropPart(geo: THREE.BufferGeometry, hex: number): THREE.BufferGeometry {
+  const g = geo.index ? geo.toNonIndexed() : geo.clone();
+  g.computeVertexNormals();
+  const count = g.attributes.position.count;
+  const cols = new Float32Array(count * 3);
+  const c = new THREE.Color(hex);
+  for (let i = 0; i < count; i++) {
+    cols[i * 3] = c.r;
+    cols[i * 3 + 1] = c.g;
+    cols[i * 3 + 2] = c.b;
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+  geo.dispose();
+  return g;
+}
+
+function buildBenchGeometry(): THREE.BufferGeometry {
+  const seat = new THREE.BoxGeometry(0.08, 0.02, 0.22);
+  seat.translate(0, 0.055, 0);
+  const back = new THREE.BoxGeometry(0.02, 0.06, 0.22);
+  back.translate(-0.032, 0.09, 0);
+  const legA = new THREE.BoxGeometry(0.065, 0.05, 0.022);
+  legA.translate(0, 0.025, -0.085);
+  const legB = new THREE.BoxGeometry(0.065, 0.05, 0.022);
+  legB.translate(0, 0.025, 0.085);
+  const parts = [
+    colorPropPart(seat, 0xb87e4b),
+    colorPropPart(back, 0xa86f3e),
+    colorPropPart(legA, 0x333a42),
+    colorPropPart(legB, 0x333a42),
+  ];
+  const merged = mergeGeometries(parts, false);
+  parts.forEach((p) => p.dispose());
+  merged.computeBoundingSphere();
+  return merged;
+}
+
+function buildHydrantGeometry(): THREE.BufferGeometry {
+  const body = new THREE.CylinderGeometry(0.028, 0.033, 0.11, 6);
+  body.translate(0, 0.055, 0);
+  const cap = new THREE.CylinderGeometry(0.015, 0.032, 0.03, 6);
+  cap.translate(0, 0.125, 0);
+  const nozzle = new THREE.BoxGeometry(0.075, 0.024, 0.024);
+  nozzle.translate(0, 0.085, 0);
+  const parts = [
+    colorPropPart(body, 0xd6453a),
+    colorPropPart(cap, 0xdbe2e8),
+    colorPropPart(nozzle, 0xc9d2db),
+  ];
+  const merged = mergeGeometries(parts, false);
+  parts.forEach((p) => p.dispose());
+  merged.computeBoundingSphere();
+  return merged;
+}
+
+const _dummy = new THREE.Object3D();
+const _dashColor = new THREE.Color();
 
 export class RoadRenderer {
   public readonly group: THREE.Group;
-  private roadMeshesGroup: THREE.Group;
   private previewGroup: THREE.Group;
+  private decalsGroup: THREE.Group;
 
   private tileGeo: THREE.BoxGeometry;
   private bridgeDeckGeo: THREE.BoxGeometry;
   private bridgeRailGeo: THREE.BoxGeometry;
   private lampPostGeo: THREE.CylinderGeometry;
   private lampHeadGeo: THREE.SphereGeometry;
+  private decalGeo: THREE.PlaneGeometry;
 
   private streetMats: Record<RoadPieceShape, THREE.MeshStandardMaterial>;
   private avenueMats: Record<RoadPieceShape, THREE.MeshStandardMaterial>;
   private highwayMats: Record<RoadPieceShape, THREE.MeshStandardMaterial>;
+  private streetCanvases: Record<RoadPieceShape, HTMLCanvasElement>;
+  private avenueCanvases: Record<RoadPieceShape, HTMLCanvasElement>;
+  private highwayCanvases: Record<RoadPieceShape, HTMLCanvasElement>;
+
+  private streetBatches: Record<RoadPieceShape, THREE.InstancedMesh>;
+  private avenueBatches: Record<RoadPieceShape, THREE.InstancedMesh>;
+  private highwayBatches: Record<RoadPieceShape, THREE.InstancedMesh>;
+
+  private bridgeDeckBatch: THREE.InstancedMesh;
+  private bridgeRailBatch: THREE.InstancedMesh;
+  private lampPostBatch: THREE.InstancedMesh;
+  private lampHeadBatch: THREE.InstancedMesh;
+  private benchBatch: THREE.InstancedMesh;
+  private hydrantBatch: THREE.InstancedMesh;
+  private detailPropsEnabled = true;
+
+  private decalMats: Record<DecalKind, THREE.MeshStandardMaterial>;
+  private decalFallbackTex: Record<DecalKind, THREE.CanvasTexture>;
+  private decalBatches: Record<DecalKind, THREE.InstancedMesh>;
+  private decalsEnabled = true;
+  private detailDecalsAllowed = true;
+  private hasTexturePack = false;
+
   private bridgeDeckMat: THREE.MeshStandardMaterial;
   private bridgeRailMat: THREE.MeshStandardMaterial;
   private lampPostMat: THREE.MeshStandardMaterial;
@@ -496,16 +700,20 @@ export class RoadRenderer {
   private ghostValidMat: THREE.MeshBasicMaterial;
   private ghostInvalidMat: THREE.MeshBasicMaterial;
   private ghostGeo: THREE.BoxGeometry;
+  private previewDashBatch: THREE.InstancedMesh;
+  private previewPoints: Array<{ x: number; y: number; z: number; valid: boolean }> = [];
 
+  private lastHeights: Float32Array | null = null;
+  private lastRoads: Uint8Array | null = null;
   private disposables: Array<{ dispose: () => void }> = [];
 
   constructor(scene: THREE.Scene, maxAnisotropy: number) {
     this.group = new THREE.Group();
     scene.add(this.group);
 
-    this.roadMeshesGroup = new THREE.Group();
+    this.decalsGroup = new THREE.Group();
     this.previewGroup = new THREE.Group();
-    this.group.add(this.roadMeshesGroup, this.previewGroup);
+    this.group.add(this.decalsGroup, this.previewGroup);
 
     this.tileGeo = new THREE.BoxGeometry(CELL_SIZE, 0.08, CELL_SIZE);
     this.bridgeDeckGeo = new THREE.BoxGeometry(CELL_SIZE, 0.14, CELL_SIZE);
@@ -513,16 +721,35 @@ export class RoadRenderer {
     this.lampPostGeo = new THREE.CylinderGeometry(0.025, 0.035, 0.52, 5);
     this.lampPostGeo.translate(0, 0.26, 0);
     this.lampHeadGeo = new THREE.SphereGeometry(0.065, 6, 4);
+    this.decalGeo = new THREE.PlaneGeometry(1, 1);
+    this.decalGeo.rotateX(-Math.PI / 2);
     this.ghostGeo = new THREE.BoxGeometry(CELL_SIZE * 0.94, 0.12, CELL_SIZE * 0.94);
 
-    const shapes: RoadPieceShape[] = ['isolated', 'deadend', 'straight', 'corner', 'tee', 'cross'];
     this.streetMats = {} as Record<RoadPieceShape, THREE.MeshStandardMaterial>;
     this.avenueMats = {} as Record<RoadPieceShape, THREE.MeshStandardMaterial>;
     this.highwayMats = {} as Record<RoadPieceShape, THREE.MeshStandardMaterial>;
+    this.streetCanvases = {} as Record<RoadPieceShape, HTMLCanvasElement>;
+    this.avenueCanvases = {} as Record<RoadPieceShape, HTMLCanvasElement>;
+    this.highwayCanvases = {} as Record<RoadPieceShape, HTMLCanvasElement>;
+    this.streetBatches = {} as Record<RoadPieceShape, THREE.InstancedMesh>;
+    this.avenueBatches = {} as Record<RoadPieceShape, THREE.InstancedMesh>;
+    this.highwayBatches = {} as Record<RoadPieceShape, THREE.InstancedMesh>;
 
-    for (const s of shapes) {
-      const makeMat = (tier: 'street' | 'avenue' | 'highway') => {
-        const tex = createRoadTileCanvasTexture(s, tier, maxAnisotropy);
+    for (const s of ROAD_SHAPES) {
+      const makeBatch = (tier: 'street' | 'avenue' | 'highway') => {
+        const canvas = document.createElement('canvas');
+        canvas.width = 128;
+        canvas.height = 128;
+        paintRoadPieceCanvas(canvas, s, tier, {
+          asphaltTex: null,
+          sidewalkTex: null,
+          bakeProceduralMarkings: true,
+        });
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.anisotropy = Math.min(8, maxAnisotropy);
+        tex.needsUpdate = true;
+
         const mat = new THREE.MeshStandardMaterial({
           map: tex,
           color: 0xffffff,
@@ -532,12 +759,30 @@ export class RoadRenderer {
           polygonOffsetFactor: -1,
           polygonOffsetUnits: -1,
         });
+
+        const batch = new THREE.InstancedMesh(this.tileGeo, mat, TOTAL_CELLS);
+        batch.receiveShadow = true;
+        batch.frustumCulled = false;
+        batch.count = 0;
+        this.group.add(batch);
         this.disposables.push(tex, mat);
-        return mat;
+        return { canvas, mat, batch };
       };
-      this.streetMats[s] = makeMat('street');
-      this.avenueMats[s] = makeMat('avenue');
-      this.highwayMats[s] = makeMat('highway');
+
+      const st = makeBatch('street');
+      this.streetCanvases[s] = st.canvas;
+      this.streetMats[s] = st.mat;
+      this.streetBatches[s] = st.batch;
+
+      const av = makeBatch('avenue');
+      this.avenueCanvases[s] = av.canvas;
+      this.avenueMats[s] = av.mat;
+      this.avenueBatches[s] = av.batch;
+
+      const hw = makeBatch('highway');
+      this.highwayCanvases[s] = hw.canvas;
+      this.highwayMats[s] = hw.mat;
+      this.highwayBatches[s] = hw.batch;
     }
 
     this.bridgeDeckMat = new THREE.MeshStandardMaterial({
@@ -563,6 +808,86 @@ export class RoadRenderer {
       roughness: 0.3,
     });
 
+    this.bridgeDeckBatch = new THREE.InstancedMesh(this.bridgeDeckGeo, this.bridgeDeckMat, 512);
+    this.bridgeDeckBatch.castShadow = true;
+    this.bridgeDeckBatch.receiveShadow = true;
+    this.bridgeDeckBatch.frustumCulled = false;
+    this.bridgeDeckBatch.count = 0;
+
+    this.bridgeRailBatch = new THREE.InstancedMesh(this.bridgeRailGeo, this.bridgeRailMat, 1024);
+    this.bridgeRailBatch.frustumCulled = false;
+    this.bridgeRailBatch.count = 0;
+
+    this.lampPostBatch = new THREE.InstancedMesh(this.lampPostGeo, this.lampPostMat, TOTAL_CELLS);
+    this.lampPostBatch.frustumCulled = false;
+    this.lampPostBatch.count = 0;
+
+    this.lampHeadBatch = new THREE.InstancedMesh(this.lampHeadGeo, this.lampGlowMat, TOTAL_CELLS);
+    this.lampHeadBatch.frustumCulled = false;
+    this.lampHeadBatch.count = 0;
+
+    const benchGeo = buildBenchGeometry();
+    const hydrantGeo = buildHydrantGeometry();
+    const propMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.72,
+      flatShading: true,
+    });
+    this.benchBatch = new THREE.InstancedMesh(benchGeo, propMat, 512);
+    this.benchBatch.frustumCulled = false;
+    this.benchBatch.count = 0;
+
+    this.hydrantBatch = new THREE.InstancedMesh(hydrantGeo, propMat, 256);
+    this.hydrantBatch.frustumCulled = false;
+    this.hydrantBatch.count = 0;
+
+    this.group.add(
+      this.bridgeDeckBatch,
+      this.bridgeRailBatch,
+      this.lampPostBatch,
+      this.lampHeadBatch,
+      this.benchBatch,
+      this.hydrantBatch
+    );
+
+    // Instanced transparent road decal overlays with polygonOffset to avoid z-fighting
+    this.decalMats = {} as Record<DecalKind, THREE.MeshStandardMaterial>;
+    this.decalFallbackTex = {} as Record<DecalKind, THREE.CanvasTexture>;
+    this.decalBatches = {} as Record<DecalKind, THREE.InstancedMesh>;
+
+    const decalKinds: DecalKind[] = [
+      'dashed',
+      'edge',
+      'crosswalk',
+      'stopline',
+      'median',
+      'manhole',
+      'arrow',
+    ];
+    for (const kind of decalKinds) {
+      const fb = createProceduralDecalTexture(kind);
+      const mat = new THREE.MeshStandardMaterial({
+        map: fb,
+        transparent: true,
+        opacity: 0.94,
+        roughness: 0.78,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      });
+      const maxInstances = kind === 'edge' || kind === 'crosswalk' ? TOTAL_CELLS * 2 : TOTAL_CELLS;
+      const batch = new THREE.InstancedMesh(this.decalGeo, mat, maxInstances);
+      batch.frustumCulled = false;
+      batch.count = 0;
+      batch.renderOrder = 2;
+      this.decalsGroup.add(batch);
+      this.decalFallbackTex[kind] = fb;
+      this.decalMats[kind] = mat;
+      this.decalBatches[kind] = batch;
+      this.disposables.push(fb, mat);
+    }
+
     this.ghostValidMat = new THREE.MeshBasicMaterial({
       color: PALETTE.ghostValid,
       transparent: true,
@@ -576,13 +901,34 @@ export class RoadRenderer {
       depthWrite: false,
     });
 
+    const dashGeo = new THREE.PlaneGeometry(0.14, 0.28);
+    dashGeo.rotateX(-Math.PI / 2);
+    const dashMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.92,
+      depthWrite: false,
+    });
+    this.previewDashBatch = new THREE.InstancedMesh(dashGeo, dashMat, 128);
+    this.previewDashBatch.frustumCulled = false;
+    this.previewDashBatch.count = 0;
+    this.previewDashBatch.visible = false;
+    this.previewDashBatch.renderOrder = 4;
+    this.group.add(this.previewDashBatch);
+
     this.disposables.push(
       this.tileGeo,
       this.bridgeDeckGeo,
       this.bridgeRailGeo,
       this.lampPostGeo,
       this.lampHeadGeo,
+      this.decalGeo,
       this.ghostGeo,
+      benchGeo,
+      hydrantGeo,
+      propMat,
+      dashGeo,
+      dashMat,
       this.bridgeDeckMat,
       this.bridgeRailMat,
       this.lampPostMat,
@@ -592,10 +938,159 @@ export class RoadRenderer {
     );
   }
 
-  public syncRoads(heights: Float32Array, roads: Uint8Array): void {
-    while (this.roadMeshesGroup.children.length > 0) {
-      this.roadMeshesGroup.remove(this.roadMeshesGroup.children[0]);
+  public applyAssetTextures(assets: import('./assetManager').AssetManager): void {
+    const cfg = assets.getQualityConfig();
+    const streetTex = assets.getTexture('road-street-asphalt');
+    const avenueTex = assets.getTexture('road-avenue-asphalt');
+    const sidewalkTex = assets.getTexture('road-sidewalk-pavement');
+
+    const hasRoadTextures = cfg.enabled && Boolean(streetTex || avenueTex || sidewalkTex);
+    const hasAnyDecalAsset =
+      cfg.enabled &&
+      (Object.keys(DECAL_ASSET_IDS) as DecalKind[]).some((k) =>
+        Boolean(assets.getTexture(DECAL_ASSET_IDS[k]))
+      );
+
+    this.hasTexturePack = hasRoadTextures || hasAnyDecalAsset;
+    this.detailDecalsAllowed = cfg.detailDecals;
+
+    // Show instanced decal overlays when detailDecals active AND textures/decals enabled
+    this.decalsEnabled = this.detailDecalsAllowed && this.hasTexturePack;
+    this.decalsGroup.visible = this.decalsEnabled;
+
+    const targetSize = hasRoadTextures ? (cfg.prefer512 ? 128 : 256) : 128;
+
+    const refreshTier = (
+      canvases: Record<RoadPieceShape, HTMLCanvasElement>,
+      mats: Record<RoadPieceShape, THREE.MeshStandardMaterial>,
+      tier: 'street' | 'avenue' | 'highway',
+      asphaltTex: THREE.Texture | null
+    ) => {
+      for (const s of ROAD_SHAPES) {
+        const canvas = canvases[s];
+        if (canvas.width !== targetSize) {
+          canvas.width = targetSize;
+          canvas.height = targetSize;
+        }
+        paintRoadPieceCanvas(canvas, s, tier, {
+          asphaltTex,
+          sidewalkTex,
+          bakeProceduralMarkings: !this.decalsEnabled,
+        });
+        const oldMap = mats[s].map;
+        const newMap = new THREE.CanvasTexture(canvas);
+        newMap.colorSpace = THREE.SRGBColorSpace;
+        newMap.anisotropy = cfg.anisotropy;
+        newMap.needsUpdate = true;
+        mats[s].map = newMap;
+        mats[s].needsUpdate = true;
+        if (oldMap && oldMap !== newMap) oldMap.dispose();
+      }
+    };
+
+    refreshTier(
+      this.streetCanvases,
+      this.streetMats,
+      'street',
+      cfg.enabled ? streetTex : null
+    );
+    refreshTier(
+      this.avenueCanvases,
+      this.avenueMats,
+      'avenue',
+      cfg.enabled ? avenueTex ?? streetTex : null
+    );
+    refreshTier(
+      this.highwayCanvases,
+      this.highwayMats,
+      'highway',
+      cfg.enabled ? avenueTex ?? streetTex : null
+    );
+
+    // Update decal materials
+    for (const kind of Object.keys(DECAL_ASSET_IDS) as DecalKind[]) {
+      const loaded = cfg.enabled ? assets.getTexture(DECAL_ASSET_IDS[kind]) : null;
+      this.decalMats[kind].map = loaded ?? this.decalFallbackTex[kind];
+      this.decalMats[kind].needsUpdate = true;
     }
+
+    // Track procedural canvas textures (~18 * targetSize^2) in AssetManager GPU budget
+    const canvasBytes = 18 * targetSize * targetSize * 4 * 1.3334;
+    assets.registerSubsystemGpuUsage('roads-generated', 18, canvasBytes);
+
+    if (this.lastHeights && this.lastRoads) {
+      this.syncRoads(this.lastHeights, this.lastRoads);
+    }
+  }
+
+  public setDetailDecalsEnabled(enabled: boolean): void {
+    this.detailDecalsAllowed = enabled;
+    const nextVisible = this.detailDecalsAllowed && this.hasTexturePack;
+    if (nextVisible !== this.decalsEnabled) {
+      this.decalsEnabled = nextVisible;
+      this.decalsGroup.visible = nextVisible;
+      if (this.lastHeights && this.lastRoads) {
+        this.syncRoads(this.lastHeights, this.lastRoads);
+      }
+    }
+  }
+
+  public setDetailPropsEnabled(enabled: boolean): void {
+    this.detailPropsEnabled = enabled;
+    this.benchBatch.visible = enabled;
+    this.hydrantBatch.visible = enabled;
+  }
+
+  public syncRoads(heights: Float32Array, roads: Uint8Array): void {
+    this.lastHeights = heights;
+    this.lastRoads = roads;
+
+    const streetCounts: Record<RoadPieceShape, number> = {
+      isolated: 0,
+      deadend: 0,
+      straight: 0,
+      corner: 0,
+      tee: 0,
+      cross: 0,
+    };
+    const avenueCounts: Record<RoadPieceShape, number> = { ...streetCounts };
+    const highwayCounts: Record<RoadPieceShape, number> = { ...streetCounts };
+    const decalCounts: Record<DecalKind, number> = {
+      dashed: 0,
+      edge: 0,
+      crosswalk: 0,
+      stopline: 0,
+      median: 0,
+      manhole: 0,
+      arrow: 0,
+    };
+
+    let bridgeCount = 0;
+    let railCount = 0;
+    let lampCount = 0;
+    let benchCount = 0;
+    let hydrantCount = 0;
+
+    const pushDecal = (
+      kind: DecalKind,
+      x: number,
+      y: number,
+      z: number,
+      rotY: number,
+      sx: number,
+      sz: number
+    ) => {
+      if (!this.decalsEnabled) return;
+      const batch = this.decalBatches[kind];
+      const idx = decalCounts[kind];
+      if (idx >= batch.instanceMatrix.count) return;
+      _dummy.position.set(x, y, z);
+      _dummy.rotation.set(0, rotY, 0);
+      _dummy.scale.set(sx, 1, sz);
+      _dummy.updateMatrix();
+      batch.setMatrixAt(idx, _dummy.matrix);
+      decalCounts[kind] = idx + 1;
+    };
 
     for (let gz = 0; gz < GRID_SIZE; gz++) {
       for (let gx = 0; gx < GRID_SIZE; gx++) {
@@ -605,52 +1100,172 @@ export class RoadRenderer {
         const { x, z } = cellToWorld(gx, gz);
         const mask = getRoadNeighborMask(roads, gx, gz);
         const { shape, rotY } = classifyRoadMask(mask);
-        const mat = isHighwayCode(code)
-          ? this.highwayMats[shape]
+        const tier: 'street' | 'avenue' | 'highway' = isHighwayCode(code)
+          ? 'highway'
           : isAvenueCode(code)
-            ? this.avenueMats[shape]
-            : this.streetMats[shape];
+            ? 'avenue'
+            : 'street';
 
-        if (isBridgeCode(code)) {
-          const bridge = new THREE.Group();
-          bridge.position.set(x, WATER_LEVEL + 0.34, z);
-          const ew = (mask & 2) !== 0 || (mask & 8) !== 0;
-          if (!ew && ((mask & 1) !== 0 || (mask & 4) !== 0)) {
-            bridge.rotation.y = Math.PI / 2;
+        const isBridge = isBridgeCode(code);
+        const roadY = isBridge ? WATER_LEVEL + 0.4 : getCellHeight(heights, gx, gz) + 0.04;
+        const ew = (mask & 2) !== 0 || (mask & 8) !== 0;
+        const tileRotY = isBridge ? (ew ? Math.PI / 2 : 0) : rotY;
+
+        if (isBridge && bridgeCount < 512) {
+          const bridgeYaw = !ew && ((mask & 1) !== 0 || (mask & 4) !== 0) ? Math.PI / 2 : 0;
+          _dummy.position.set(x, WATER_LEVEL + 0.34, z);
+          _dummy.rotation.set(0, bridgeYaw, 0);
+          _dummy.scale.setScalar(1);
+          _dummy.updateMatrix();
+          this.bridgeDeckBatch.setMatrixAt(bridgeCount++, _dummy.matrix);
+
+          if (railCount + 1 < 1024) {
+            const cosB = Math.cos(bridgeYaw);
+            const sinB = Math.sin(bridgeYaw);
+            for (const side of [0.46, -0.46]) {
+              _dummy.position.set(x + sinB * side, WATER_LEVEL + 0.48, z + cosB * side);
+              _dummy.rotation.set(0, bridgeYaw, 0);
+              _dummy.scale.setScalar(1);
+              _dummy.updateMatrix();
+              this.bridgeRailBatch.setMatrixAt(railCount++, _dummy.matrix);
+            }
           }
-          const deck = new THREE.Mesh(this.bridgeDeckGeo, this.bridgeDeckMat);
-          deck.castShadow = true;
-          deck.receiveShadow = true;
+        }
 
-          const topRoad = new THREE.Mesh(this.tileGeo, mat);
-          topRoad.position.y = 0.06;
-          topRoad.rotation.y = ew ? Math.PI / 2 : 0;
-          topRoad.receiveShadow = true;
-
-          const r1 = new THREE.Mesh(this.bridgeRailGeo, this.bridgeRailMat);
-          r1.position.set(0, 0.14, 0.46);
-          const r2 = new THREE.Mesh(this.bridgeRailGeo, this.bridgeRailMat);
-          r2.position.set(0, 0.14, -0.46);
-
-          bridge.add(deck, topRoad, r1, r2);
-          this.roadMeshesGroup.add(bridge);
+        // Road surface instance
+        _dummy.position.set(x, roadY, z);
+        _dummy.rotation.set(0, tileRotY, 0);
+        _dummy.scale.setScalar(1);
+        _dummy.updateMatrix();
+        if (tier === 'highway') {
+          this.highwayBatches[shape].setMatrixAt(highwayCounts[shape]++, _dummy.matrix);
+        } else if (tier === 'avenue') {
+          this.avenueBatches[shape].setMatrixAt(avenueCounts[shape]++, _dummy.matrix);
         } else {
-          const y = getCellHeight(heights, gx, gz) + 0.04;
-          const tile = new THREE.Mesh(this.tileGeo, mat);
-          tile.position.set(x, y, z);
-          tile.rotation.y = rotY;
-          tile.receiveShadow = true;
-          this.roadMeshesGroup.add(tile);
+          this.streetBatches[shape].setMatrixAt(streetCounts[shape]++, _dummy.matrix);
+        }
 
-          if ((gx + gz) % 3 === 0) {
-            const post = new THREE.Mesh(this.lampPostGeo, this.lampPostMat);
-            post.position.set(x + 0.38, y + 0.02, z + 0.38);
-            const head = new THREE.Mesh(this.lampHeadGeo, this.lampGlowMat);
-            head.position.set(x + 0.38, y + 0.56, z + 0.38);
-            this.roadMeshesGroup.add(post, head);
+        // Street lamp instance (non-bridges)
+        if (!isBridge && (gx + gz) % 3 === 0 && lampCount < TOTAL_CELLS) {
+          const lampBaseY = roadY - 0.02;
+          _dummy.position.set(x + 0.38, lampBaseY, z + 0.38);
+          _dummy.rotation.set(0, 0, 0);
+          _dummy.scale.setScalar(1);
+          _dummy.updateMatrix();
+          this.lampPostBatch.setMatrixAt(lampCount, _dummy.matrix);
+
+          _dummy.position.set(x + 0.38, lampBaseY + 0.54, z + 0.38);
+          _dummy.updateMatrix();
+          this.lampHeadBatch.setMatrixAt(lampCount, _dummy.matrix);
+          lampCount++;
+        }
+
+        // Cozy street props: benches along straight walkable sidewalks & fire hydrants near corners
+        if (!isBridge && tier !== 'highway') {
+          const propY = roadY + 0.036;
+          if (shape === 'straight' && (gx + gz) % 4 === 1 && benchCount < 512) {
+            const cosR = Math.cos(tileRotY);
+            const sinR = Math.sin(tileRotY);
+            _dummy.position.set(x - 0.38 * cosR, propY, z + 0.38 * sinR);
+            _dummy.rotation.set(0, tileRotY, 0);
+            _dummy.scale.setScalar(1);
+            _dummy.updateMatrix();
+            this.benchBatch.setMatrixAt(benchCount++, _dummy.matrix);
+          } else if (
+            (shape === 'corner' || shape === 'tee' || shape === 'cross') &&
+            (gx * 3 + gz * 5) % 5 === 0 &&
+            hydrantCount < 256
+          ) {
+            _dummy.position.set(x - 0.39, propY, z - 0.39);
+            _dummy.rotation.set(0, ((gx + gz) & 3) * (Math.PI / 2), 0);
+            _dummy.scale.setScalar(1);
+            _dummy.updateMatrix();
+            this.hydrantBatch.setMatrixAt(hydrantCount++, _dummy.matrix);
+          }
+        }
+
+        // Place transparent road decals by piece shape & rotation
+        if (this.decalsEnabled) {
+          const decalY = roadY + 0.046;
+          const cosR = Math.cos(tileRotY);
+          const sinR = Math.sin(tileRotY);
+          const worldOff = (lx: number, lz: number) => ({
+            wx: x + lx * cosR + lz * sinR,
+            wz: z - lx * sinR + lz * cosR,
+          });
+
+          if (shape === 'straight' || shape === 'deadend') {
+            if (tier === 'street') {
+              pushDecal('dashed', x, decalY, z, tileRotY, 0.2, shape === 'straight' ? 0.96 : 0.55);
+            } else {
+              // Median & dual lane markings on avenues/highways
+              pushDecal('median', x, decalY + 0.002, z, tileRotY, 0.24, shape === 'straight' ? 0.92 : 0.5);
+              for (const laneX of [-0.22, 0.22]) {
+                const p = worldOff(laneX, 0);
+                pushDecal('edge', p.wx, decalY, p.wz, tileRotY, 0.08, 0.96);
+              }
+              if ((gx + gz) % 4 === 0 && shape === 'straight') {
+                const aPos = worldOff(0.16, 0);
+                pushDecal('arrow', aPos.wx, decalY + 0.001, aPos.wz, tileRotY, 0.16, 0.24);
+              }
+            }
+          } else if (shape === 'tee' || shape === 'cross') {
+            // Crosswalks + stop lines on intersection approaches
+            const armOffsets: Array<{ dx: number; dz: number; yaw: number }> = [];
+            if ((mask & 1) !== 0) armOffsets.push({ dx: 0, dz: -0.34, yaw: 0 });
+            if ((mask & 4) !== 0) armOffsets.push({ dx: 0, dz: 0.34, yaw: Math.PI });
+            if ((mask & 2) !== 0) armOffsets.push({ dx: 0.34, dz: 0, yaw: -Math.PI / 2 });
+            if ((mask & 8) !== 0) armOffsets.push({ dx: -0.34, dz: 0, yaw: Math.PI / 2 });
+
+            for (let a = 0; a < armOffsets.length; a++) {
+              const arm = armOffsets[a];
+              pushDecal('crosswalk', x + arm.dx, decalY, z + arm.dz, arm.yaw, 0.44, 0.18);
+              if (a % 2 === 0) {
+                pushDecal(
+                  'stopline',
+                  x + arm.dx * 0.68,
+                  decalY + 0.001,
+                  z + arm.dz * 0.68,
+                  arm.yaw,
+                  0.42,
+                  0.07
+                );
+              }
+            }
+            pushDecal('manhole', x + 0.1, decalY + 0.002, z - 0.1, 0, 0.14, 0.14);
+          } else if (shape === 'corner' && (gx + gz) % 3 === 0) {
+            pushDecal('manhole', x, decalY + 0.001, z, 0, 0.14, 0.14);
           }
         }
       }
+    }
+
+    for (const s of ROAD_SHAPES) {
+      this.streetBatches[s].count = streetCounts[s];
+      this.streetBatches[s].instanceMatrix.needsUpdate = true;
+      this.avenueBatches[s].count = avenueCounts[s];
+      this.avenueBatches[s].instanceMatrix.needsUpdate = true;
+      this.highwayBatches[s].count = highwayCounts[s];
+      this.highwayBatches[s].instanceMatrix.needsUpdate = true;
+    }
+
+    this.bridgeDeckBatch.count = bridgeCount;
+    this.bridgeDeckBatch.instanceMatrix.needsUpdate = true;
+    this.bridgeRailBatch.count = railCount;
+    this.bridgeRailBatch.instanceMatrix.needsUpdate = true;
+    this.lampPostBatch.count = lampCount;
+    this.lampPostBatch.instanceMatrix.needsUpdate = true;
+    this.lampHeadBatch.count = lampCount;
+    this.lampHeadBatch.instanceMatrix.needsUpdate = true;
+    this.benchBatch.count = benchCount;
+    this.benchBatch.instanceMatrix.needsUpdate = true;
+    this.hydrantBatch.count = hydrantCount;
+    this.hydrantBatch.instanceMatrix.needsUpdate = true;
+
+    for (const kind of Object.keys(DECAL_ASSET_IDS) as DecalKind[]) {
+      const batch = this.decalBatches[kind];
+      batch.count = decalCounts[kind];
+      batch.instanceMatrix.needsUpdate = true;
     }
   }
 
@@ -658,10 +1273,12 @@ export class RoadRenderer {
     while (this.previewGroup.children.length > 0) {
       this.previewGroup.remove(this.previewGroup.children[0]);
     }
+    this.previewPoints.length = 0;
     for (let i = 0; i < cells.length; i++) {
       const c = cells[i];
       const { x, z } = cellToWorld(c.gx, c.gz);
       const y = Math.max(WATER_LEVEL + 0.25, getCellHeight(heights, c.gx, c.gz)) + 0.08;
+      this.previewPoints.push({ x, y: y + 0.07, z, valid: c.valid });
       const m = new THREE.Mesh(
         this.ghostGeo,
         c.valid ? this.ghostValidMat : this.ghostInvalidMat
@@ -669,10 +1286,84 @@ export class RoadRenderer {
       m.position.set(x, y, z);
       this.previewGroup.add(m);
     }
+    if (this.previewPoints.length === 0) {
+      this.previewDashBatch.visible = false;
+      this.previewDashBatch.count = 0;
+    }
+  }
+
+  public updatePreviewAnimation(elapsedSec: number, reducedMotion: boolean): void {
+    const pulse = reducedMotion ? 0.5 : 0.5 + 0.5 * Math.sin(elapsedSec * 4.8);
+    this.ghostValidMat.opacity = 0.42 + pulse * 0.18;
+    this.ghostInvalidMat.opacity = 0.46 + pulse * 0.18;
+
+    const pts = this.previewPoints;
+    if (pts.length < 2) {
+      this.previewDashBatch.visible = false;
+      this.previewDashBatch.count = 0;
+      return;
+    }
+
+    const spacing = 0.52;
+    const scroll = reducedMotion ? 0 : (elapsedSec * 1.45) % spacing;
+    let dashCount = 0;
+    let accumDist = 0;
+
+    for (let i = 0; i < pts.length - 1 && dashCount < 128; i++) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      const dx = b.x - a.x;
+      const dz = b.z - a.z;
+      const segLen = Math.hypot(dx, dz);
+      if (segLen < 0.01) continue;
+      const yaw = Math.atan2(dx, dz);
+      const valid = a.valid && b.valid;
+      _dashColor.setHex(valid ? 0x99f6e4 : 0xfca5a5);
+
+      let d = (spacing - ((accumDist - scroll + spacing * 10) % spacing)) % spacing;
+      while (d <= segLen && dashCount < 128) {
+        const t = d / segLen;
+        _dummy.position.set(a.x + dx * t, a.y + (b.y - a.y) * t, a.z + dz * t);
+        _dummy.rotation.set(0, yaw, 0);
+        _dummy.scale.setScalar(1);
+        _dummy.updateMatrix();
+        this.previewDashBatch.setMatrixAt(dashCount, _dummy.matrix);
+        this.previewDashBatch.setColorAt(dashCount, _dashColor);
+        dashCount++;
+        d += spacing;
+      }
+      accumDist += segLen;
+    }
+
+    this.previewDashBatch.count = dashCount;
+    this.previewDashBatch.visible = dashCount > 0;
+    if (dashCount > 0) {
+      this.previewDashBatch.instanceMatrix.needsUpdate = true;
+      if (this.previewDashBatch.instanceColor) {
+        this.previewDashBatch.instanceColor.needsUpdate = true;
+      }
+    }
   }
 
   public updateNightGlow(nightFactor: number): void {
     this.lampGlowMat.emissiveIntensity = 0.1 + nightFactor * 1.9;
+  }
+
+  public setWeatherWetness(rainFactor: number): void {
+    const r = 0.84 - rainFactor * 0.6;
+    const m = rainFactor * 0.16;
+    const tint = 1 - rainFactor * 0.22;
+    const updateMat = (mat: THREE.MeshStandardMaterial) => {
+      mat.roughness = r;
+      mat.metalness = m;
+      mat.color.setRGB(tint, tint * (1 + rainFactor * 0.03), tint * (1 + rainFactor * 0.06));
+    };
+    for (const key of ROAD_SHAPES) {
+      updateMat(this.streetMats[key]);
+      updateMat(this.avenueMats[key]);
+      updateMat(this.highwayMats[key]);
+    }
+    this.bridgeDeckMat.roughness = 0.85 - rainFactor * 0.45;
   }
 
   public dispose(): void {

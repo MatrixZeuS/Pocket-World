@@ -24,12 +24,29 @@ export const COST_STREET = 10;
 export const COST_AVENUE = 25;
 export const COST_BRIDGE = 40;
 export const COST_HIGHWAY = 45;
+export const COST_BUS_STOP_STUB = 120;
 export const UPKEEP_STREET = 0.8;
 export const UPKEEP_AVENUE = 2.0;
 export const UPKEEP_BRIDGE = 3.0;
 export const UPKEEP_HIGHWAY = 3.5;
 export const BULLDOZE_ROAD_REFUND_RATE = 0.5;
 export const MAX_BRIDGE_LENGTH = 4;
+
+// Traffic & Pedestrians
+export const MAX_VEHICLES = 300;
+export const MAX_PEDESTRIANS = 150;
+export const TRAFFIC_PATH_BUDGET_MS = 4.0;
+export const MAX_PATH_REQUESTS_PER_FRAME = 18;
+export const TRAFFIC_SAFE_HEADWAY = 0.62;
+export const TRAFFIC_INTERSECTION_SLOW_FACTOR = 0.58;
+export const TRAFFIC_BUSY_THRESHOLD = 0.78;
+export const ROAD_TRAFFIC_SPECS = {
+  street: { lanes: 1, capacity: 4.5, speed: 2.35 },
+  bridge_street: { lanes: 1, capacity: 4.5, speed: 2.2 },
+  avenue: { lanes: 2, capacity: 12.5, speed: 3.45 },
+  bridge_avenue: { lanes: 2, capacity: 12.5, speed: 3.25 },
+  highway: { lanes: 2, capacity: 24.0, speed: 4.8 },
+} as const;
 
 // Simulation Timing (4 ticks/sec, 1 day = 30s at 1x, 1 month = 3 days)
 export const SIM_TICKS_PER_SEC = 4;
@@ -64,9 +81,34 @@ export const CAMERA_PAN_SPEED = 24;
 export const CAMERA_KEY_ROTATE_SPEED = 1.4;
 export const CAMERA_TERRAIN_CLEARANCE = 2.4;
 
-// Performance & Debug
+// Performance & Settings
 export const MAX_PIXEL_RATIO_DESKTOP = 2;
 export const MAX_PIXEL_RATIO_TOUCH = 1.5;
+
+export type QualityPreset = 'auto' | 'low' | 'medium' | 'high';
+export type TextureSetting = 'auto' | 'on' | 'off';
+export type WeatherType = 'clear' | 'rain' | 'fog';
+export type DriveSide = 'right' | 'left';
+
+export const PHONE_TEXTURE_MEMORY_BUDGET_MB = 96;
+
+export interface CitySettings {
+  quality: QualityPreset;
+  textures: TextureSetting;
+  miniatureLook: boolean;
+  weather: WeatherType;
+  driveSide: DriveSide;
+  reduceMotion: boolean;
+}
+
+export const DEFAULT_CITY_SETTINGS: CitySettings = {
+  quality: 'auto',
+  textures: 'auto',
+  miniatureLook: false,
+  weather: 'clear',
+  driveSide: 'right',
+  reduceMotion: false,
+};
 
 // Progression Milestones (by population)
 export type MilestoneId = 'hamlet' | 'village' | 'town' | 'city' | 'metropolis';

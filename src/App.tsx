@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { CityUI } from './components/CityUI';
+import { AssetLoadingState } from './game/assetManager';
 import { GameMode } from './game/cityModel';
-import { INITIAL_DEMAND, STARTING_TREASURY } from './game/constants';
+import { DEFAULT_CITY_SETTINGS, INITIAL_DEMAND, STARTING_TREASURY } from './game/constants';
 import { CityEngine, CityHudSnapshot } from './game/engine';
 import { FACILITY_DEFS, FacilityType, VALID_FACILITY_TYPES } from './game/facilities';
 import { DockCategory } from './game/input';
@@ -20,6 +21,14 @@ export default function App() {
     return params.get('autostart') === '1' ? 'playing' : 'title';
   });
   const [webglError, setWebglError] = useState(false);
+  const [loadingState, setLoadingState] = useState<AssetLoadingState>({
+    active: false,
+    progress: 1,
+    loaded: 0,
+    total: 0,
+    tip: '',
+    backgroundUrl: null,
+  });
 
   const [category, setCategory] = useState<DockCategory>('roads');
   const [roadMode, setRoadMode] = useState<RoadToolMode>('street');
@@ -31,6 +40,7 @@ export default function App() {
   const [hud, setHud] = useState<CityHudSnapshot>(() => ({
     treasury: initialSave.current.treasury ?? STARTING_TREASURY,
     population: initialSave.current.sim.population,
+    populationTrend: 0,
     dateText: formatSimDate(
       initialSave.current.sim.year,
       initialSave.current.sim.month,
@@ -63,11 +73,30 @@ export default function App() {
     livePreviewCount: 0,
     livePreviewValid: true,
     livePreviewHint: null,
+    previewCursorPos: null,
     inspectedInfo: null,
     noticeMessage: null,
     muted: initialSave.current.muted,
     volume: initialSave.current.volume,
+    settings: initialSave.current.settings
+      ? { ...initialSave.current.settings }
+      : { ...DEFAULT_CITY_SETTINGS },
+    trafficStats: {
+      activeVehicles: 0,
+      activePedestrians: 0,
+      pathRequestsPerFrame: 0,
+      pathComputeMs: 0,
+      avgCommuteRatio: 1,
+      commutePenalty: 0,
+      overloadedStreetCount: 0,
+      overloadedStreetCell: null,
+      maxCongestion: 0,
+      edgeCount: 0,
+      nodeCount: 0,
+    },
     devStats: null,
+    assetIcons: {},
+    assetFiles: {},
   }));
 
   useEffect(() => {
@@ -81,6 +110,7 @@ export default function App() {
     const engine = new CityEngine(container, {
       onHudSync: (snap) => setHud(snap),
       onWebGLUnavailable: () => setWebglError(true),
+      onLoadingStateChange: (st) => setLoadingState(st),
     });
     engineRef.current = engine;
     engine.setPlaying(phase === 'playing');
@@ -181,6 +211,13 @@ export default function App() {
         e.preventDefault();
         const nextSpeed: SimSpeed = hud.simSpeed === 0 ? 1 : 0;
         engineRef.current?.setSimSpeed(nextSpeed);
+        return;
+      }
+
+      if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (e.key === '1' || e.key === '2' || e.key === '3') {
+          engineRef.current?.setSimSpeed(Number(e.key) as SimSpeed);
+        }
       }
     };
 
@@ -207,6 +244,7 @@ export default function App() {
         facilityType={facilityType}
         treasury={hud.treasury}
         population={hud.population}
+        populationTrend={hud.populationTrend}
         dateText={hud.dateText}
         simSpeed={hud.simSpeed}
         nightFactor={hud.nightFactor}
@@ -234,10 +272,17 @@ export default function App() {
         livePreviewCount={hud.livePreviewCount}
         livePreviewValid={hud.livePreviewValid}
         livePreviewHint={hud.livePreviewHint}
+        previewCursorPos={hud.previewCursorPos}
         inspectedInfo={hud.inspectedInfo}
         noticeMessage={hud.noticeMessage}
         muted={hud.muted}
+        volume={hud.volume}
+        settings={hud.settings}
+        trafficStats={hud.trafficStats}
         devStats={hud.devStats}
+        loadingState={loadingState}
+        assetIcons={hud.assetIcons}
+        assetFiles={hud.assetFiles}
         onStart={handleStart}
         onSelectCategory={handleSelectCategory}
         onSelectRoadMode={setRoadMode}
@@ -259,7 +304,10 @@ export default function App() {
         onExportJson={handleExportJson}
         onImportJson={(txt) => engineRef.current?.importJson(txt)}
         onToggleMute={() => engineRef.current?.setMuted(!hud.muted)}
+        onSetVolume={(v) => engineRef.current?.setVolume(v)}
+        onUpdateSettings={(partial) => engineRef.current?.setSettings(partial)}
         onClearInspected={() => engineRef.current?.clearInspectedInfo()}
+        onPlayUiSound={() => engineRef.current?.audio.playUiTick()}
       />
     </main>
   );

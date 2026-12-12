@@ -215,6 +215,13 @@ function applyMonthlyCrisisShutdown(
   return { facilitiesChanged, crisisWarning };
 }
 
+export interface SimTrafficInput {
+  commutePenalty?: number;
+  trafficOverloaded?: boolean;
+  liveCellCongestion?: Float32Array;
+  ticksPerSec?: number;
+}
+
 /**
  * Recomputes utilities, full field pass, economy, demand, and milestones immediately
  * (used after loading a save, player placement, or tax/budget slider edits).
@@ -222,7 +229,8 @@ function applyMonthlyCrisisShutdown(
 export function recomputeCitySimulationNow(
   sim: SimState,
   world: SimWorldContext,
-  fields: CityFieldState
+  fields: CityFieldState,
+  traffic?: SimTrafficInput
 ): {
   newlyUnlockedMilestone: MilestoneDef | null;
   advisorTips: string[];
@@ -254,7 +262,8 @@ export function recomputeCitySimulationNow(
     serviceActiveFactor,
     0,
     fields,
-    64
+    64,
+    traffic?.liveCellCongestion
   );
 
   const evalRes = evaluateCityEconomyAndDemand(
@@ -270,7 +279,8 @@ export function recomputeCitySimulationNow(
       abandonedCount: world.buildings.filter((b) => b.abandoned).length,
     },
     fields,
-    false
+    false,
+    traffic?.commutePenalty ?? 0
   );
 
   sim.metrics = evalRes.metrics;
@@ -289,7 +299,8 @@ export function recomputeCitySimulationNow(
     sim.mode,
     sim.sandbox,
     world.buildings,
-    nightFactor
+    nightFactor,
+    Boolean(traffic?.trafficOverloaded)
   );
 
   return { newlyUnlockedMilestone: ms.newlyUnlocked, advisorTips };
@@ -301,7 +312,8 @@ export function stepSimulation(
   fields: CityFieldState,
   dtReal: number,
   lastFrameMs = 16,
-  rand: () => number = Math.random
+  rand: () => number = Math.random,
+  traffic?: SimTrafficInput
 ): SimStepResult {
   const spawnedBuildings: BuildingRecord[] = [];
   let buildingsAnimating = false;
@@ -331,21 +343,23 @@ export function stepSimulation(
         sim.mode,
         sim.sandbox,
         world.buildings,
-        getNightFactor(sim.dayTime)
+        getNightFactor(sim.dayTime),
+        Boolean(traffic?.trafficOverloaded)
       ),
     };
   }
 
+  const fixedDt = traffic?.ticksPerSec ? 1 / Math.max(1, traffic.ticksPerSec) : SIM_FIXED_DT;
   const clampedDt = Math.min(Math.max(dtReal, 0), 0.1);
   sim.accumulator += clampedDt * sim.speed;
 
-  while (sim.accumulator >= SIM_FIXED_DT) {
-    sim.accumulator -= SIM_FIXED_DT;
+  while (sim.accumulator >= fixedDt) {
+    sim.accumulator -= fixedDt;
     sim.tickCounter++;
 
     // Advance 30-second-per-day clock at 1x
-    sim.dayTime = (sim.dayTime + SIM_FIXED_DT / DAY_CYCLE_DURATION_SEC) % 1;
-    sim.dayProgress += SIM_FIXED_DT / DAY_CYCLE_DURATION_SEC;
+    sim.dayTime = (sim.dayTime + fixedDt / DAY_CYCLE_DURATION_SEC) % 1;
+    sim.dayProgress += fixedDt / DAY_CYCLE_DURATION_SEC;
 
     if (sim.dayProgress >= 1) {
       sim.dayProgress -= 1;
@@ -388,7 +402,7 @@ export function stepSimulation(
       if (b.spawnElapsed < BUILD_SPAWN_DURATION_SEC) {
         b.spawnElapsed = Math.min(
           BUILD_SPAWN_DURATION_SEC,
-          b.spawnElapsed + SIM_FIXED_DT
+          b.spawnElapsed + fixedDt
         );
         buildingsAnimating = true;
       }
@@ -412,7 +426,9 @@ export function stepSimulation(
       sim.serviceBudgetPct,
       serviceActiveFactor,
       lastFrameMs,
-      fields
+      fields,
+      undefined,
+      traffic?.liveCellCongestion
     );
 
     const nightFactor = getNightFactor(sim.dayTime);
@@ -443,7 +459,8 @@ export function stepSimulation(
         abandonedCount: world.buildings.filter((b) => b.abandoned).length,
       },
       fields,
-      allowLevelChanges
+      allowLevelChanges,
+      traffic?.commutePenalty ?? 0
     );
     if (evalRes.buildingsChanged) {
       buildingsChanged = true;
@@ -460,7 +477,7 @@ export function stepSimulation(
     }
 
     // Demand-driven building spawning
-    sim.spawnCooldownSec -= SIM_FIXED_DT;
+    sim.spawnCooldownSec -= fixedDt;
     if (sim.spawnCooldownSec <= 0) {
       sim.spawnCooldownSec =
         BUILDING_SPAWN_INTERVAL_SEC * (0.75 + rand() * 0.5);
@@ -491,7 +508,8 @@ export function stepSimulation(
     sim.mode,
     sim.sandbox,
     world.buildings,
-    getNightFactor(sim.dayTime)
+    getNightFactor(sim.dayTime),
+    Boolean(traffic?.trafficOverloaded)
   );
 
   return {

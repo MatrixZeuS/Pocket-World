@@ -6,6 +6,7 @@ import { cellIndex, cellToWorld, getCellHeight, isWaterCell } from './terrain';
 
 export type OverlayMode =
   | 'none'
+  | 'traffic'
   | 'power'
   | 'water'
   | 'pollution'
@@ -21,6 +22,7 @@ export type OverlayMode =
 
 export const OVERLAY_OPTIONS: ReadonlyArray<{ id: OverlayMode; label: string }> = [
   { id: 'none', label: 'None' },
+  { id: 'traffic', label: 'Traffic' },
   { id: 'power', label: 'Power' },
   { id: 'water', label: 'Water' },
   { id: 'pollution', label: 'Pollution' },
@@ -247,7 +249,24 @@ export class OverlayRenderer {
         let b = 0;
         let a = 0;
 
-        if (mode === 'power') {
+        if (mode === 'traffic') {
+          const isRoadCell = fieldState.roadComponents[idx] >= 0;
+          if (isRoadCell) {
+            const v = Math.max(0, Math.min(1, fieldState.traffic[idx]));
+            if (v < 0.5) {
+              const t = v * 2;
+              r = Math.round(34 + (234 - 34) * t);
+              g = Math.round(197 + (179 - 197) * t);
+              b = Math.round(94 + (8 - 94) * t);
+            } else {
+              const t = (v - 0.5) * 2;
+              r = Math.round(234 + (239 - 234) * t);
+              g = Math.round(179 + (68 - 179) * t);
+              b = Math.round(8 + (68 - 8) * t);
+            }
+            a = 195;
+          }
+        } else if (mode === 'power') {
           const v = fieldState.powerCoverage[idx];
           if (v >= 0.9) {
             r = 250; g = 204; b = 21; a = 155;

@@ -1,5 +1,25 @@
 @import "tailwindcss";
 
+:root {
+  --tm-glass: rgba(11, 20, 38, 0.74);
+  --tm-glass-elevated: rgba(14, 24, 46, 0.86);
+  --tm-glass-subtle: rgba(255, 255, 255, 0.07);
+  --tm-glass-border: rgba(255, 255, 255, 0.14);
+  --tm-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  --tm-teal: #2dd4bf;
+  --tm-teal-strong: #0d9488;
+  --tm-gold: #fbbf24;
+  --tm-res: #4ade80;
+  --tm-com: #60a5fa;
+  --tm-ind: #fbbf24;
+  --tm-danger: #f87171;
+  --tm-text: #f8fafc;
+  --tm-text-muted: #cbd5e1;
+  --tm-radius-md: 14px;
+  --tm-radius-lg: 20px;
+  --tm-shadow-glass: 0 18px 42px -12px rgba(2, 8, 22, 0.62), 0 4px 14px rgba(2, 8, 22, 0.36);
+}
+
 @layer base {
   html,
   body,
@@ -12,40 +32,120 @@
     user-select: none;
     -webkit-user-select: none;
     touch-action: none;
-    font-family: 'Plus Jakarta Sans', 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
-    background-color: #cde7f7;
-    color: #1f2933;
+    font-family: 'Plus Jakarta Sans', 'Outfit', 'Avenir Next', 'Segoe UI', system-ui, -apple-system, sans-serif;
+    background-color: #0b1426;
+    color: var(--tm-text);
   }
 }
 
-/* Custom clean range input styling */
+.tm-glass {
+  background: var(--tm-glass);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--tm-glass-border);
+  box-shadow: var(--tm-shadow-glass), var(--tm-highlight);
+  color: var(--tm-text);
+}
+
+.tm-glass-elevated {
+  background: var(--tm-glass-elevated);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border: 1px solid var(--tm-glass-border);
+  box-shadow: var(--tm-shadow-glass), var(--tm-highlight);
+  color: var(--tm-text);
+}
+
+.tm-radius-md {
+  border-radius: var(--tm-radius-md);
+}
+
+.tm-radius-lg {
+  border-radius: var(--tm-radius-lg);
+}
+
+.tm-safe-shell {
+  padding-top: max(0.5rem, env(safe-area-inset-top));
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+  padding-left: max(0.5rem, env(safe-area-inset-left));
+  padding-right: max(0.5rem, env(safe-area-inset-right));
+}
+
+@media (min-width: 640px) {
+  .tm-safe-shell {
+    padding-top: max(0.875rem, env(safe-area-inset-top));
+    padding-bottom: max(0.875rem, env(safe-area-inset-bottom));
+    padding-left: max(0.875rem, env(safe-area-inset-left));
+    padding-right: max(0.875rem, env(safe-area-inset-right));
+  }
+}
+
+/* Color-blind safe pattern fills paired with color + label */
+.cb-res {
+  background-color: #22c55e;
+  background-image: repeating-linear-gradient(
+    45deg,
+    rgba(255, 255, 255, 0.28) 0 2px,
+    transparent 2px 5px
+  );
+}
+
+.cb-com {
+  background-color: #3b82f6;
+  background-image: radial-gradient(rgba(255, 255, 255, 0.42) 1.1px, transparent 1.1px);
+  background-size: 5px 5px;
+}
+
+.cb-ind {
+  background-color: #f59e0b;
+  background-image: repeating-linear-gradient(
+    0deg,
+    rgba(11, 20, 38, 0.34) 0 2px,
+    transparent 2px 5px
+  );
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Custom clean range input styling for dark navy glass */
 input[type='range'].city-slider {
   -webkit-appearance: none;
   appearance: none;
   height: 6px;
   border-radius: 9999px;
-  background: rgba(31, 41, 51, 0.16);
+  background: rgba(255, 255, 255, 0.16);
   outline: none;
+}
+
+input[type='range'].city-slider:focus-visible {
+  box-shadow: 0 0 0 2px rgba(45, 212, 191, 0.8);
 }
 
 input[type='range'].city-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   border-radius: 50%;
-  background: #2e7d5b;
-  border: 2px solid #ffffff;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.22);
+  background: #2dd4bf;
+  border: 2px solid #0b1426;
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.45);
   cursor: pointer;
 }
 
 input[type='range'].city-slider::-moz-range-thumb {
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   border-radius: 50%;
-  background: #2e7d5b;
-  border: 2px solid #ffffff;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.22);
+  background: #2dd4bf;
+  border: 2px solid #0b1426;
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.45);
   cursor: pointer;
 }

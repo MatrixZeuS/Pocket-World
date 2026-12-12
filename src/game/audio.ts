@@ -4,16 +4,30 @@
  */
 const PENTATONIC = [261.63, 293.66, 329.63, 392.0, 440.0, 523.25, 587.33];
 
+export interface CityEnvironmentAudioParams {
+  population: number;
+  activeVehicles: number;
+  parkCount: number;
+  nightFactor: number;
+  rainFactor: number;
+}
+
 export class CityAudio {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private windSource: AudioBufferSourceNode | null = null;
+  private trafficSource: AudioBufferSourceNode | null = null;
+  private rainSource: AudioBufferSourceNode | null = null;
   private bedGain: GainNode | null = null;
   private bedFilter: BiquadFilterNode | null = null;
+  private trafficGain: GainNode | null = null;
+  private trafficFilter: BiquadFilterNode | null = null;
+  private rainGain: GainNode | null = null;
   private started = false;
   private muted: boolean;
   private volume: number;
-  private lastPopScale = 0;
+  private lastEnvUpdate = 0;
+  private natureCooldownSec = 2.8;
 
   constructor(muted = false, volume = 0.45) {
     this.muted = muted;
@@ -48,7 +62,7 @@ export class CityAudio {
       master.connect(limiter);
       this.masterGain = master;
 
-      // Gentle ambient city air / breeze bed scaling softly with population
+      // 1. Gentle city breeze bed
       const len = ctx.sampleRate * 4;
       const buf = ctx.createBuffer(1, len, ctx.sampleRate);
       const data = buf.getChannelData(0);
@@ -67,7 +81,7 @@ export class CityAudio {
       filter.type = 'lowpass';
       filter.frequency.value = 300;
       const bedGain = ctx.createGain();
-      bedGain.gain.value = 0.12;
+      bedGain.gain.value = 0.1;
       src.connect(filter);
       filter.connect(bedGain);
       bedGain.connect(master);
@@ -76,6 +90,48 @@ export class CityAudio {
       this.bedFilter = filter;
       this.bedGain = bedGain;
 
+      // 2. Continuous low-pass traffic hum
+      const tSrc = ctx.createBufferSource();
+      tSrc.buffer = buf;
+      tSrc.loop = true;
+      const tFilter = ctx.createBiquadFilter();
+      tFilter.type = 'lowpass';
+      tFilter.frequency.value = 130;
+      const tGain = ctx.createGain();
+      tGain.gain.value = 0;
+      tSrc.connect(tFilter);
+      tFilter.connect(tGain);
+      tGain.connect(master);
+      tSrc.start();
+      this.trafficSource = tSrc;
+      this.trafficFilter = tFilter;
+      this.trafficGain = tGain;
+
+      // 3. Soft filtered rain noise bed
+      const rainBuf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const rData = rainBuf.getChannelData(0);
+      let lp = 0;
+      for (let i = 0; i < len; i++) {
+        const white = Math.random() * 2 - 1;
+        lp = 0.68 * lp + white * 0.32;
+        rData[i] = lp * 0.45;
+      }
+      const rSrc = ctx.createBufferSource();
+      rSrc.buffer = rainBuf;
+      rSrc.loop = true;
+      const rFilter = ctx.createBiquadFilter();
+      rFilter.type = 'bandpass';
+      rFilter.frequency.value = 1450;
+      rFilter.Q.value = 0.7;
+      const rGain = ctx.createGain();
+      rGain.gain.value = 0;
+      rSrc.connect(rFilter);
+      rFilter.connect(rGain);
+      rGain.connect(master);
+      rSrc.start();
+      this.rainSource = rSrc;
+      this.rainGain = rGain;
+
       this.started = true;
     } catch {
       // Ignore restricted audio environments
@@ -83,13 +139,69 @@ export class CityAudio {
   }
 
   public updateCityAmbience(population: number): void {
+    this.updateEnvironmentAudio(0, {
+      population,
+      activeVehicles: 0,
+      parkCount: 0,
+      nightFactor: 0,
+      rainFactor: 0,
+    });
+  }
+
+  public updateEnvironmentAudio(dt: number, params: CityEnvironmentAudioParams): void {
     if (!this.started || !this.ctx || !this.bedGain || !this.bedFilter) return;
-    const scale = Math.min(1, population / 15000);
-    if (Math.abs(scale - this.lastPopScale) < 0.03) return;
-    this.lastPopScale = scale;
+
     const now = this.ctx.currentTime;
-    this.bedGain.gain.setTargetAtTime(0.12 + scale * 0.16, now, 0.4);
-    this.bedFilter.frequency.setTargetAtTime(290 + scale * 240, now, 0.4);
+    const rainAtten = 1 - params.rainFactor * 0.35;
+
+    if (now - this.lastEnvUpdate >= 0.25) {
+      this.lastEnvUpdate = now;
+      const popScale = Math.min(1, params.population / 15000);
+      this.bedGain.gain.setTargetAtTime((0.09 + popScale * 0.12) * rainAtten, now, 0.4);
+      this.bedFilter.frequency.setTargetAtTime(280 + popScale * 220, now, 0.4);
+
+      if (this.trafficGain && this.trafficFilter) {
+        const vehScale = Math.min(1, params.activeVehicles / 130);
+        this.trafficGain.gain.setTargetAtTime(vehScale * 0.17 * rainAtten, now, 0.35);
+        this.trafficFilter.frequency.setTargetAtTime(110 + vehScale * 95, now, 0.35);
+      }
+
+      if (this.rainGain) {
+        this.rainGain.gain.setTargetAtTime(params.rainFactor * 0.18, now, 0.35);
+      }
+    }
+
+    // Gentle birds (day) and crickets (night) near parks
+    if (!this.muted && dt > 0 && params.parkCount > 0 && params.rainFactor < 0.45) {
+      this.natureCooldownSec -= dt;
+      if (this.natureCooldownSec <= 0) {
+        if (params.nightFactor >= 0.45) {
+          this.natureCooldownSec = 3.2 + Math.random() * 3.5;
+          this.playCricketChirp();
+        } else {
+          this.natureCooldownSec = 4.0 + Math.random() * 4.5;
+          this.playBirdChirp();
+        }
+      }
+    }
+  }
+
+  private playBirdChirp(): void {
+    if (!this.started || this.muted || !this.ctx || !this.masterGain) return;
+    const base = 1850 + Math.random() * 550;
+    this.playTone(base, 'sine', 0.022, 0.09, base * 1.28);
+    window.setTimeout(() => {
+      this.playTone(base * 1.16, 'sine', 0.018, 0.11, base * 0.94);
+    }, 120);
+  }
+
+  private playCricketChirp(): void {
+    if (!this.started || this.muted || !this.ctx || !this.masterGain) return;
+    for (let i = 0; i < 3; i++) {
+      window.setTimeout(() => {
+        this.playTone(3450, 'sine', 0.014, 0.045, 3380);
+      }, i * 68);
+    }
   }
 
   private playTone(
@@ -191,6 +303,8 @@ export class CityAudio {
   public dispose(): void {
     try {
       this.windSource?.stop();
+      this.trafficSource?.stop();
+      this.rainSource?.stop();
     } catch {
       // ignore
     }
