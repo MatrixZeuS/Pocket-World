@@ -450,6 +450,9 @@ export default function App() {
         loadingState={loadingState}
         assetIcons={hud.assetIcons}
         assetFiles={hud.assetFiles}
+        modelLoading={hud.modelLoading}
+        modelDebugEntries={hud.modelDebugEntries}
+        onRetryModelLoad={() => engineRef.current?.retryModelLoad()}
         onContinue={handleContinue}
         onStart={handleStart}
         onSelectCategory={handleSelectCategory}

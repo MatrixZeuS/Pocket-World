@@ -767,6 +767,7 @@ export class TerrainRenderer {
   private trunkMesh: THREE.InstancedMesh;
   private pineMesh: THREE.InstancedMesh;
   private broadMesh: THREE.InstancedMesh;
+  private treeShadowMesh: THREE.InstancedMesh;
 
   private nearGrassMesh: THREE.InstancedMesh;
   private nearFlowerMesh: THREE.InstancedMesh;
@@ -1187,6 +1188,34 @@ export class TerrainRenderer {
     this.broadMesh.frustumCulled = false;
     this.broadMesh.count = 0;
 
+    // Soft contact/blob shadows under trees
+    const shadowCanvas = document.createElement('canvas');
+    shadowCanvas.width = 64;
+    shadowCanvas.height = 64;
+    const sCtx = shadowCanvas.getContext('2d')!;
+    const sGrad = sCtx.createRadialGradient(32, 32, 4, 32, 32, 30);
+    sGrad.addColorStop(0, 'rgba(10, 18, 28, 0.44)');
+    sGrad.addColorStop(0.65, 'rgba(10, 18, 28, 0.18)');
+    sGrad.addColorStop(1, 'rgba(10, 18, 28, 0)');
+    sCtx.fillStyle = sGrad;
+    sCtx.fillRect(0, 0, 64, 64);
+    const treeShadowTex = new THREE.CanvasTexture(shadowCanvas);
+    treeShadowTex.needsUpdate = true;
+    const treeShadowGeo = new THREE.PlaneGeometry(0.74, 0.74);
+    treeShadowGeo.rotateX(-Math.PI / 2);
+    const treeShadowMat = new THREE.MeshBasicMaterial({
+      map: treeShadowTex,
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+    this.treeShadowMesh = new THREE.InstancedMesh(treeShadowGeo, treeShadowMat, MAX_TREES);
+    this.treeShadowMesh.frustumCulled = false;
+    this.treeShadowMesh.renderOrder = 1;
+    this.treeShadowMesh.count = 0;
+
     // Near-camera instanced grass tufts & wildflowers (cull-updated around camera target)
     const grassGeo = buildGrassTuftGeometry();
     const flowerGeo = buildFlowerClusterGeometry();
@@ -1221,13 +1250,23 @@ export class TerrainRenderer {
     this.nearFlowerMesh.frustumCulled = false;
     this.nearFlowerMesh.count = 0;
 
-    this.group.add(this.trunkMesh, this.pineMesh, this.broadMesh, this.nearGrassMesh, this.nearFlowerMesh);
+    this.group.add(
+      this.treeShadowMesh,
+      this.trunkMesh,
+      this.pineMesh,
+      this.broadMesh,
+      this.nearGrassMesh,
+      this.nearFlowerMesh
+    );
     this.disposables.push(
       trunkGeo,
       trunkMat,
       pineGeo,
       broadGeo,
       foliageMat,
+      treeShadowTex,
+      treeShadowGeo,
+      treeShadowMat,
       grassGeo,
       flowerGeo,
       floraMat
@@ -1379,6 +1418,8 @@ export class TerrainRenderer {
     const count = Math.min(MAX_TREES, terrain.trees.length);
     this.trunkMesh.count = count;
     this.trunkMesh.visible = count > 0;
+    this.treeShadowMesh.count = count;
+    this.treeShadowMesh.visible = count > 0;
 
     let pineIdx = 0;
     let broadIdx = 0;
@@ -1393,6 +1434,12 @@ export class TerrainRenderer {
       _dummy.scale.setScalar(t.scale);
       _dummy.updateMatrix();
       this.trunkMesh.setMatrixAt(i, _dummy.matrix);
+
+      _dummy.position.set(x + t.offsetX, y + 0.015, z + t.offsetZ);
+      _dummy.rotation.set(0, 0, 0);
+      _dummy.scale.setScalar(t.scale);
+      _dummy.updateMatrix();
+      this.treeShadowMesh.setMatrixAt(i, _dummy.matrix);
 
       if (t.species === 'pine') {
         this.pineMesh.setMatrixAt(pineIdx, _dummy.matrix);
@@ -1411,7 +1458,10 @@ export class TerrainRenderer {
     this.pineMesh.visible = pineIdx > 0;
     this.broadMesh.count = broadIdx;
     this.broadMesh.visible = broadIdx > 0;
-    if (count > 0) this.trunkMesh.instanceMatrix.needsUpdate = true;
+    if (count > 0) {
+      this.trunkMesh.instanceMatrix.needsUpdate = true;
+      this.treeShadowMesh.instanceMatrix.needsUpdate = true;
+    }
     if (pineIdx > 0) {
       this.pineMesh.instanceMatrix.needsUpdate = true;
       if (this.pineMesh.instanceColor) this.pineMesh.instanceColor.needsUpdate = true;

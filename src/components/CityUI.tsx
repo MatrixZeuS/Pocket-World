@@ -38,6 +38,7 @@ import {
   VALID_FACILITY_TYPES,
 } from '../game/facilities';
 import { DockCategory, isFacilityDockCategory } from '../game/input';
+import type { ModelDebugEntry, ModelLoadingState } from '../game/modelManager';
 import { OverlayMode } from '../game/overlays';
 import { RoadPathMode, RoadToolMode } from '../game/roads';
 import { DemandMeters, SimSpeed } from '../game/sim';
@@ -137,6 +138,9 @@ export interface CityUIProps {
   loadingState: AssetLoadingState;
   assetIcons: Record<string, string>;
   assetFiles: Record<string, string>;
+  modelLoading?: ModelLoadingState;
+  modelDebugEntries?: ModelDebugEntry[];
+  onRetryModelLoad?: () => void;
 
   onContinue: () => void;
   onStart: (seed: string, mode: GameMode, sandbox: boolean) => void;
@@ -1089,6 +1093,9 @@ export function CityUI(props: CityUIProps) {
     devStats,
     loadingState,
     assetFiles,
+    modelLoading,
+    modelDebugEntries,
+    onRetryModelLoad,
     onContinue,
     onStart,
     onSelectCategory,
@@ -1401,7 +1408,8 @@ export function CityUI(props: CityUIProps) {
   if (phase === 'title') {
     if (
       typeof window !== 'undefined' &&
-      new URLSearchParams(window.location.search).get('qa') === '1'
+      (new URLSearchParams(window.location.search).get('qa') === '1' ||
+        new URLSearchParams(window.location.search).get('bench') === '1')
     ) {
       return null;
     }
@@ -1579,6 +1587,69 @@ export function CityUI(props: CityUIProps) {
   return (
     <MotionConfig reducedMotion={effectiveReducedMotion ? 'always' : 'user'}>
       <div className="absolute inset-0 z-20 pointer-events-none select-none">
+        {modelLoading?.strictError && (
+          <div
+            data-testid="models-strict-banner"
+            className="pointer-events-auto fixed top-3 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-[8px] bg-red-600 text-white text-[12px] font-semibold shadow-lg border border-red-400"
+          >
+            {modelLoading.strictError}
+          </div>
+        )}
+        {modelLoading && (modelLoading.active || modelLoading.errorMessage) && (
+          <div
+            data-testid="models-loading-banner"
+            className="pointer-events-auto fixed bottom-4 right-4 z-40 max-w-[320px] rounded-[8px] bg-panel-base/95 border border-white/[0.12] px-3 py-2 text-[12px] text-text-title shadow-lg flex items-center gap-3"
+          >
+            <div className="flex-1 min-w-0">
+              {modelLoading.active
+                ? `Loading 3D models (${modelLoading.loaded}/${modelLoading.total})…`
+                : modelLoading.errorMessage}
+            </div>
+            {modelLoading.errorMessage && onRetryModelLoad && (
+              <button
+                type="button"
+                onClick={onRetryModelLoad}
+                className="px-2.5 py-1 rounded-[6px] bg-selection text-on-selection text-[11px] font-semibold cursor-pointer"
+              >
+                Retry
+              </button>
+            )}
+          </div>
+        )}
+        {modelDebugEntries && modelDebugEntries.length > 0 && (
+          <div
+            data-testid="models-debug-overlay"
+            className="pointer-events-auto fixed top-4 right-4 z-40 max-w-[520px] max-h-[70vh] overflow-auto rounded-[8px] bg-panel-base/95 border border-white/[0.12] p-3 text-[10px] font-mono text-text-body shadow-xl"
+          >
+            <div className="font-semibold text-text-title mb-1.5">
+              Model Debug ({modelDebugEntries.filter((e) => e.status === 'loaded').length}/{modelDebugEntries.length} loaded)
+            </div>
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="border-b border-white/10 text-text-muted">
+                  <th className="py-0.5 pr-2">Model</th>
+                  <th className="py-0.5 pr-2">Status</th>
+                  <th className="py-0.5 pr-2">Tris</th>
+                  <th className="py-0.5">BBox</th>
+                </tr>
+              </thead>
+              <tbody>
+                {modelDebugEntries.map((e) => (
+                  <tr key={e.id} className="border-b border-white/5">
+                    <td className="py-0.5 pr-2 truncate max-w-[180px]">{e.id}</td>
+                    <td className={`py-0.5 pr-2 ${e.status === 'loaded' ? 'text-positive' : 'text-negative'}`}>
+                      {e.status}{e.httpStatus ? ` (${e.httpStatus})` : ''}
+                    </td>
+                    <td className="py-0.5 pr-2 tabular-nums">{e.triangles}</td>
+                    <td className="py-0.5 tabular-nums">
+                      {e.bboxSize ? e.bboxSize.join('×') : e.error ?? '-'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
         <input
           ref={fileInputRef}
           type="file"
@@ -1670,7 +1741,7 @@ export function CityUI(props: CityUIProps) {
                   <div>FPS {devStats.fps} ({devStats.frameMs}ms) · {devStats.qualityLabel}</div>
                   <div>Draws {devStats.drawCalls} · Tris {devStats.triangles.toLocaleString()}</div>
                   <div>Veh {devStats.activeVehicles} · Ship {trafficStats.activeShips} · Ped {devStats.activePedestrians}</div>
-                  <div>Tex {devStats.textureCount} ({devStats.textureMb}MB) · B {buildingCount} R {roadCount} Z {zonedCount}</div>
+                  <div>Tex {devStats.textureCount} ({devStats.textureMb}MB) · Geo {devStats.memGeometries} · B {buildingCount} R {roadCount} Z {zonedCount}</div>
                 </div>
               )}
             </aside>

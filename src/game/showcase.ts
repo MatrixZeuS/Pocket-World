@@ -525,3 +525,151 @@ export function createShowcaseCityWorld(): CityWorldData {
 
   return world;
 }
+
+/**
+ * Generates a deterministic large benchmark city (~1,000 buildings, ~600+ trees,
+ * river, roads, bridges, parks, and 300+ vehicle capacity) for ?bench=1.
+ */
+export function createBenchCityWorld(): CityWorldData {
+  const world = createShowcaseCityWorld();
+
+  const layRoadLine = (
+    ax: number,
+    az: number,
+    bx: number,
+    bz: number,
+    mode: RoadToolMode
+  ) => {
+    const line = computeRoadLineCells(ax, az, bx, bz, 'l_shaped');
+    const plan = planRoadStroke(
+      world.terrain.heights,
+      world.roads,
+      world.zones,
+      line,
+      mode,
+      STARTING_TREASURY,
+      true
+    );
+    applyRoadPlan(world.terrain, world.roads, world.zones, plan);
+  };
+
+  // Expand street grid across north & south banks (gx: 24..104)
+  for (const gz of [39, 45, 51, 55, 71, 76, 82, 86]) {
+    layRoadLine(24, gz, 104, gz, 'street');
+  }
+  for (const gx of [24, 29, 34, 39, 86, 92, 98, 104]) {
+    layRoadLine(gx, 39, gx, 57, 'street');
+    layRoadLine(gx, 71, gx, 88, 'street');
+  }
+
+  const occupied = new Set<number>();
+  for (const f of world.facilities) {
+    for (let dz = 0; dz < f.footprint; dz++) {
+      for (let dx = 0; dx < f.footprint; dx++) {
+        occupied.add(cellIndex(f.gx + dx, f.gz + dz));
+      }
+    }
+  }
+  for (const b of world.buildings) {
+    for (let dz = 0; dz < b.footprint; dz++) {
+      for (let dx = 0; dx < b.footprint; dx++) {
+        occupied.add(cellIndex(b.gx + dx, b.gz + dz));
+      }
+    }
+  }
+
+  const targetBuildings = 1000;
+  const toRemoveTrees: Array<{ gx: number; gz: number }> = [];
+
+  for (let gz = 38; gz <= 89 && world.buildings.length < targetBuildings; gz++) {
+    for (let gx = 23; gx <= 105 && world.buildings.length < targetBuildings; gx++) {
+      const idx = cellIndex(gx, gz);
+      if (
+        world.roads[idx] !== ROAD_NONE ||
+        world.flyovers[idx] !== 0 ||
+        occupied.has(idx) ||
+        isWaterCell(world.terrain.heights, gx, gz)
+      ) {
+        continue;
+      }
+      const h = world.terrain.heights[idx];
+      if (h <= 0.12 || h > 4.2) continue;
+
+      // Require adjacent road within 2 cells
+      let nearRoad = false;
+      for (let dz = -2; dz <= 2 && !nearRoad; dz++) {
+        for (let dx = -2; dx <= 2; dx++) {
+          const nx = gx + dx;
+          const nz = gz + dz;
+          if (isValidCell(nx, nz) && world.roads[cellIndex(nx, nz)] !== ROAD_NONE) {
+            nearRoad = true;
+            break;
+          }
+        }
+      }
+      if (!nearRoad) continue;
+
+      const hash = ((gx * 73856093) ^ (gz * 19349663) ^ 0x9e3779b9) >>> 0;
+      const isNorth = gz < 62;
+      const zoneCode = isNorth
+        ? hash % 5 === 0
+          ? ZONE_COM_HIGH
+          : hash % 3 === 0
+            ? ZONE_RES_HIGH
+            : ZONE_COM_LOW
+        : hash % 7 === 0
+          ? ZONE_IND
+          : ZONE_RES_LOW;
+      const level = ((hash >> 3) % 3) + 1 as 1 | 2 | 3;
+
+      world.zones[idx] = zoneCode;
+      occupied.add(idx);
+      toRemoveTrees.push({ gx, gz });
+
+      const rec: BuildingRecord = {
+        id: world.nextBuildingId++,
+        zoneCode,
+        level,
+        gx,
+        gz,
+        footprint: 1,
+        yaw: findFacingRoadYaw(world.roads, gx, gz, 1),
+        spawnElapsed: BUILD_SPAWN_DURATION_SEC,
+        colorVariant: (hash >> 7) % 4,
+        ...createBuildingDefaults(),
+      };
+      world.buildings.push(rec);
+    }
+  }
+
+  removeTreesAtCells(world.terrain, toRemoveTrees);
+
+  const fields = createCityFieldState();
+  markRoadNetworkDirty(fields);
+  recomputeCitySimulationNow(world.sim, world, fields);
+
+  return world;
+}
+
+/**
+ * Deterministic 32-bit FNV-1a checksum of key simulation state.
+ */
+export function computeSimulationChecksum(world: CityWorldData): string {
+  let h = 2166136261 >>> 0;
+  const mix = (n: number) => {
+    h ^= n >>> 0;
+    h = Math.imul(h, 16777619) >>> 0;
+  };
+  mix(Math.round(world.sim.population));
+  mix(Math.round(world.treasury));
+  mix(world.buildings.length);
+  mix(world.facilities.length);
+  mix(world.sim.year);
+  mix(world.sim.month);
+  mix(world.sim.day);
+  for (let i = 0; i < world.buildings.length; i++) {
+    const b = world.buildings[i];
+    mix((b.zoneCode << 4) | b.level);
+  }
+  return '0x' + h.toString(16).padStart(8, '0');
+}

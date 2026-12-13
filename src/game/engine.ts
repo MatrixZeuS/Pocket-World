@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
   AssetLoadingState,
   AssetManager,
@@ -57,6 +56,7 @@ import {
 import { CitySnapshot, UndoRedoHistory } from './history';
 import { ActiveToolState, CityInputController, isFacilityDockCategory } from './input';
 import { OverlayMode, OverlayRenderer } from './overlays';
+import { ModelDebugEntry, ModelLoadingState, ModelManager } from './modelManager';
 import { PALETTE } from './palette';
 import { CityPostProcessing } from './postprocessing';
 import {
@@ -90,7 +90,7 @@ import {
   parseAndValidateCitySaveJson,
   persistCitySaveToStorage,
 } from './save';
-import { createShowcaseCityWorld } from './showcase';
+import { computeSimulationChecksum, createBenchCityWorld, createShowcaseCityWorld } from './showcase';
 import {
   DemandMeters,
   SimSpeed,
@@ -301,6 +301,8 @@ export interface CityHudSnapshot {
   devStats: DevDebugStats | null;
   assetIcons: Record<string, string>;
   assetFiles: Record<string, string>;
+  modelLoading?: ModelLoadingState;
+  modelDebugEntries?: ModelDebugEntry[];
 }
 
 export interface CursorPreviewState {
@@ -333,6 +335,52 @@ const _hemiSkyDay = new THREE.Color(PALETTE.hemiSkyDay);
 const _hemiSkyNight = new THREE.Color(PALETTE.hemiSkyNight);
 const _hemiGroundDay = new THREE.Color(PALETTE.hemiGroundDay);
 const _hemiGroundNight = new THREE.Color(PALETTE.hemiGroundNight);
+
+function buildProceduralSkyEnvScene(): {
+  scene: THREE.Scene;
+  dispose: () => void;
+} {
+  const envScene = new THREE.Scene();
+  const geo = new THREE.SphereGeometry(12, 16, 10);
+  const mat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTop: { value: new THREE.Color(PALETTE.skyDayZenith) },
+      uHorizon: { value: new THREE.Color(PALETTE.skyDayHorizon) },
+      uGround: { value: new THREE.Color(PALETTE.hemiGroundDay) },
+    },
+    vertexShader: /* glsl */ `
+      varying vec3 vDir;
+      void main() {
+        vDir = normalize(position);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uTop;
+      uniform vec3 uHorizon;
+      uniform vec3 uGround;
+      varying vec3 vDir;
+      void main() {
+        float h = clamp(vDir.y, -1.0, 1.0);
+        vec3 col = h >= 0.0
+          ? mix(uHorizon, uTop, pow(h, 0.6))
+          : mix(uHorizon, uGround, clamp(-h * 2.2, 0.0, 1.0));
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+    side: THREE.BackSide,
+    depthWrite: false,
+  });
+  const dome = new THREE.Mesh(geo, mat);
+  envScene.add(dome);
+  return {
+    scene: envScene,
+    dispose: () => {
+      geo.dispose();
+      mat.dispose();
+    },
+  };
+}
 
 function detectSoftwareGl(): { available: boolean; isSoftwareGl: boolean } {
   const probeCanvas = document.createElement('canvas');
@@ -588,6 +636,7 @@ export class CityEngine {
   private cityCamera!: CityCamera;
   private input!: CityInputController;
   private assetManager!: AssetManager;
+  private modelManager!: ModelManager;
   public readonly audio: CityAudio;
 
   private isTouch = false;
@@ -660,7 +709,16 @@ export class CityEngine {
 
   // Optional ?dev=1 telemetry & Adaptive Performance Ladder
   private devMode = false;
+  private benchMode = false;
   private showcaseOrbitPaused = false;
+  private startupStartMs = performance.now();
+  private startupToFirstFrameMs = 0;
+  private benchWallStartMs = performance.now();
+  private benchDone = false;
+  private benchFrameMs: number[] = [];
+  private benchSimMs: number[] = [];
+  private benchRenderMs: number[] = [];
+  private benchUiMs: number[] = [];
   private fpsFrames = 0;
   private fpsAccumSec = 0;
   private devStats: DevDebugStats | null = null;
@@ -696,11 +754,16 @@ export class CityEngine {
 
     const params = new URLSearchParams(window.location.search);
     this.devMode = params.get('dev') === '1';
+    this.benchMode = params.get('bench') === '1';
     const autostart = params.get('autostart') === '1';
 
     this.savedWorld = loadCitySaveFromStorage();
     this.isShowcaseActive = !autostart;
-    this.world = this.isShowcaseActive ? createShowcaseCityWorld() : this.savedWorld;
+    this.world = this.benchMode
+      ? createBenchCityWorld()
+      : this.isShowcaseActive
+        ? createShowcaseCityWorld()
+        : this.savedWorld;
     if (this.isShowcaseActive) {
       this.world.muted = this.savedWorld.muted;
       this.world.volume = this.savedWorld.volume;
@@ -757,12 +820,14 @@ export class CityEngine {
     this.scene.fog = this.fog;
 
     const pmrem = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-    this.scene.environmentIntensity = 0.56;
+    const skyEnv = buildProceduralSkyEnvScene();
+    this.scene.environment = pmrem.fromScene(skyEnv.scene, 0.04).texture;
+    this.scene.environmentIntensity = 0.24;
+    skyEnv.dispose();
     pmrem.dispose();
 
-    this.sunLight = new THREE.DirectionalLight(PALETTE.sunDay, 1.58);
-    this.sunLight.position.set(28, 36, 20);
+    this.sunLight = new THREE.DirectionalLight(PALETTE.sunDay, 1.32);
+    this.sunLight.position.set(28, 28, 20);
     this.sunLight.castShadow = !this.isSoftwareGl;
     this.sunLight.shadow.mapSize.set(1024, 1024);
     this.sunLight.shadow.camera.near = 4;
@@ -771,16 +836,16 @@ export class CityEngine {
     this.sunLight.shadow.camera.right = 40;
     this.sunLight.shadow.camera.top = 40;
     this.sunLight.shadow.camera.bottom = -40;
-    this.sunLight.shadow.bias = -0.0005;
-    this.sunLight.shadow.normalBias = 0.02;
+    this.sunLight.shadow.bias = -0.00035;
+    this.sunLight.shadow.normalBias = 0.018;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
-    this.fillLight = new THREE.DirectionalLight(PALETTE.fillLightDay, 0.48);
+    this.fillLight = new THREE.DirectionalLight(PALETTE.fillLightDay, 0.18);
     this.fillLight.position.set(-34, 24, -26);
     this.scene.add(this.fillLight);
 
-    this.hemiLight = new THREE.HemisphereLight(PALETTE.hemiSkyDay, PALETTE.hemiGroundDay, 0.92);
+    this.hemiLight = new THREE.HemisphereLight(PALETTE.hemiSkyDay, PALETTE.hemiGroundDay, 0.48);
     this.scene.add(this.hemiLight);
 
     // Subsystems
@@ -818,12 +883,16 @@ export class CityEngine {
       maxHardwareAnisotropy: this.maxAniso,
     });
     this.assetManager = new AssetManager(initTexCfg);
+    this.modelManager = new ModelManager();
     this.cleanups.push(
       this.assetManager.subscribeLoading((st) => {
         this.callbacks.onLoadingStateChange?.(st);
       }),
       this.assetManager.subscribeTexturesUpdated(() => {
         this.applyAllAssetTextures();
+      }),
+      this.modelManager.subscribe(() => {
+        this.emitHud(true);
       })
     );
 
@@ -857,6 +926,7 @@ export class CityEngine {
     this.applyQualityProfile();
     this.applyAllAssetTextures();
     void this.assetManager.initializeAndLoad();
+    void this.modelManager.loadAllModels();
     const initSim = recomputeCitySimulationNow(
       this.world.sim,
       this.world,
@@ -903,9 +973,13 @@ export class CityEngine {
       this.renderer.compile(this.scene, this.cityCamera.camera);
     }
 
-    if (this.devMode && typeof window !== 'undefined') {
+    if ((this.devMode || this.modelManager.debugMode) && typeof window !== 'undefined') {
       const dbg = {
         getStats: () => this.devStats,
+        getModelDebug: () => ({
+          state: this.modelManager.getState(),
+          entries: this.modelManager.getDebugEntries(),
+        }),
         getRenderInfo: () => ({
           calls: this.postProcessing.lastSceneDrawCalls || this.renderer.info.render.calls,
           triangles: this.postProcessing.lastSceneTriangles || this.renderer.info.render.triangles,
@@ -1314,10 +1388,10 @@ export class CityEngine {
         );
         const plan = locked
           ? {
-              cells: rawPlan.cells.map((c) => ({ ...c, valid: false })),
-              totalCost: rawPlan.totalCost,
-              allValid: false,
-            }
+            cells: rawPlan.cells.map((c) => ({ ...c, valid: false })),
+            totalCost: rawPlan.totalCost,
+            allValid: false,
+          }
           : this.filterFacilityBlockedRoadCells(rawPlan);
 
         this.roadRenderer.setPreview(plan.cells, this.world.terrain.heights, FLYOVER_ELEVATION);
@@ -1340,10 +1414,10 @@ export class CityEngine {
         );
         const plan = locked
           ? {
-              cells: rawPlan.cells.map((c) => ({ ...c, valid: false })),
-              totalCost: rawPlan.totalCost,
-              allValid: false,
-            }
+            cells: rawPlan.cells.map((c) => ({ ...c, valid: false })),
+            totalCost: rawPlan.totalCost,
+            allValid: false,
+          }
           : this.filterFacilityBlockedRoadCells(rawPlan);
 
         this.roadRenderer.setPreview(plan.cells, this.world.terrain.heights, 0);
@@ -1403,19 +1477,19 @@ export class CityEngine {
       const unlocked = isMilestoneUnlocked(this.world.sim.unlockedMilestones, def.milestone);
       const check = unlocked
         ? canPlaceFacility(
-            this.world.terrain.heights,
-            this.world.roads,
-            this.world.facilities,
-            cell.gx,
-            cell.gz,
-            this.toolState.facilityType,
-            this.world.treasury,
-            this.world.sim.sandbox
-          )
+          this.world.terrain.heights,
+          this.world.roads,
+          this.world.facilities,
+          cell.gx,
+          cell.gz,
+          this.toolState.facilityType,
+          this.world.treasury,
+          this.world.sim.sandbox
+        )
         : {
-            valid: false,
-            reason: `Requires ${MILESTONES.find((m) => m.id === def.milestone)?.name ?? def.milestone}`,
-          };
+          valid: false,
+          reason: `Requires ${MILESTONES.find((m) => m.id === def.milestone)?.name ?? def.milestone}`,
+        };
 
       this.roadRenderer.setPreview([], this.world.terrain.heights);
       this.zoneRenderer.setPreview([], this.world.terrain.heights, ZONE_NONE);
@@ -1497,10 +1571,10 @@ export class CityEngine {
         );
         const plan = locked
           ? {
-              cells: rawPlan.cells.map((c) => ({ ...c, valid: false })),
-              totalCost: rawPlan.totalCost,
-              allValid: false,
-            }
+            cells: rawPlan.cells.map((c) => ({ ...c, valid: false })),
+            totalCost: rawPlan.totalCost,
+            allValid: false,
+          }
           : this.filterFacilityBlockedRoadCells(rawPlan);
 
         this.roadRenderer.setPreview(plan.cells, this.world.terrain.heights, FLYOVER_ELEVATION);
@@ -1522,10 +1596,10 @@ export class CityEngine {
         );
         const plan = locked
           ? {
-              cells: rawPlan.cells.map((c) => ({ ...c, valid: false })),
-              totalCost: rawPlan.totalCost,
-              allValid: false,
-            }
+            cells: rawPlan.cells.map((c) => ({ ...c, valid: false })),
+            totalCost: rawPlan.totalCost,
+            allValid: false,
+          }
           : this.filterFacilityBlockedRoadCells(rawPlan);
 
         this.roadRenderer.setPreview(plan.cells, this.world.terrain.heights, 0);
@@ -2368,7 +2442,7 @@ export class CityEngine {
     const duskWeight = Math.max(0, 1 - Math.abs(sunSin) / 0.35) * (1 - nightFactor * 0.5);
 
     const sunX = sunCos * 38;
-    const sunY = Math.max(8, sunSin * 36);
+    const sunY = Math.max(6, sunSin * 28);
     const sunZ = 20;
     this.sunDirVec.set(sunX, sunY, sunZ).normalize();
 
@@ -2428,15 +2502,15 @@ export class CityEngine {
 
     _sunCur.copy(_sunDay).lerp(_sunDusk, duskWeight * 0.8).lerp(_sunNight, nightFactor);
     this.sunLight.color.copy(_sunCur);
-    this.sunLight.intensity = 1.58 * (1 - nightFactor * 0.72) * (1 - rainFactor * 0.3);
+    this.sunLight.intensity = 1.32 * (1 - nightFactor * 0.72) * (1 - rainFactor * 0.3);
 
-    this.fillLight.intensity = 0.48 * (1 - nightFactor * 0.65) * (1 - rainFactor * 0.25);
+    this.fillLight.intensity = 0.18 * (1 - nightFactor * 0.65) * (1 - rainFactor * 0.25);
 
     this.hemiLight.color.copy(_hemiSkyDay).lerp(_hemiSkyNight, nightFactor);
     this.hemiLight.groundColor.copy(_hemiGroundDay).lerp(_hemiGroundNight, nightFactor);
-    this.hemiLight.intensity = 0.92 * (1 - nightFactor * 0.52);
+    this.hemiLight.intensity = 0.48 * (1 - nightFactor * 0.52);
 
-    this.scene.environmentIntensity = 0.58 * (1 - nightFactor * 0.78);
+    this.scene.environmentIntensity = 0.24 * (1 - nightFactor * 0.78);
 
     const effReducedMotion = this.reducedMotion || this.world.settings.reduceMotion;
     this.roadRenderer.updateNightGlow(nightFactor);
@@ -3049,16 +3123,16 @@ export class CityEngine {
       this.cachedHasSavedCity = hasSaved;
       this.cachedSavedCityMeta = hasSaved
         ? {
-            seed: this.savedWorld.terrain.seed,
-            population: this.savedWorld.sim.population,
-            dateText: formatSimDate(
-              this.savedWorld.sim.year,
-              this.savedWorld.sim.month,
-              this.savedWorld.sim.day
-            ),
-            mode: this.savedWorld.sim.mode,
-            sandbox: this.savedWorld.sim.sandbox,
-          }
+          seed: this.savedWorld.terrain.seed,
+          population: this.savedWorld.sim.population,
+          dateText: formatSimDate(
+            this.savedWorld.sim.year,
+            this.savedWorld.sim.month,
+            this.savedWorld.sim.day
+          ),
+          mode: this.savedWorld.sim.mode,
+          sandbox: this.savedWorld.sim.sandbox,
+        }
         : null;
       this.savedMetaDirty = false;
     }
@@ -3167,6 +3241,11 @@ export class CityEngine {
       devStats: this.devMode ? this.devStats : null,
       assetIcons: uiMaps.icons,
       assetFiles: uiMaps.files,
+      modelLoading: this.modelManager ? this.modelManager.getState() : undefined,
+      modelDebugEntries:
+        this.modelManager && this.modelManager.debugMode
+          ? this.modelManager.getDebugEntries()
+          : undefined,
     });
   }
 
@@ -3229,25 +3308,25 @@ export class CityEngine {
     const simStartMs = performance.now();
     const simRes = this.isShowcaseActive
       ? {
-          spawnedBuildings: [],
-          buildingsAnimating: false,
-          buildingsChanged: false,
-          facilitiesChanged: false,
-          newlyUnlockedMilestone: null,
-          crisisWarning: null,
-          advisorTips: this.advisorTips,
-          dateChanged: false,
-          monthSettled: false,
-        }
+        spawnedBuildings: [],
+        buildingsAnimating: false,
+        buildingsChanged: false,
+        facilitiesChanged: false,
+        newlyUnlockedMilestone: null,
+        crisisWarning: null,
+        advisorTips: this.advisorTips,
+        dateChanged: false,
+        monthSettled: false,
+      }
       : stepSimulation(
-          this.world.sim,
-          this.world,
-          this.fields,
-          dt,
-          this.lastFrameDurationMs,
-          Math.random,
-          this.buildSimTrafficInput()
-        );
+        this.world.sim,
+        this.world,
+        this.fields,
+        dt,
+        this.lastFrameDurationMs,
+        Math.random,
+        this.buildSimTrafficInput()
+      );
     this.lastSimTickMs = performance.now() - simStartMs;
 
     if (
@@ -3295,7 +3374,26 @@ export class CityEngine {
     }
 
     // 3. Visual & audio environment updates
-    if (this.isShowcaseActive && !effReducedMotion && !this.showcaseOrbitPaused) {
+    if (this.benchMode && !this.benchDone) {
+      const tSec = (performance.now() - this.benchWallStartMs) / 1000;
+      const prevDamp = this.cityCamera.controls.enableDamping;
+      this.cityCamera.controls.enableDamping = false;
+      if (tSec < 15) {
+        const u = tSec / 15;
+        this.cityCamera.camera.position.set(30 - u * 44, 18 - u * 4, 26 - u * 18);
+        this.cityCamera.controls.target.set(0, 1.5, -4);
+      } else if (tSec < 28) {
+        const u = (tSec - 15) / 13;
+        this.cityCamera.camera.position.set(6.2 - u * 14, 4.2, -3.0 - u * 12);
+        this.cityCamera.controls.target.set(0.5 - u * 6, 1.2, -13.0 - u * 8);
+      } else {
+        const u = Math.min(1, (tSec - 28) / 12);
+        this.cityCamera.camera.position.set(-7.8 + u * 54, 4.2 + u * 40, -15.0 + u * 69);
+        this.cityCamera.controls.target.set(0, 0.5, 0);
+      }
+      this.cityCamera.controls.update();
+      this.cityCamera.controls.enableDamping = prevDamp;
+    } else if (this.isShowcaseActive && !effReducedMotion && !this.showcaseOrbitPaused) {
       this.cityCamera.orbitShowcase(dt);
     }
     this.cityCamera.update(dt, this.world.terrain.heights);
@@ -3385,6 +3483,7 @@ export class CityEngine {
       effReducedMotion
     );
 
+    const renderStartMs = performance.now();
     this.postProcessing.render({
       miniatureLook: this.world.settings.miniatureLook,
       allowPost: qualityCfg.allowPost,
@@ -3393,9 +3492,14 @@ export class CityEngine {
       nightFactor,
       rainFactor: this.rainFactor,
     });
+    const renderSubmitMs = performance.now() - renderStartMs;
 
     this.lastFrameDurationMs = performance.now() - frameStartMs;
     this.rollingFrameMs = this.rollingFrameMs * 0.9 + this.lastFrameDurationMs * 0.1;
+
+    if (this.startupToFirstFrameMs === 0) {
+      this.startupToFirstFrameMs = Number((performance.now() - this.startupStartMs).toFixed(1));
+    }
 
     // Adaptive auto quality ladder when quality === 'auto'
     if (this.world.settings.quality === 'auto' && !this.isSoftwareGl) {
@@ -3451,12 +3555,53 @@ export class CityEngine {
       }
     }
 
+    const uiStartMs = performance.now();
     this.emitHud(
       simRes.spawnedBuildings.length > 0 ||
-        simRes.dateChanged ||
-        simRes.monthSettled ||
-        Boolean(simRes.newlyUnlockedMilestone)
+      simRes.dateChanged ||
+      simRes.monthSettled ||
+      Boolean(simRes.newlyUnlockedMilestone)
     );
+    const uiMs = performance.now() - uiStartMs;
+
+    if (this.benchMode && !this.benchDone) {
+      this.benchFrameMs.push(this.lastFrameDurationMs);
+      this.benchSimMs.push(this.lastSimTickMs);
+      this.benchRenderMs.push(renderSubmitMs);
+      this.benchUiMs.push(uiMs);
+
+      if ((performance.now() - this.benchWallStartMs) / 1000 >= 40.0) {
+        this.benchDone = true;
+        const sorted = [...this.benchFrameMs].sort((a, b) => a - b);
+        const avg = (arr: number[]) => arr.reduce((a, b) => a + b, 0) / Math.max(1, arr.length);
+        const medianMs = sorted[Math.floor(sorted.length * 0.5)] || 16.6;
+        const p95Ms = sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * 0.95))] || medianMs;
+        const maxMs = sorted[sorted.length - 1] || medianMs;
+        const memInfo = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory;
+        const result = {
+          buildings: this.world.buildings.length,
+          trees: this.world.terrain.trees.length,
+          activeVehicles: trafficStats.activeVehicles,
+          medianFps: Number((1000 / Math.max(0.1, medianMs)).toFixed(1)),
+          p95FrameMs: Number(p95Ms.toFixed(2)),
+          maxFrameMs: Number(maxMs.toFixed(2)),
+          cpuSplitMs: {
+            simMs: Number(avg(this.benchSimMs).toFixed(2)),
+            renderSubmitMs: Number(avg(this.benchRenderMs).toFixed(2)),
+            uiMs: Number(avg(this.benchUiMs).toFixed(2)),
+          },
+          drawCalls: this.postProcessing.lastSceneDrawCalls || this.renderer.info.render.calls,
+          triangles: this.postProcessing.lastSceneTriangles || this.renderer.info.render.triangles,
+          geometries: this.renderer.info.memory.geometries,
+          textures: this.renderer.info.memory.textures,
+          jsHeapMb: memInfo ? Number((memInfo.usedJSHeapSize / (1024 * 1024)).toFixed(1)) : null,
+          startupToFirstFrameMs: this.startupToFirstFrameMs,
+          simChecksum: computeSimulationChecksum(this.world),
+        };
+        (window as unknown as { __tmBenchResult?: typeof result }).__tmBenchResult = result;
+        console.log('BENCH_JSON:' + JSON.stringify(result));
+      }
+    }
 
     if (this.isSoftwareGl) {
       this.afterDraw(this.tick);
@@ -3464,6 +3609,10 @@ export class CityEngine {
       this.frameId = window.requestAnimationFrame(this.tick);
     }
   };
+
+  public retryModelLoad(): void {
+    void this.modelManager?.loadAllModels();
+  }
 
   public dispose(): void {
     this.disposed = true;
@@ -3490,6 +3639,7 @@ export class CityEngine {
     this.facilityRenderer?.dispose();
     this.overlayRenderer?.dispose();
     this.assetManager?.dispose();
+    this.modelManager?.dispose();
     this.audio.dispose();
 
     if (this.scene?.environment) {

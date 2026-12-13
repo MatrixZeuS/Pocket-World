@@ -36,7 +36,7 @@ A calming, low-poly 3D city-builder web game (**Tiny Metropolis**) built around 
 ## Graphics Plan Checklist
 - [x] **Step 0**: Discover and Baseline
 - [x] **Step G1**: Color and Renderer (central palette, sRGB/ACES tone mapping, configurable color-grade pass with Low off switch)
-- [ ] **Step G2**: Lighting and Shadows
+- [x] **Step G2**: Lighting and Shadows (warm directional sun, PCFSoft texel-snapped shadows, hemisphere + procedural sky PMREM, tree contact shadows)
 - [ ] **Step G3**: Camera and Post (narrow FOV, tilt-shift passes, bloom, SSAO, Miniature Look)
 - [ ] **Step G4**: Terrain and Water
 - [ ] **Step G5**: Vegetation and Props
@@ -64,5 +64,31 @@ A calming, low-poly 3D city-builder web game (**Tiny Metropolis**) built around 
 - **Step G1 QA Score**: **9 / 16** (Palette/Saturation 2, Depth/Atmosphere 1, Shadow Quality 1, Edge Aliasing 2, Scale Consistency 1, Density/Variety 1, Light Contrast 1, Focus/Tilt-Shift 0).
   *Critique*: Water, roads, roofs, and trees now match the saturated toy-diorama palette (`sat 0.35–0.44` vs `0.19–0.26` baseline) with zero highlight clipping or crushed shadows. However, mean luminance (`0.69`) remains above the `0.40–0.60` target because overall lighting energy (`sun 1.58 + hemi 0.92 + fill 0.48 + env 0.56`) is still un-tuned until G2. Shadows are faint and tilt-shift/narrow FOV await G3.
 
+## Step G2 Numbers & QA Score (`harbor-204`, 1280x720, `Auto (T0)`)
+- **Changes**: Replaced `RoomEnvironment` with a procedural sky dome PMREM (`environmentIntensity = 0.24`); rebalanced directional sun (`1.32`, lower sun arc), fill (`0.18`), and hemisphere light (`0.48`, sky blue over warm ground); tuned PCFSoft shadow `bias = -0.00035` / `normalBias = 0.018`; added instanced radial contact shadows under all trees in `terrain.ts`.
+- **Default view**: 49 FPS, 2.69 ms, 149 draw calls, 746,162 triangles | `lum=0.426`, `sat=0.623`, `clipped=0.00%`, `crushed=0.03%`
+- **Street view**: 50 FPS, 2.84 ms, 121 draw calls, 761,162 triangles | `lum=0.367`, `sat=0.631`, `clipped=0.00%`, `crushed=1.98%`
+- **Wide view**: 49 FPS, 3.20 ms, 177 draw calls, 811,540 triangles | `lum=0.520`, `sat=0.574`, `clipped=0.00%`, `crushed=0.00%`
+- **Step G2 QA Score**: **12 / 16** (Palette/Saturation 2, Depth/Atmosphere 2, Shadow Quality 2, Edge Aliasing 2, Scale Consistency 1, Density/Variety 1, Light Contrast 2, Focus/Tilt-Shift 0).
+  *Critique*: Rebalancing sun/hemi/fill and switching to procedural sky PMREM brought luminance into the `0.40–0.60` target (`0.426` default, `0.520` wide) with crisp, acne-free shadows and cool-tinted shaded faces. Tree contact shadows ground foliage cleanly. Remaining gaps are narrow-FOV tilt-shift focus (G3) and prop/flora density (G5).
+
+## Model Loading Diagnosis & Fix (Step M0 & M1)
+### Inventory
+- `public/models/roads/`: 95 `.glb` files + `Textures/` (4 `.png` files)
+- `public/models/commercial/`: 41 `.glb` files + `Textures/` (5 `.png` files)
+- `public/models/industrial/`: 37 `.glb` files + `Textures/` (6 `.png` files)
+- `public/models/suburban/`: 40 `.glb` files + `Textures/` (6 `.png` files)
+- `vehicles` and `nature` packs are not present (procedural fallbacks remain for vehicles and trees).
+
+### Root Causes (Step M0)
+1. **Missing GLB Loader & Model Mapping (f)**: `BuildingRenderer`, `RoadRenderer`, `TerrainRenderer`, and `TrafficRenderer` only built procedural `BufferGeometry`; no `GLTFLoader` or zone/road-to-model-id mapping existed.
+2. **Synchronous Startup Before Async Load (g)**: `CityEngine` runs `syncAllRenderers()` synchronously at startup before async model loading finishes.
+3. **External `Textures/colormap.png` Reference (c)**: Kenney `.glb` models reference `Textures/colormap.png` relative to each pack folder; extracting only `.glb` without `Textures/` caused `THREE.GLTFLoader: Couldn't load texture Textures/colormap.png`.
+- All other checked causes (a base URL, b CORS/MIME, d Draco/Meshopt, e swallowed exceptions, h/i visibility/instancing, j feature flags): **No**.
+
+### Step M1 Fix
+- Created `src/game/modelManager.ts` using `MODELS_BASE_URL = ${import.meta.env.BASE_URL}models/`, `GLTFLoader`, explicit HTTP status & error tracking, `warnFallbackOnce()`, `?models=debug` overlay, `?models=strict` red error banner, and loading/retry UI in `CityUI.tsx`.
+- Extracted `Textures/*.png` into `public/models/<pack>/Textures/` so all `.glb` models and their textures load with HTTP `200` and `0` console errors.
+
 ## Exact Next Action
-Wait for user approval to begin **Step G2 (Lighting and Shadows)**: rebalance directional sun vs hemisphere/procedural sky PMREM environment light to hit `0.40–0.60` luminance with crisp warm/cool contrast, tune PCFSoft shadow fitting/bias/normalBias, and extend blob/contact shadows where appropriate.
+Wait for user approval to begin **Step M2 (Scale, Orientation and Visibility)**: normalize bounding boxes (road width = 1 grid cell, origin at bottom-center, per-model rotation offset, recomputed bounding spheres) and fix materials/transparency/shadows.
