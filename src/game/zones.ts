@@ -97,7 +97,7 @@ export function getZoneColorHex(code: number): number {
     case ZONE_IND:
       return PALETTE.zoneInd;
     case ZONE_IND_HIGH:
-      return 0xd99b26;
+      return PALETTE.zoneIndHigh;
     default:
       return PALETTE.zoneAllowed;
   }

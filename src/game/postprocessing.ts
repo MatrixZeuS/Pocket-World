@@ -1,11 +1,25 @@
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { Pass } from 'three/addons/postprocessing/Pass.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
 import { SSAOPass } from 'three/addons/postprocessing/SSAOPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+
+export const COLOR_GRADE_CONFIG = {
+  enabledOnLow: false,
+  saturationBoost: 1.15, // +15% saturation (target +10% to +15%)
+  contrast: 1.16,
+  contrastPivot: 0.56,
+  warmHighlights: 0xfff0d4,
+  coolShadows: 0xcce0ff,
+  splitToneStrength: 0.28,
+  vignetteStrength: 0.14,
+  vignetteStart: 0.44,
+  vignetteEnd: 0.98,
+} as const;
 
 const GradeVignetteTiltShiftShader = {
   uniforms: {
@@ -15,9 +29,16 @@ const GradeVignetteTiltShiftShader = {
     uFocusBand: { value: 0.2 },
     uBlurAmount: { value: 0.0024 },
     uAspect: { value: 1.5 },
-    uSaturation: { value: 1.15 },
+    uSaturation: { value: COLOR_GRADE_CONFIG.saturationBoost },
+    uContrast: { value: COLOR_GRADE_CONFIG.contrast },
+    uContrastPivot: { value: COLOR_GRADE_CONFIG.contrastPivot },
+    uWarmHighlights: { value: new THREE.Color(COLOR_GRADE_CONFIG.warmHighlights) },
+    uCoolShadows: { value: new THREE.Color(COLOR_GRADE_CONFIG.coolShadows) },
+    uSplitToneStrength: { value: COLOR_GRADE_CONFIG.splitToneStrength },
     uNightFactor: { value: 0.0 },
-    uVignetteStrength: { value: 0.09 },
+    uVignetteStrength: { value: COLOR_GRADE_CONFIG.vignetteStrength },
+    uVignetteStart: { value: COLOR_GRADE_CONFIG.vignetteStart },
+    uVignetteEnd: { value: COLOR_GRADE_CONFIG.vignetteEnd },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -34,13 +55,20 @@ const GradeVignetteTiltShiftShader = {
     uniform float uBlurAmount;
     uniform float uAspect;
     uniform float uSaturation;
+    uniform float uContrast;
+    uniform float uContrastPivot;
+    uniform vec3 uWarmHighlights;
+    uniform vec3 uCoolShadows;
+    uniform float uSplitToneStrength;
     uniform float uNightFactor;
     uniform float uVignetteStrength;
+    uniform float uVignetteStart;
+    uniform float uVignetteEnd;
     varying vec2 vUv;
 
     void main() {
       vec4 base = texture2D(tDiffuse, vUv);
-      vec3 rgb = base.rgb;
+      vec3 rgb = max(base.rgb, vec3(0.0));
 
       if (uEnableTiltShift > 0.5) {
         float dist = max(0.0, abs(vUv.y - uFocusY) - uFocusBand);
@@ -57,24 +85,33 @@ const GradeVignetteTiltShiftShader = {
           accum += texture2D(tDiffuse, vUv - offX + offY).rgb * 0.06;
           accum += texture2D(tDiffuse, vUv + offX - offY).rgb * 0.06;
           accum += texture2D(tDiffuse, vUv - offX - offY).rgb * 0.06;
-          rgb = accum;
+          rgb = max(accum, vec3(0.0));
         }
       }
 
-      // Crisp sunlit day / cool-night color grade + micro-contrast S-curve
-      vec3 dayTint = vec3(1.02, 1.02, 0.99);
-      vec3 nightTint = vec3(0.90, 0.96, 1.09);
-      rgb *= mix(dayTint, nightTint, clamp(uNightFactor, 0.0, 1.0));
+      // Split-tone: cool shadows & warm highlights (subtle night cool shift preserved)
+      float luma = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
+      float shadowW = 1.0 - smoothstep(0.06, 0.42, luma);
+      float highlightW = smoothstep(0.32, 0.95, luma);
+      vec3 splitTint = mix(vec3(1.0), uCoolShadows, shadowW * uSplitToneStrength);
+      splitTint *= mix(vec3(1.0), uWarmHighlights, highlightW * uSplitToneStrength * (1.0 - uNightFactor * 0.6));
+      vec3 nightTint = mix(vec3(1.0), vec3(0.88, 0.94, 1.08), clamp(uNightFactor, 0.0, 1.0));
+      rgb *= splitTint * nightTint;
 
-      float luma = dot(rgb, vec3(0.299, 0.587, 0.114));
-      float sat = uEnableTiltShift > 0.5 ? 1.2 : uSaturation;
-      rgb = mix(vec3(luma), rgb, sat);
-      rgb = mix(rgb, rgb * rgb * (3.0 - 2.0 * clamp(rgb, 0.0, 1.0)), 0.14);
+      // Saturation boost (+10-15%)
+      float postLuma = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
+      float sat = uEnableTiltShift > 0.5 ? min(1.22, uSaturation + 0.04) : uSaturation;
+      rgb = mix(vec3(postLuma), rgb, sat);
 
-      // Soft cinematic edge vignette (keeps center crisp and UI clear)
+      // Gentle contrast touch around mid-high linear pivot (adds depth to midtones without blowing out highlights)
+      float pivot = max(0.05, uContrastPivot);
+      vec3 contrasted = pivot * pow(max(rgb / pivot, vec3(1e-5)), vec3(uContrast));
+      rgb = mix(rgb, contrasted, 0.72);
+
+      // Light edge vignette
       vec2 centered = (vUv - 0.5) * vec2(1.0, 0.92);
       float vigDist = length(centered);
-      float vig = 1.0 - smoothstep(0.45, 0.98, vigDist) * uVignetteStrength;
+      float vig = 1.0 - smoothstep(uVignetteStart, uVignetteEnd, vigDist) * uVignetteStrength;
       rgb *= vig;
 
       gl_FragColor = vec4(max(rgb, vec3(0.0)), base.a);
@@ -111,6 +148,8 @@ export class CityPostProcessing {
   private usesMsaa = false;
 
   public lastPostMs = 0;
+  public lastSceneDrawCalls = 0;
+  public lastSceneTriangles = 0;
   public activePassesLabel = 'Direct';
 
   constructor(
@@ -200,7 +239,16 @@ export class CityPostProcessing {
 
     const outputPass = new OutputPass();
 
+    // Captures true main-scene draw calls & triangles right after RenderPass before post passes reset renderer.info
+    const statsProbe = new Pass();
+    statsProbe.needsSwap = false;
+    statsProbe.render = (renderer) => {
+      this.lastSceneDrawCalls = renderer.info.render.calls;
+      this.lastSceneTriangles = renderer.info.render.triangles;
+    };
+
     composer.addPass(renderPass);
+    composer.addPass(statsProbe);
     composer.addPass(ssaoPass);
     composer.addPass(bloomPass);
     composer.addPass(gradePass);
@@ -255,6 +303,8 @@ export class CityPostProcessing {
 
     if (this.isSoftwareGl || !options.allowPost) {
       this.renderer.render(this.scene, this.camera);
+      this.lastSceneDrawCalls = this.renderer.info.render.calls;
+      this.lastSceneTriangles = this.renderer.info.render.triangles;
       this.lastPostMs = performance.now() - t0;
       this.activePassesLabel = this.isSoftwareGl ? 'Direct (SW)' : 'Direct';
       return;
@@ -263,6 +313,8 @@ export class CityPostProcessing {
     this.ensureComposer();
     if (!this.composer || !this.bloomPass || !this.gradePass || !this.ssaoPass) {
       this.renderer.render(this.scene, this.camera);
+      this.lastSceneDrawCalls = this.renderer.info.render.calls;
+      this.lastSceneTriangles = this.renderer.info.render.triangles;
       this.lastPostMs = performance.now() - t0;
       this.activePassesLabel = 'Direct';
       return;
@@ -277,8 +329,14 @@ export class CityPostProcessing {
     this.bloomPass.enabled = useBloom;
     this.bloomPass.strength = 0.08 + 0.24 * Math.min(1, bloomDrive * 1.15);
 
+    this.gradePass.enabled = options.allowPost || COLOR_GRADE_CONFIG.enabledOnLow;
     this.gradePass.uniforms.uEnableTiltShift.value = useTiltShift ? 1.0 : 0.0;
     this.gradePass.uniforms.uNightFactor.value = options.nightFactor;
+    this.gradePass.uniforms.uSaturation.value = COLOR_GRADE_CONFIG.saturationBoost;
+    this.gradePass.uniforms.uContrast.value = COLOR_GRADE_CONFIG.contrast;
+    this.gradePass.uniforms.uContrastPivot.value = COLOR_GRADE_CONFIG.contrastPivot;
+    this.gradePass.uniforms.uSplitToneStrength.value = COLOR_GRADE_CONFIG.splitToneStrength;
+    this.gradePass.uniforms.uVignetteStrength.value = COLOR_GRADE_CONFIG.vignetteStrength;
 
     const tags: string[] = [this.usesMsaa ? 'MSAA' : 'SMAA'];
     if (useSsao) tags.push('SSAO(1/2)');

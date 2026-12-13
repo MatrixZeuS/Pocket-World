@@ -1399,6 +1399,12 @@ export function CityUI(props: CityUIProps) {
   }
 
   if (phase === 'title') {
+    if (
+      typeof window !== 'undefined' &&
+      new URLSearchParams(window.location.search).get('qa') === '1'
+    ) {
+      return null;
+    }
     return (
       <MotionConfig reducedMotion={effectiveReducedMotion ? 'always' : 'user'}>
         <div className="absolute inset-0 z-20 flex flex-col justify-center items-center md:items-start p-4 sm:p-6 md:pl-10 lg:pl-14 pointer-events-none">

@@ -239,42 +239,5 @@ export const DEFAULT_TAX_RATES = {
   industrial: 9,
 } as const;
 
-// Terrain & city architectural palette
-export const PALETTE = {
-  grassLight: 0x82dc58,
-  grassMid: 0x62c244,
-  grassHill: 0x45a337,
-  sandShore: 0xebd79b,
-  rockSlope: 0x77828d,
-  rockAlpine: 0x627182,
-  rockSnow: 0xf7fbff,
-  riverBed: 0x245ca8,
-  waterSurface: 0x358be6,
-  waterFoam: 0xf2fbff,
-
-  treePine: 0x29873d,
-  treeBroad: 0x4eb848,
-  treeBark: 0x78553b,
-
-  roadAsphalt: 0x414852,
-  roadAvenue: 0x353b45,
-  roadHighway: 0x292f38,
-  roadSidewalk: 0xd2cec4,
-  roadLineYellow: 0xf0c756,
-  roadLineWhite: 0xf2f0ea,
-  bridgeDeck: 0xc2b8a3,
-  bridgeRail: 0xe2e8f0,
-  lampGlow: 0xffe494,
-
-  zoneResLow: 0x67d478,
-  zoneResHigh: 0x2ba84b,
-  zoneComLow: 0x5ab2fa,
-  zoneComHigh: 0x2674d1,
-  zoneInd: 0xf0cb46,
-  zoneAllowed: 0xdaf0dd,
-  ghostValid: 0x57db7b,
-  ghostInvalid: 0xed6464,
-
-  scaffoldWood: 0xc99c68,
-  dustPuff: 0xeee7d8,
-} as const;
+// Terrain & city architectural palette (centralized in palette.ts)
+export { PALETTE, toCssHex } from './palette';

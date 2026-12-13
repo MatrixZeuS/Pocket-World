@@ -20,17 +20,18 @@ const _color = new THREE.Color();
 const _cGrassA = new THREE.Color(PALETTE.grassLight);
 const _cGrassB = new THREE.Color(PALETTE.grassMid);
 const _cHill = new THREE.Color(PALETTE.grassHill);
+const _cForest = new THREE.Color(PALETTE.grassForest);
 const _cSand = new THREE.Color(PALETTE.sandShore);
 const _cRock = new THREE.Color(PALETTE.rockSlope);
 const _cAlpineRock = new THREE.Color(PALETTE.rockAlpine);
 const _cSnow = new THREE.Color(PALETTE.rockSnow);
 const _cBed = new THREE.Color(PALETTE.riverBed);
 const _cPineA = new THREE.Color(PALETTE.treePine);
-const _cPineB = new THREE.Color(0x1c6932);
+const _cPineB = new THREE.Color(PALETTE.treePineDark);
 const _cBroadA = new THREE.Color(PALETTE.treeBroad);
-const _cBroadB = new THREE.Color(0x7ee055);
-const _cNearGrassA = new THREE.Color(0x88dc5c);
-const _cNearGrassB = new THREE.Color(0x5ac448);
+const _cBroadB = new THREE.Color(PALETTE.treeBroadLight);
+const _cNearGrassA = new THREE.Color(PALETTE.nearGrassA);
+const _cNearGrassB = new THREE.Color(PALETTE.nearGrassB);
 
 export interface TreeInstance {
   gx: number;
@@ -991,9 +992,17 @@ export class TerrainRenderer {
           uReducedMotion: { value: 0 },
           uDepthTex: { value: this.waterDepthTex },
           uGridSpan: { value: GRID_SIZE * CELL_SIZE },
-          uSkyColor: { value: new THREE.Color(0xc2e6fc) },
+          uSkyColor: { value: new THREE.Color(PALETTE.skyDayHorizon) },
           uSunDir: { value: new THREE.Vector3(0.6, 0.7, 0.35).normalize() },
-          uSunColor: { value: new THREE.Color(0xfff5e0) },
+          uSunColor: { value: new THREE.Color(PALETTE.sunDay) },
+          uWaterShallow: { value: new THREE.Color(PALETTE.waterShallow) },
+          uWaterMid: { value: new THREE.Color(PALETTE.waterMid) },
+          uWaterDeep: { value: new THREE.Color(PALETTE.waterDeep) },
+          uWaterFoam: { value: new THREE.Color(PALETTE.waterFoam) },
+          uWaterNightShallow: { value: new THREE.Color(PALETTE.waterNightShallow) },
+          uWaterNightMid: { value: new THREE.Color(PALETTE.waterNightMid) },
+          uWaterNightDeep: { value: new THREE.Color(PALETTE.waterNightDeep) },
+          uWaterNightFoam: { value: new THREE.Color(PALETTE.waterNightFoam) },
           uNightFactor: { value: 0 },
           uRainFactor: { value: 0 },
         },
@@ -1036,6 +1045,14 @@ export class TerrainRenderer {
         uniform vec3 uSkyColor;
         uniform vec3 uSunDir;
         uniform vec3 uSunColor;
+        uniform vec3 uWaterShallow;
+        uniform vec3 uWaterMid;
+        uniform vec3 uWaterDeep;
+        uniform vec3 uWaterFoam;
+        uniform vec3 uWaterNightShallow;
+        uniform vec3 uWaterNightMid;
+        uniform vec3 uWaterNightDeep;
+        uniform vec3 uWaterNightFoam;
         uniform float uNightFactor;
         uniform float uRainFactor;
 
@@ -1048,9 +1065,9 @@ export class TerrainRenderer {
           float sampledDepth = texture2D(uDepthTex, depthUv).r;
           float depth = mix(0.92, sampledDepth, inside);
 
-          vec3 shallowCol = mix(vec3(0.24, 0.69, 0.91), vec3(0.08, 0.24, 0.38), uNightFactor * 0.82);
-          vec3 midCol = mix(vec3(0.15, 0.51, 0.85), vec3(0.05, 0.16, 0.30), uNightFactor * 0.84);
-          vec3 deepCol = mix(vec3(0.08, 0.32, 0.68), vec3(0.02, 0.08, 0.18), uNightFactor * 0.88);
+          vec3 shallowCol = mix(uWaterShallow, uWaterNightShallow, uNightFactor * 0.85);
+          vec3 midCol = mix(uWaterMid, uWaterNightMid, uNightFactor * 0.86);
+          vec3 deepCol = mix(uWaterDeep, uWaterNightDeep, uNightFactor * 0.88);
           shallowCol = mix(shallowCol, midCol * 1.04, uRainFactor * 0.38);
 
           vec3 baseCol = mix(shallowCol, midCol, smoothstep(0.04, 0.36, depth));
@@ -1084,7 +1101,7 @@ export class TerrainRenderer {
           float foamRipple = sin(depth * 34.0 - t * 2.1 + sin(vWaterWorldPos.x * 1.8 + vWaterWorldPos.z * 1.7) * 1.4);
           float foamEdge = smoothstep(0.0, 0.07, depth) * shoreBand;
           float foam = clamp(shoreBand * 0.42 + smoothstep(0.28, 0.88, foamRipple) * foamEdge * 0.62, 0.0, 0.86);
-          vec3 foamCol = mix(vec3(0.92, 0.98, 1.0), vec3(0.55, 0.66, 0.78), uNightFactor * 0.65);
+          vec3 foamCol = mix(uWaterFoam, uWaterNightFoam, uNightFactor * 0.65);
           col = mix(col, foamCol, foam);
 
           // Crisp faceted specular sun sparkles
@@ -1263,12 +1280,19 @@ export class TerrainRenderer {
           const slope = getCornerSlope(heights, vx, vz);
           const [nx, ny, nz] = getCornerNormal(heights, vx, vz);
 
-          // Smooth biome blend across heights & slopes (grass -> hills -> alpine granite -> snow peaks)
+          // Smooth biome blend across heights & slopes (grass -> lighter hilltops -> forest greens -> tan cliffs / alpine -> snow peaks)
           const noiseMix = 0.5 + 0.5 * Math.sin(vx * 0.37 + vz * 0.29);
-          _color.copy(_cGrassA).lerp(_cGrassB, noiseMix * 0.72);
-          if (h > 1.3) {
-            const hillT = Math.max(0, Math.min(1, (h - 1.3) * 0.42));
-            _color.lerp(_cHill, hillT);
+          _color.copy(_cGrassB).lerp(_cGrassA, noiseMix * 0.55);
+          if (h > 1.1) {
+            const hillT = Math.max(0, Math.min(1, (h - 1.1) * 0.45));
+            _color.lerp(_cHill, hillT * 0.78);
+          }
+          if (h > 2.2 && slope < SLOPE_LIMIT * 0.75) {
+            const crestT = Math.max(0, Math.min(1, (h - 2.2) / 1.8)) * (1 - Math.min(1, slope / SLOPE_LIMIT));
+            _color.lerp(_cGrassA, crestT * 0.48);
+          }
+          if (vx >= 0 && vx < GRID_SIZE && vz >= 0 && vz < GRID_SIZE && terrain.treeGrid[cellIndex(vx, vz)] === 1) {
+            _color.lerp(_cForest, 0.42);
           }
           if (h > 3.6) {
             const alpineT = Math.max(0, Math.min(1, (h - 3.6) / 2.2));
@@ -1432,7 +1456,7 @@ export class TerrainRenderer {
     const minGz = Math.max(0, center.gz - NEAR_FLORA_RADIUS);
     const maxGz = Math.min(GRID_SIZE - 1, center.gz + NEAR_FLORA_RADIUS);
 
-    const flowerPalette = [0xfde047, 0xf9a8d4, 0x93c5fd, 0xffffff, 0xfdba74];
+    const flowerPalette = PALETTE.flowers;
 
     let gCount = 0;
     let fCount = 0;

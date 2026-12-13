@@ -828,13 +828,13 @@ function buildPrototypeGeometry(
 
   if (zoneCode === ZONE_RES_LOW) {
     // Stylized sunlit suburban houses sitting on vibrant green lawn lots with colorful pitched roofs
-    const lawn = variant === 0 ? 0x6ec94a : 0x76d152;
-    const chim = 0x9c4e43;
-    const trim = 0xf8f5ec;
+    const lawn = PALETTE.buildingLawn;
+    const chim = PALETTE.chimneyBrick;
+    const trim = PALETTE.buildingTrim;
 
     if (level === 1 && variant === 0) {
-      const wall = 0xfaf5eb;
-      const roof = 0xd95f46; // crisp terracotta coral
+      const wall = PALETTE.buildingCream;
+      const roof = PALETTE.roofTerracotta;
       parts.push(bevelBoxPart(0.92, foundationH, 0.9, 0, foundationY, 0, lawn, false, ATLAS_SLOT.NEUTRAL));
       parts.push(boxPart(0.64, 0.35, 0.54, 0, 0.07, -0.04, wall, true, ATLAS_SLOT.PLASTER));
       parts.push(bevelBoxPart(0.7, 0.035, 0.6, 0, 0.41, -0.04, trim, false, ATLAS_SLOT.WOOD));
@@ -844,43 +844,43 @@ function buildPrototypeGeometry(
       parts.push(cylPart(0.018, 0.02, 0.22, 6, 0.16, 0.11, 0.38, trim, ATLAS_SLOT.WOOD));
       parts.push(gableRoofPart(0.44, 0.11, 0.22, 0, 0.33, 0.31, roof, ATLAS_SLOT.TERRACOTTA_ROOF));
       parts.push(bevelBoxPart(0.1, 0.28, 0.1, 0.18, 0.44, -0.16, chim, false, ATLAS_SLOT.BRICK));
-      parts.push(bevelBoxPart(0.48, 0.08, 0.12, 0, 0.07, -0.35, 0x3b9642, false, ATLAS_SLOT.NEUTRAL));
+      parts.push(bevelBoxPart(0.48, 0.08, 0.12, 0, 0.07, -0.35, PALETTE.grassForest, false, ATLAS_SLOT.NEUTRAL));
     } else if (level === 1 && variant === 1) {
-      const wall = 0xf7ecd9;
-      const roof = 0x4d7fa8; // crisp coastal slate blue
+      const wall = PALETTE.buildingWarmSand;
+      const roof = PALETTE.roofTeal;
       parts.push(bevelBoxPart(0.92, foundationH, 0.9, 0, foundationY, 0, lawn, false, ATLAS_SLOT.NEUTRAL));
       parts.push(boxPart(0.52, 0.35, 0.52, -0.13, 0.07, -0.06, wall, true, ATLAS_SLOT.PLASTER));
       parts.push(gableRoofPart(0.6, 0.24, 0.58, -0.13, 0.42, -0.06, roof, ATLAS_SLOT.SLATE_ROOF));
-      parts.push(boxPart(0.3, 0.27, 0.4, 0.25, 0.07, 0.04, 0xfaf6ee, false, ATLAS_SLOT.WOOD));
+      parts.push(boxPart(0.3, 0.27, 0.4, 0.25, 0.07, 0.04, PALETTE.buildingWhite, false, ATLAS_SLOT.WOOD));
       parts.push(gableRoofPart(0.34, 0.15, 0.44, 0.25, 0.34, 0.04, roof, ATLAS_SLOT.SLATE_ROOF));
       parts.push(bevelBoxPart(0.22, 0.18, 0.03, 0.25, 0.08, 0.24, 0xe2e8f0, false, ATLAS_SLOT.METAL));
       parts.push(bevelBoxPart(0.26, 0.025, 0.22, 0.25, 0.06, 0.34, 0xd4d0c5, false, ATLAS_SLOT.CONCRETE));
       parts.push(bevelBoxPart(0.09, 0.26, 0.09, -0.25, 0.42, -0.18, chim, false, ATLAS_SLOT.BRICK));
     } else if (level === 2 && variant === 0) {
-      const wall = 0xfaf7ef;
-      const roof = 0xd9963b; // warm sunlit ochre
+      const wall = PALETTE.buildingWhite;
+      const roof = PALETTE.roofOrange;
       parts.push(bevelBoxPart(0.92, foundationH, 0.9, 0, foundationY, 0, lawn, false, ATLAS_SLOT.NEUTRAL));
       parts.push(boxPart(0.62, 0.54, 0.5, -0.08, 0.07, -0.08, wall, true, ATLAS_SLOT.WOOD));
       parts.push(gableRoofPart(0.7, 0.28, 0.56, -0.08, 0.61, -0.08, roof, ATLAS_SLOT.TERRACOTTA_ROOF));
-      parts.push(boxPart(0.32, 0.42, 0.34, 0.22, 0.07, 0.12, 0xf4ede0, true, ATLAS_SLOT.PLASTER));
+      parts.push(boxPart(0.32, 0.42, 0.34, 0.22, 0.07, 0.12, PALETTE.buildingCream, true, ATLAS_SLOT.PLASTER));
       parts.push(gableRoofPart(0.36, 0.17, 0.38, 0.22, 0.49, 0.12, roof, ATLAS_SLOT.TERRACOTTA_ROOF));
       parts.push(bevelBoxPart(0.22, 0.18, 0.03, 0.22, 0.08, 0.29, 0xe2e8f0, false, ATLAS_SLOT.METAL));
       parts.push(bevelBoxPart(0.36, 0.04, 0.18, -0.14, 0.07, 0.24, 0xe2dcd0, false, ATLAS_SLOT.STONE));
       parts.push(bevelBoxPart(0.1, 0.3, 0.1, -0.24, 0.61, -0.18, chim, false, ATLAS_SLOT.BRICK));
     } else if (level === 2 && variant === 1) {
-      const roof = 0x526578;
+      const roof = PALETTE.roofSlate;
       parts.push(bevelBoxPart(0.92, foundationH, 0.9, 0, foundationY, 0, lawn, false, ATLAS_SLOT.NEUTRAL));
-      parts.push(boxPart(0.36, 0.58, 0.58, -0.19, 0.07, -0.02, 0xd87056, true, ATLAS_SLOT.BRICK));
-      parts.push(boxPart(0.36, 0.54, 0.58, 0.19, 0.07, -0.02, 0xf2dfc0, true, ATLAS_SLOT.PLASTER));
+      parts.push(boxPart(0.36, 0.58, 0.58, -0.19, 0.07, -0.02, PALETTE.buildingBrick, true, ATLAS_SLOT.BRICK));
+      parts.push(boxPart(0.36, 0.54, 0.58, 0.19, 0.07, -0.02, PALETTE.buildingWarmSand, true, ATLAS_SLOT.PLASTER));
       parts.push(bevelBoxPart(0.78, 0.04, 0.62, 0, 0.64, -0.02, trim, false, ATLAS_SLOT.CONCRETE));
       parts.push(gableRoofPart(0.41, 0.23, 0.62, -0.19, 0.66, -0.02, roof, ATLAS_SLOT.SLATE_ROOF));
-      parts.push(gableRoofPart(0.41, 0.21, 0.62, 0.19, 0.62, -0.02, 0xc75c46, ATLAS_SLOT.TERRACOTTA_ROOF));
+      parts.push(gableRoofPart(0.41, 0.21, 0.62, 0.19, 0.62, -0.02, PALETTE.roofRed, ATLAS_SLOT.TERRACOTTA_ROOF));
       parts.push(bevelBoxPart(0.16, 0.07, 0.16, -0.19, 0.07, 0.33, 0xd8d2c5, false, ATLAS_SLOT.STONE));
       parts.push(bevelBoxPart(0.16, 0.07, 0.16, 0.19, 0.07, 0.33, 0xd8d2c5, false, ATLAS_SLOT.STONE));
       parts.push(bevelBoxPart(0.1, 0.26, 0.1, -0.26, 0.68, -0.16, chim, false, ATLAS_SLOT.BRICK));
     } else if (level === 3 && variant === 0) {
-      const wall = 0xf7f2e8;
-      const roof = 0xc95e47;
+      const wall = PALETTE.buildingCream;
+      const roof = PALETTE.roofRed;
       parts.push(bevelBoxPart(0.94, foundationH + 0.01, 0.92, 0, foundationY, 0, lawn, false, ATLAS_SLOT.NEUTRAL));
       parts.push(boxPart(0.76, 0.68, 0.48, 0, 0.08, -0.12, wall, true, ATLAS_SLOT.PLASTER));
       parts.push(boxPart(0.4, 0.52, 0.38, -0.19, 0.08, 0.18, wall, true, ATLAS_SLOT.BRICK));
@@ -1012,16 +1012,16 @@ function buildPrototypeGeometry(
     const glass =
       variant === 0
         ? level === 1
-          ? 0xa4d7f5
+          ? PALETTE.glassTowerLight
           : level === 2
-            ? 0x8ac9ee
-            : 0x9bd6f7
+            ? PALETTE.glassTowerMid
+            : PALETTE.glassTowerLight
         : level === 1
-          ? 0x95d4eb
+          ? PALETTE.glassTowerTeal
           : level === 2
-            ? 0x7ac0e6
-            : 0x87c8ed;
-    const frame = variant === 0 ? 0xdbe4ed : 0xc7d4e0;
+            ? PALETTE.glassTowerMid
+            : PALETTE.glassTowerTeal;
+    const frame = variant === 0 ? PALETTE.glassFrame : PALETTE.buildingConcrete;
 
     parts.push(bevelBoxPart(0.9, foundationH + 0.03, 0.9, 0, foundationY, 0, 0x8c96a0, false, ATLAS_SLOT.STONE));
     if (level === 1) {

@@ -10,6 +10,7 @@ import {
   MAX_PEDESTRIANS,
   MAX_SHIPS,
   MAX_VEHICLES,
+  PALETTE,
   ROAD_TRAFFIC_SPECS,
   TOTAL_CELLS,
   TRAFFIC_BUSY_THRESHOLD,
@@ -1962,11 +1963,11 @@ export class TrafficSimulation {
 
 // --- 3D Instanced Traffic, Pedestrian & Maritime Renderer ---
 
-const CAR_PALETTE = [0xd95f52, 0x4b89dc, 0xe8b548, 0x48a878, 0xe8edf2] as const;
-const TRUCK_PALETTE = [0xebeef2, 0xd98a3c, 0x6b7b8c] as const;
-const BUS_PALETTE = [0x3b82f6, 0xf59e0b, 0x10b981] as const;
-const SHIP_PALETTE = [0xc2544a, 0x3b6fa6, 0x388e6c, 0xd49b3b] as const;
-const PED_PALETTE = [0xef6f6c, 0x4ea8de, 0xf2cc8f, 0x81b29a, 0x7c6f9c] as const;
+const CAR_PALETTE = PALETTE.cars;
+const TRUCK_PALETTE = PALETTE.trucks;
+const BUS_PALETTE = PALETTE.buses;
+const SHIP_PALETTE = PALETTE.ships;
+const PED_PALETTE = PALETTE.pedestrians;
 
 const _dummy = new THREE.Object3D();
 const _color = new THREE.Color();
@@ -2410,7 +2411,7 @@ export class TrafficRenderer {
 
     const hlGeo = buildHeadlightGeometry();
     this.headlightMat = new THREE.MeshBasicMaterial({
-      color: 0xfff1ba,
+      color: PALETTE.headlightGlow,
       transparent: true,
       opacity: 0,
       depthWrite: false,

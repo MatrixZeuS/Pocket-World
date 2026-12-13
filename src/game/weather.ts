@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { AssetManager } from './assetManager';
 import { estimateTextureGpuBytes } from './assetManager';
-import { WeatherType } from './constants';
+import { PALETTE, WeatherType } from './constants';
 
 const RAIN_STREAK_COUNT = 420;
 const RAIN_RIPPLE_COUNT = 84;
@@ -12,9 +12,9 @@ const SPARKLE_COUNT = 24;
 
 const _dummy = new THREE.Object3D();
 const _color = new THREE.Color();
-const _topDay = new THREE.Color(0x3a84de);
-const _topNight = new THREE.Color(0x091224);
-const _topRain = new THREE.Color(0x526474);
+const _topDay = new THREE.Color(PALETTE.skyDayZenith);
+const _topNight = new THREE.Color(PALETTE.skyNightZenith);
+const _topRain = new THREE.Color(PALETTE.skyOvercast);
 const _topCol = new THREE.Color();
 
 interface RainDropState {
@@ -189,9 +189,9 @@ export class WeatherAndSkyRenderer {
     const skyGeo = new THREE.SphereGeometry(320, 28, 16);
     this.skyMat = new THREE.ShaderMaterial({
       uniforms: {
-        uTopColor: { value: new THREE.Color(0x4b8fd1) },
-        uHorizonColor: { value: new THREE.Color(0xcde7f7) },
-        uBottomColor: { value: new THREE.Color(0x9ab5c7) },
+        uTopColor: { value: new THREE.Color(PALETTE.skyDayZenith) },
+        uHorizonColor: { value: new THREE.Color(PALETTE.skyDayHorizon) },
+        uBottomColor: { value: new THREE.Color(PALETTE.skyDayHorizon).multiplyScalar(0.84) },
       },
       vertexShader: SKY_VERTEX_SHADER,
       fragmentShader: SKY_FRAGMENT_SHADER,

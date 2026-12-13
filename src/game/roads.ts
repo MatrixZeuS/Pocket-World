@@ -22,6 +22,7 @@ import {
   UPKEEP_SEA_LANE,
   UPKEEP_STREET,
   WATER_LEVEL,
+  toCssHex,
 } from './constants';
 import {
   TerrainState,
@@ -790,7 +791,7 @@ function paintRoadPieceCanvas(
   drawTiledTexSample(
     ctx,
     options.sidewalkTex,
-    tier === 'highway' ? '#989fa6' : '#c9c5bc',
+    tier === 'highway' ? '#989fa6' : toCssHex(PALETTE.roadSidewalk),
     size,
     0.85
   );
@@ -823,7 +824,11 @@ function paintRoadPieceCanvas(
   ctx.clip();
 
   const roadColor =
-    tier === 'highway' ? '#2a3038' : tier === 'avenue' ? '#363c44' : '#434952';
+    tier === 'highway'
+      ? toCssHex(PALETTE.roadHighway)
+      : tier === 'avenue'
+        ? toCssHex(PALETTE.roadAvenue)
+        : toCssHex(PALETTE.roadAsphalt);
   drawTiledTexSample(ctx, options.asphaltTex, roadColor, size, 0.88);
 
   // Subtle shoulder wear gradient
@@ -858,13 +863,13 @@ function paintRoadPieceCanvas(
 
   const s = size / 128;
   if (tier === 'highway') {
-    ctx.fillStyle = '#d4d8dc';
+    ctx.fillStyle = toCssHex(PALETTE.roadMedianConcrete);
     if (shape === 'straight') {
       ctx.fillRect(half - 4 * s, 0, 8 * s, size);
     } else if (shape === 'deadend') {
       ctx.fillRect(half - 4 * s, 0, 8 * s, half - 6 * s);
     }
-    ctx.strokeStyle = '#eae8e1';
+    ctx.strokeStyle = toCssHex(PALETTE.roadLineWhite);
     ctx.lineWidth = 2 * s;
     ctx.setLineDash([10 * s, 8 * s]);
     if (armN) {
@@ -884,13 +889,13 @@ function paintRoadPieceCanvas(
       ctx.stroke();
     }
   } else if (tier === 'avenue') {
-    ctx.fillStyle = '#6da167';
+    ctx.fillStyle = toCssHex(PALETTE.roadMedianGreen);
     if (shape === 'straight') {
       ctx.fillRect(half - 5 * s, 0, 10 * s, size);
     } else if (shape === 'deadend') {
       ctx.fillRect(half - 5 * s, 0, 10 * s, half - 8 * s);
     }
-    ctx.strokeStyle = '#eae8e1';
+    ctx.strokeStyle = toCssHex(PALETTE.roadLineWhite);
     ctx.lineWidth = 2 * s;
     ctx.setLineDash([8 * s, 8 * s]);
     if (armN) {
@@ -910,7 +915,7 @@ function paintRoadPieceCanvas(
       ctx.stroke();
     }
   } else {
-    ctx.strokeStyle = '#e6be53';
+    ctx.strokeStyle = toCssHex(PALETTE.roadLineYellow);
     ctx.lineWidth = 2.6 * s;
     ctx.setLineDash([10 * s, 10 * s]);
     ctx.beginPath();
@@ -1507,7 +1512,7 @@ export class RoadRenderer {
     }
 
     this.roadFoundationMat = new THREE.MeshStandardMaterial({
-      color: 0x8d887e,
+      color: PALETTE.roadFoundation,
       roughness: 0.88,
       metalness: 0.04,
       flatShading: true,
@@ -1531,13 +1536,13 @@ export class RoadRenderer {
       flatShading: true,
     });
     this.seaLaneMat = new THREE.MeshBasicMaterial({
-      color: 0x38bdf8,
+      color: PALETTE.seaLane,
       transparent: true,
       opacity: 0.42,
       depthWrite: false,
     });
     this.lampPostMat = new THREE.MeshStandardMaterial({
-      color: 0x353c45,
+      color: PALETTE.lampPost,
       roughness: 0.42,
       metalness: 0.55,
       flatShading: true,

@@ -57,6 +57,7 @@ import {
 import { CitySnapshot, UndoRedoHistory } from './history';
 import { ActiveToolState, CityInputController, isFacilityDockCategory } from './input';
 import { OverlayMode, OverlayRenderer } from './overlays';
+import { PALETTE } from './palette';
 import { CityPostProcessing } from './postprocessing';
 import {
   FLYOVER_DECK,
@@ -317,21 +318,21 @@ export interface EngineCallbacks {
   onLoadingStateChange?: (state: AssetLoadingState) => void;
 }
 
-const _skyDay = new THREE.Color(0xc2e6fc);
-const _skyDusk = new THREE.Color(0xe6a57e);
-const _skyNight = new THREE.Color(0x132038);
-const _skyOvercast = new THREE.Color(0x8fa2b2);
+const _skyDay = new THREE.Color(PALETTE.skyDayHorizon);
+const _skyDusk = new THREE.Color(PALETTE.skyDuskHorizon);
+const _skyNight = new THREE.Color(PALETTE.skyNightHorizon);
+const _skyOvercast = new THREE.Color(PALETTE.skyOvercast);
 const _skyCur = new THREE.Color();
 
-const _sunDay = new THREE.Color(0xfff5e0);
-const _sunDusk = new THREE.Color(0xffa76b);
-const _sunNight = new THREE.Color(0x88a9e0);
+const _sunDay = new THREE.Color(PALETTE.sunDay);
+const _sunDusk = new THREE.Color(PALETTE.sunDusk);
+const _sunNight = new THREE.Color(PALETTE.sunNight);
 const _sunCur = new THREE.Color();
 
-const _hemiSkyDay = new THREE.Color(0xc4e7ff);
-const _hemiSkyNight = new THREE.Color(0x283f66);
-const _hemiGroundDay = new THREE.Color(0x69ab52);
-const _hemiGroundNight = new THREE.Color(0x1b242c);
+const _hemiSkyDay = new THREE.Color(PALETTE.hemiSkyDay);
+const _hemiSkyNight = new THREE.Color(PALETTE.hemiSkyNight);
+const _hemiGroundDay = new THREE.Color(PALETTE.hemiGroundDay);
+const _hemiGroundNight = new THREE.Color(PALETTE.hemiGroundNight);
 
 function detectSoftwareGl(): { available: boolean; isSoftwareGl: boolean } {
   const probeCanvas = document.createElement('canvas');
@@ -659,6 +660,7 @@ export class CityEngine {
 
   // Optional ?dev=1 telemetry & Adaptive Performance Ladder
   private devMode = false;
+  private showcaseOrbitPaused = false;
   private fpsFrames = 0;
   private fpsAccumSec = 0;
   private devStats: DevDebugStats | null = null;
@@ -734,7 +736,7 @@ export class CityEngine {
 
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.12;
+    this.renderer.toneMappingExposure = 1.0;
     this.renderer.setSize(width, height);
     this.currentPixelRatio = this.computeTargetPixelRatio(this.world.settings.quality);
     this.renderer.setPixelRatio(this.currentPixelRatio);
@@ -750,8 +752,8 @@ export class CityEngine {
     this.maxAniso = maxAniso;
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0xc2e6fc);
-    this.fog = new THREE.FogExp2(0xc2e6fc, 0.0068);
+    this.scene.background = new THREE.Color(PALETTE.skyDayHorizon);
+    this.fog = new THREE.FogExp2(PALETTE.skyDayHorizon, 0.0046);
     this.scene.fog = this.fog;
 
     const pmrem = new THREE.PMREMGenerator(this.renderer);
@@ -759,7 +761,7 @@ export class CityEngine {
     this.scene.environmentIntensity = 0.56;
     pmrem.dispose();
 
-    this.sunLight = new THREE.DirectionalLight(0xfff5e0, 1.58);
+    this.sunLight = new THREE.DirectionalLight(PALETTE.sunDay, 1.58);
     this.sunLight.position.set(28, 36, 20);
     this.sunLight.castShadow = !this.isSoftwareGl;
     this.sunLight.shadow.mapSize.set(1024, 1024);
@@ -774,11 +776,11 @@ export class CityEngine {
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
-    this.fillLight = new THREE.DirectionalLight(0xa3ceff, 0.48);
+    this.fillLight = new THREE.DirectionalLight(PALETTE.fillLightDay, 0.48);
     this.fillLight.position.set(-34, 24, -26);
     this.scene.add(this.fillLight);
 
-    this.hemiLight = new THREE.HemisphereLight(0xc4e7ff, 0x69ab52, 0.92);
+    this.hemiLight = new THREE.HemisphereLight(PALETTE.hemiSkyDay, PALETTE.hemiGroundDay, 0.92);
     this.scene.add(this.hemiLight);
 
     // Subsystems
@@ -899,6 +901,52 @@ export class CityEngine {
 
     if (!this.isSoftwareGl) {
       this.renderer.compile(this.scene, this.cityCamera.camera);
+    }
+
+    if (this.devMode && typeof window !== 'undefined') {
+      const dbg = {
+        getStats: () => this.devStats,
+        getRenderInfo: () => ({
+          calls: this.postProcessing.lastSceneDrawCalls || this.renderer.info.render.calls,
+          triangles: this.postProcessing.lastSceneTriangles || this.renderer.info.render.triangles,
+          frameMs: Number(this.rollingFrameMs.toFixed(2)),
+          isSoftwareGl: this.isSoftwareGl,
+          activePasses: this.postProcessing.activePassesLabel,
+          quality: this.getEffectiveQualityConfig().label,
+          geometries: this.renderer.info.memory.geometries,
+          textures: this.renderer.info.memory.textures,
+        }),
+        pauseShowcaseOrbit: (paused: boolean) => {
+          this.showcaseOrbitPaused = paused;
+        },
+        setCameraPose: (
+          pos: [number, number, number],
+          target: [number, number, number]
+        ) => {
+          this.showcaseOrbitPaused = true;
+          this.cityCamera.camera.position.set(pos[0], pos[1], pos[2]);
+          this.cityCamera.controls.target.set(target[0], target[1], target[2]);
+          const prevDamp = this.cityCamera.controls.enableDamping;
+          this.cityCamera.controls.enableDamping = false;
+          this.cityCamera.controls.update();
+          this.cityCamera.controls.enableDamping = prevDamp;
+        },
+        resetShowcaseCamera: () => {
+          this.showcaseOrbitPaused = true;
+          this.cityCamera.setShowcaseFraming();
+          const prevDamp = this.cityCamera.controls.enableDamping;
+          this.cityCamera.controls.enableDamping = false;
+          this.cityCamera.controls.update();
+          this.cityCamera.controls.enableDamping = prevDamp;
+        },
+        setQuality: (q: CitySettings['quality']) => {
+          this.setSettings({ quality: q });
+        },
+      };
+      (window as unknown as { __tmDebug?: typeof dbg }).__tmDebug = dbg;
+      this.cleanups.push(() => {
+        delete (window as unknown as { __tmDebug?: typeof dbg }).__tmDebug;
+      });
     }
 
     this.lastTimeMs = performance.now();
@@ -2376,7 +2424,7 @@ export class CityEngine {
       .lerp(_skyNight, nightFactor);
     this.scene.background = _skyCur;
     this.fog.color.copy(_skyCur);
-    this.fog.density = 0.0068 + rainFactor * 0.0038 + fogFactor * 0.015;
+    this.fog.density = 0.0046 + rainFactor * 0.0038 + fogFactor * 0.015;
 
     _sunCur.copy(_sunDay).lerp(_sunDusk, duskWeight * 0.8).lerp(_sunNight, nightFactor);
     this.sunLight.color.copy(_sunCur);
@@ -3247,7 +3295,7 @@ export class CityEngine {
     }
 
     // 3. Visual & audio environment updates
-    if (this.isShowcaseActive && !effReducedMotion) {
+    if (this.isShowcaseActive && !effReducedMotion && !this.showcaseOrbitPaused) {
       this.cityCamera.orbitShowcase(dt);
     }
     this.cityCamera.update(dt, this.world.terrain.heights);
@@ -3377,14 +3425,13 @@ export class CityEngine {
       this.fpsFrames++;
       this.fpsAccumSec += Math.max(rawDt, 0.001);
       if (this.fpsAccumSec >= 0.45) {
-        const info = this.renderer.info.render;
         const mem = this.renderer.info.memory;
         const texStats = this.assetManager.getStats();
         this.devStats = {
           fps: Math.round(this.fpsFrames / this.fpsAccumSec),
           frameMs: Number(this.rollingFrameMs.toFixed(1)),
-          drawCalls: info.calls,
-          triangles: info.triangles,
+          drawCalls: this.postProcessing.lastSceneDrawCalls || this.renderer.info.render.calls,
+          triangles: this.postProcessing.lastSceneTriangles || this.renderer.info.render.triangles,
           activeVehicles: trafficStats.activeVehicles,
           activePedestrians: trafficStats.activePedestrians,
           pathRequestsPerFrame: trafficStats.pathRequestsPerFrame,
