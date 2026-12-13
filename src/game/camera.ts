@@ -31,12 +31,12 @@ export class CityCamera {
 
   constructor(domElement: HTMLElement, aspect: number, isSoftwareGl: boolean) {
     this.domElement = domElement;
-    this.camera = new THREE.PerspectiveCamera(42, aspect, 0.25, 280);
+    this.camera = new THREE.PerspectiveCamera(42, aspect, 0.25, 480);
     // Warm aerial three-quarter view framing the valley & river
-    this.camera.position.set(22, 22, 26);
+    this.camera.position.set(26, 24, 30);
 
     this.controls = new OrbitControls(this.camera, domElement);
-    this.controls.target.set(0, 0.3, 0);
+    this.controls.target.set(0, 0.4, 0);
     this.controls.enablePan = true;
     this.controls.screenSpacePanning = false; // pan along ground plane
     this.controls.enableDamping = !isSoftwareGl;
@@ -221,9 +221,40 @@ export class CityCamera {
     }
   }
 
+  public getYawRad(): number {
+    return Math.atan2(
+      this.camera.position.x - this.controls.target.x,
+      this.camera.position.z - this.controls.target.z
+    );
+  }
+
+  public focusWorld(wx: number, wz: number): void {
+    const bound = GRID_SIZE * CELL_SIZE * 0.54;
+    const tx = Math.max(-bound, Math.min(bound, wx));
+    const tz = Math.max(-bound, Math.min(bound, wz));
+    const dx = tx - this.controls.target.x;
+    const dz = tz - this.controls.target.z;
+    this.controls.target.x = tx;
+    this.controls.target.z = tz;
+    this.camera.position.x += dx;
+    this.camera.position.z += dz;
+    this.controls.update();
+  }
+
   public resetView(): void {
-    this.controls.target.set(0, 0.3, 0);
-    this.camera.position.set(22, 22, 26);
+    this.controls.target.set(0, 0.4, 0);
+    this.camera.position.set(26, 24, 30);
+    this.controls.update();
+  }
+
+  public setShowcaseFraming(): void {
+    this.controls.target.set(0, 1.0, -2.5);
+    this.camera.position.set(19.5, 14.2, 24.5);
+    this.controls.update();
+  }
+
+  public orbitShowcase(dt: number): void {
+    this.rotateAroundTarget(0.055 * dt);
     this.controls.update();
   }
 

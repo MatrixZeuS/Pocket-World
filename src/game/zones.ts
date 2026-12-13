@@ -18,7 +18,14 @@ import {
   softFlattenCell,
 } from './terrain';
 
-export type ZoneType = 'none' | 'res_low' | 'res_high' | 'com_low' | 'com_high' | 'ind';
+export type ZoneType =
+  | 'none'
+  | 'res_low'
+  | 'res_high'
+  | 'com_low'
+  | 'com_high'
+  | 'ind'
+  | 'ind_high';
 export type ZonePaintMode = 'brush' | 'rectangle';
 
 export const ZONE_NONE = 0;
@@ -27,6 +34,7 @@ export const ZONE_RES_HIGH = 2;
 export const ZONE_COM_LOW = 3;
 export const ZONE_COM_HIGH = 4;
 export const ZONE_IND = 5;
+export const ZONE_IND_HIGH = 6;
 
 const _dummy = new THREE.Object3D();
 const _color = new THREE.Color();
@@ -43,6 +51,8 @@ export function zoneTypeToCode(type: ZoneType): number {
       return ZONE_COM_HIGH;
     case 'ind':
       return ZONE_IND;
+    case 'ind_high':
+      return ZONE_IND_HIGH;
     default:
       return ZONE_NONE;
   }
@@ -60,13 +70,15 @@ export function zoneCodeToType(code: number): ZoneType {
       return 'com_high';
     case ZONE_IND:
       return 'ind';
+    case ZONE_IND_HIGH:
+      return 'ind_high';
     default:
       return 'none';
   }
 }
 
 export function isValidZoneCode(code: number): boolean {
-  return code >= ZONE_NONE && code <= ZONE_IND;
+  return code >= ZONE_NONE && code <= ZONE_IND_HIGH;
 }
 
 export function getZoneColorHex(code: number): number {
@@ -81,6 +93,8 @@ export function getZoneColorHex(code: number): number {
       return PALETTE.zoneComHigh;
     case ZONE_IND:
       return PALETTE.zoneInd;
+    case ZONE_IND_HIGH:
+      return 0xd99b26;
     default:
       return PALETTE.zoneAllowed;
   }
@@ -97,7 +111,9 @@ export function getZoneLabel(code: number): string {
     case ZONE_COM_HIGH:
       return 'Commercial (High)';
     case ZONE_IND:
-      return 'Industrial';
+      return 'Industrial (Low)';
+    case ZONE_IND_HIGH:
+      return 'Industrial (High)';
     default:
       return 'Unzoned';
   }

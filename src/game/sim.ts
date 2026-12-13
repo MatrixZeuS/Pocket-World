@@ -17,6 +17,7 @@ import {
   BUILD_SPAWN_DURATION_SEC,
   CLASSIC_NEGATIVE_MONTHS_LIMIT,
   DAY_CYCLE_DURATION_SEC,
+  DAY_NIGHT_CYCLE_DURATION_SEC,
   DEFAULT_TAX_RATES,
   INITIAL_DEMAND,
   MilestoneDef,
@@ -49,6 +50,7 @@ export interface SimState {
   negativeMonths: number;
   taxRates: TaxRates;
   serviceBudgetPct: number;
+  loanPrincipal: number;
   budgetHistory: MonthlyBudgetRecord[];
   unlockedMilestones: MilestoneId[];
   population: number;
@@ -104,10 +106,14 @@ export function createEmptyMetrics(): CityMetricsSummary {
     expenseRoads: 0,
     expenseUtilities: 0,
     expenseServices: 0,
+    expenseLoanInterest: 0,
     serviceActiveFactor: 1,
     abandonedCount: 0,
     unpoweredCount: 0,
     unwateredCount: 0,
+    avgLandValue: 35,
+    pollutedCount: 0,
+    noisyCount: 0,
   };
 }
 
@@ -128,6 +134,7 @@ export function createInitialSimState(
     negativeMonths: 0,
     taxRates: { ...DEFAULT_TAX_RATES },
     serviceBudgetPct: 100,
+    loanPrincipal: 0,
     budgetHistory: [],
     unlockedMilestones: ['hamlet'],
     population: 0,
@@ -280,7 +287,8 @@ export function recomputeCitySimulationNow(
     },
     fields,
     false,
-    traffic?.commutePenalty ?? 0
+    traffic?.commutePenalty ?? 0,
+    sim.loanPrincipal
   );
 
   sim.metrics = evalRes.metrics;
@@ -357,8 +365,8 @@ export function stepSimulation(
     sim.accumulator -= fixedDt;
     sim.tickCounter++;
 
-    // Advance 30-second-per-day clock at 1x
-    sim.dayTime = (sim.dayTime + fixedDt / DAY_CYCLE_DURATION_SEC) % 1;
+    // Advance slow day-night visual cycle (<15 min at 1x) separately from 30s calendar days
+    sim.dayTime = (sim.dayTime + fixedDt / DAY_NIGHT_CYCLE_DURATION_SEC) % 1;
     sim.dayProgress += fixedDt / DAY_CYCLE_DURATION_SEC;
 
     if (sim.dayProgress >= 1) {
@@ -460,7 +468,8 @@ export function stepSimulation(
       },
       fields,
       allowLevelChanges,
-      traffic?.commutePenalty ?? 0
+      traffic?.commutePenalty ?? 0,
+      sim.loanPrincipal
     );
     if (evalRes.buildingsChanged) {
       buildingsChanged = true;

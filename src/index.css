@@ -1,23 +1,42 @@
 @import "tailwindcss";
 
-:root {
-  --tm-glass: rgba(11, 20, 38, 0.74);
-  --tm-glass-elevated: rgba(14, 24, 46, 0.86);
-  --tm-glass-subtle: rgba(255, 255, 255, 0.07);
-  --tm-glass-border: rgba(255, 255, 255, 0.14);
-  --tm-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.14);
-  --tm-teal: #2dd4bf;
-  --tm-teal-strong: #0d9488;
-  --tm-gold: #fbbf24;
-  --tm-res: #4ade80;
-  --tm-com: #60a5fa;
-  --tm-ind: #fbbf24;
-  --tm-danger: #f87171;
-  --tm-text: #f8fafc;
-  --tm-text-muted: #cbd5e1;
-  --tm-radius-md: 14px;
-  --tm-radius-lg: 20px;
-  --tm-shadow-glass: 0 18px 42px -12px rgba(2, 8, 22, 0.62), 0 4px 14px rgba(2, 8, 22, 0.36);
+@theme {
+  --color-panel-base: #1E2733;
+  --color-on-panel-base: #FFFFFF;
+  --color-panel-header: #273241;
+  --color-on-panel-header: #FFFFFF;
+  --color-panel-nested: #2A3647;
+  --color-on-panel-nested: #C9D4E3;
+  --color-panel-border: #344254;
+  --color-selection: #4F9DFF;
+  --color-on-selection: #001C3B;
+  --color-selection-tint: #1D3B5E;
+  --color-on-selection-tint: #D5E3FF;
+  --color-text-title: #FFFFFF;
+  --color-text-body: #C9D4E3;
+  --color-text-muted: #90A0B4;
+  --color-positive: #5CCB7B;
+  --color-on-positive: #00210B;
+  --color-warning: #F5B83D;
+  --color-on-warning: #271900;
+  --color-negative: #F47A6E;
+  --color-on-negative: #410002;
+  --color-zone-r: #6DD16F;
+  --color-on-zone-r: #002204;
+  --color-zone-c: #5AA9F5;
+  --color-on-zone-c: #001D35;
+  --color-zone-i: #F2C94C;
+  --color-on-zone-i: #241A00;
+  --color-cat-roads: #9AA5B4;
+  --color-cat-electricity: #F2C94C;
+  --color-cat-water: #4F9DFF;
+  --color-cat-garbage: #5CCB7B;
+  --color-cat-healthcare: #F26885;
+  --color-cat-fire: #F5823D;
+  --color-cat-police: #5AA9F5;
+  --color-cat-education: #A97DF5;
+  --color-cat-parks: #6DD16F;
+  --color-cat-landmarks: #E8C547;
 }
 
 @layer base {
@@ -32,77 +51,24 @@
     user-select: none;
     -webkit-user-select: none;
     touch-action: none;
-    font-family: 'Plus Jakarta Sans', 'Outfit', 'Avenir Next', 'Segoe UI', system-ui, -apple-system, sans-serif;
-    background-color: #0b1426;
-    color: var(--tm-text);
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    background-color: #141B24;
+    color: #FFFFFF;
   }
 }
 
-.tm-glass {
-  background: var(--tm-glass);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  border: 1px solid var(--tm-glass-border);
-  box-shadow: var(--tm-shadow-glass), var(--tm-highlight);
-  color: var(--tm-text);
+::-webkit-scrollbar {
+  width: 4px;
+  height: 4px;
 }
 
-.tm-glass-elevated {
-  background: var(--tm-glass-elevated);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
-  border: 1px solid var(--tm-glass-border);
-  box-shadow: var(--tm-shadow-glass), var(--tm-highlight);
-  color: var(--tm-text);
+::-webkit-scrollbar-track {
+  background: transparent;
 }
 
-.tm-radius-md {
-  border-radius: var(--tm-radius-md);
-}
-
-.tm-radius-lg {
-  border-radius: var(--tm-radius-lg);
-}
-
-.tm-safe-shell {
-  padding-top: max(0.5rem, env(safe-area-inset-top));
-  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
-  padding-left: max(0.5rem, env(safe-area-inset-left));
-  padding-right: max(0.5rem, env(safe-area-inset-right));
-}
-
-@media (min-width: 640px) {
-  .tm-safe-shell {
-    padding-top: max(0.875rem, env(safe-area-inset-top));
-    padding-bottom: max(0.875rem, env(safe-area-inset-bottom));
-    padding-left: max(0.875rem, env(safe-area-inset-left));
-    padding-right: max(0.875rem, env(safe-area-inset-right));
-  }
-}
-
-/* Color-blind safe pattern fills paired with color + label */
-.cb-res {
-  background-color: #22c55e;
-  background-image: repeating-linear-gradient(
-    45deg,
-    rgba(255, 255, 255, 0.28) 0 2px,
-    transparent 2px 5px
-  );
-}
-
-.cb-com {
-  background-color: #3b82f6;
-  background-image: radial-gradient(rgba(255, 255, 255, 0.42) 1.1px, transparent 1.1px);
-  background-size: 5px 5px;
-}
-
-.cb-ind {
-  background-color: #f59e0b;
-  background-image: repeating-linear-gradient(
-    0deg,
-    rgba(11, 20, 38, 0.34) 0 2px,
-    transparent 2px 5px
-  );
+::-webkit-scrollbar-thumb {
+  background: #344254;
+  border-radius: 9999px;
 }
 
 .no-scrollbar {
@@ -114,38 +80,63 @@
   display: none;
 }
 
-/* Custom clean range input styling for dark navy glass */
+/* Color-blind safe pattern fills paired with color + label */
+.cb-res {
+  background-color: #6DD16F;
+  background-image: repeating-linear-gradient(
+    45deg,
+    rgba(255, 255, 255, 0.28) 0 2px,
+    transparent 2px 5px
+  );
+}
+
+.cb-com {
+  background-color: #5AA9F5;
+  background-image: radial-gradient(rgba(255, 255, 255, 0.42) 1.1px, transparent 1.1px);
+  background-size: 5px 5px;
+}
+
+.cb-ind {
+  background-color: #F2C94C;
+  background-image: repeating-linear-gradient(
+    0deg,
+    rgba(30, 39, 51, 0.34) 0 2px,
+    transparent 2px 5px
+  );
+}
+
+/* Clean custom range input matching panel-base/selection theme */
 input[type='range'].city-slider {
   -webkit-appearance: none;
   appearance: none;
   height: 6px;
   border-radius: 9999px;
-  background: rgba(255, 255, 255, 0.16);
+  background: #344254;
   outline: none;
 }
 
 input[type='range'].city-slider:focus-visible {
-  box-shadow: 0 0 0 2px rgba(45, 212, 191, 0.8);
+  box-shadow: 0 0 0 2px rgba(79, 157, 255, 0.85);
 }
 
 input[type='range'].city-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 18px;
-  height: 18px;
+  width: 16px;
+  height: 16px;
   border-radius: 50%;
-  background: #2dd4bf;
-  border: 2px solid #0b1426;
-  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.45);
+  background: #4F9DFF;
+  border: 2px solid #1E2733;
+  box-shadow: 0 1px 4px rgba(10, 16, 26, 0.5);
   cursor: pointer;
 }
 
 input[type='range'].city-slider::-moz-range-thumb {
-  width: 18px;
-  height: 18px;
+  width: 16px;
+  height: 16px;
   border-radius: 50%;
-  background: #2dd4bf;
-  border: 2px solid #0b1426;
-  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.45);
+  background: #4F9DFF;
+  border: 2px solid #1E2733;
+  box-shadow: 0 1px 4px rgba(10, 16, 26, 0.5);
   cursor: pointer;
 }

@@ -1,0 +1,2282 @@
+<!-- Mobile, portrait -->
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>Tiny Metropolis — Mobile, portrait</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'panel-base': '#1E2733',
+        'on-panel-base': '#FFFFFF',
+        'panel-header': '#273241',
+        'on-panel-header': '#FFFFFF',
+        'panel-nested': '#2A3647',
+        'on-panel-nested': '#C9D4E3',
+        'panel-border': '#344254',
+        'selection': '#4F9DFF',
+        'on-selection': '#001C3B',
+        'selection-tint': '#1D3B5E',
+        'on-selection-tint': '#D5E3FF',
+        'text-title': '#FFFFFF',
+        'text-body': '#C9D4E3',
+        'text-muted': '#90A0B4',
+        'positive': '#5CCB7B',
+        'on-positive': '#00210B',
+        'warning': '#F5B83D',
+        'on-warning': '#271900',
+        'negative': '#F47A6E',
+        'on-negative': '#410002',
+        'zone-r': '#6DD16F',
+        'on-zone-r': '#002204',
+        'zone-c': '#5AA9F5',
+        'on-zone-c': '#001D35',
+        'zone-i': '#F2C94C',
+        'on-zone-i': '#241A00',
+        'cat-roads': '#9AA5B4',
+        'cat-electricity': '#F2C94C',
+        'cat-water': '#4F9DFF',
+        'cat-garbage': '#5CCB7B',
+        'cat-healthcare': '#F26885',
+        'cat-fire': '#F5823D',
+        'cat-police': '#5AA9F5',
+        'cat-education': '#A97DF5',
+        'cat-parks': '#6DD16F',
+        'cat-landmarks': '#E8C547',
+      },
+      borderRadius: {
+        'xs': '4px',
+        'sm': '6px',
+        'DEFAULT': '8px',
+        'md': '10px',
+        'lg': '12px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'hud-margin': '16px',
+      },
+      fontFamily: {
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'stat': ['"Inter"', 'sans-serif'],
+      },
+      fontSize: {
+        'headline-lg': ['18px', { lineHeight: '24px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'headline-md': ['15px', { lineHeight: '20px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'title-sm': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '14px', letterSpacing: '0px', fontWeight: '500' }],
+        'stat-lg': ['16px', { lineHeight: '20px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'stat-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '600' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'panel-enter': '180ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'panel-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'panel-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <style>
+    body { font-family: 'Inter', sans-serif; background-color: #141B24; color: #FFFFFF; }
+    ::-webkit-scrollbar { width: 4px; height: 4px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #344254; border-radius: 9999px; }
+  </style>
+</head>
+<body class="m-0 p-0 overflow-hidden select-none">
+  <div class="relative min-h-[884px] w-full overflow-hidden bg-panel-base" data-stitch-vh="min-h-[884px]===min-h-screen">
+    <!-- Full-screen portrait city backdrop -->
+    <img src="https://lh3.googleusercontent.com/aida/ALJJyrCEV1fXK7FabcnF3gjP6sI25qVMKGPwaSV4F2HNBCVVrkL7GYudqFcQcTQsdnXVQ9f2mLnoRFd2OOVrmfHmr9pAwKw-tdz8P-tuon2G2U52tuhbcsqx0KFgF0onRMDXWF-Q3Om8M-NwAg-1o7jm_qmnGzETvsenVllsLq25quWDtFE_HkLIC4yGHDf7Jt7aG132fEqHoFLMnCoii7vOgT_LakqvwV8KWc7N42uUj6_v9pGTYFTgcxhGqoYXe1rt" alt="Bright daytime aerial view of Tiny Metropolis" class="absolute inset-0 w-full h-full object-cover pointer-events-none">
+
+    <!-- COMPACT TOP BAR + THIN R/C/I DEMAND BARS UNDERNEATH (with safe-area top padding) -->
+    <header class="absolute top-0 inset-x-0 z-20 px-gutter-md pt-[max(12px,env(safe-area-inset-top))] flex flex-col gap-gutter-xs">
+      <div class="h-10 px-gutter-md rounded bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] flex items-center justify-between gap-gutter-sm">
+        <span data-design-text-token="stat-sm" class="font-stat text-stat-sm text-text-title tabular-nums">$48,230</span>
+        <div class="flex items-center gap-1">
+          <svg class="w-3.5 h-3.5 text-text-body" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="3"></circle><path d="M5 19c0-3 3-5 7-5s7 2 7 5"></path></svg>
+          <span data-design-text-token="stat-sm" class="font-stat text-stat-sm text-text-title tabular-nums">3,420</span>
+        </div>
+        <div class="flex items-center gap-1">
+          <svg class="w-3.5 h-3.5 text-positive" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"></circle><path d="M8.5 14.5a4 4 0 0 0 7 0"></path></svg>
+          <span data-design-text-token="stat-sm" class="font-stat text-stat-sm text-text-title tabular-nums">78%</span>
+        </div>
+        <button type="button" aria-label="Playback speed 1x" class="px-gutter-sm py-0.5 rounded-xs bg-selection/20 border border-selection text-text-title flex items-center gap-1">
+          <svg class="w-3 h-3 text-selection" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polygon points="7,5 19,12 7,19"></polygon></svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm tabular-nums">1x</span>
+        </button>
+      </div>
+
+      <!-- Thin R, C, I demand bars underneath -->
+      <div class="px-gutter-md py-1.5 rounded bg-panel-base/90 border border-white/[0.08] shadow-[0_4px_12px_rgba(10,16,26,0.35)] grid grid-cols-3 gap-gutter-sm">
+        <div class="flex items-center gap-gutter-xs">
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-zone-r">R</span>
+          <div class="flex-1 h-1.5 rounded-full bg-panel-nested overflow-hidden"><div class="w-[76%] h-full bg-zone-r"></div></div>
+        </div>
+        <div class="flex items-center gap-gutter-xs">
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-zone-c">C</span>
+          <div class="flex-1 h-1.5 rounded-full bg-panel-nested overflow-hidden"><div class="w-[54%] h-full bg-zone-c"></div></div>
+        </div>
+        <div class="flex items-center gap-gutter-xs">
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-zone-i">I</span>
+          <div class="flex-1 h-1.5 rounded-full bg-panel-nested overflow-hidden"><div class="w-[38%] h-full bg-zone-i"></div></div>
+        </div>
+      </div>
+    </header>
+
+    <!-- FLOATING ROUND BUTTONS ON THE RIGHT (Info views, Undo, Bulldoze) -->
+    <div class="absolute right-gutter-md top-32 z-20 flex flex-col gap-gutter-sm">
+      <button type="button" aria-label="Info views" class="w-10 h-10 rounded-full bg-panel-base/90 border border-white/[0.08] text-text-title shadow-[0_8px_24px_rgba(10,16,26,0.42)] inline-flex items-center justify-center">
+        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l8 4.5-8 4.5-8-4.5L12 3z"></path><path d="M4 12l8 4.5 8-4.5"></path><path d="M4 16.5L12 21l8-4.5"></path></svg>
+      </button>
+      <button type="button" aria-label="Undo" class="w-10 h-10 rounded-full bg-panel-base/90 border border-white/[0.08] text-text-title shadow-[0_8px_24px_rgba(10,16,26,0.42)] inline-flex items-center justify-center">
+        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 14L4 9l5-5"></path><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"></path></svg>
+      </button>
+      <button type="button" aria-label="Bulldoze" class="w-10 h-10 rounded-full bg-panel-base/90 border border-negative/40 text-negative shadow-[0_8px_24px_rgba(10,16,26,0.42)] inline-flex items-center justify-center">
+        <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 16h12l3-6H8l-5 6z"></path><circle cx="7" cy="19" r="2"></circle><circle cx="14" cy="19" r="2"></circle><path d="M18 17h3v-4"></path></svg>
+      </button>
+    </div>
+
+    <!-- BOTTOM SHEET OPEN ON ZONES + HORIZONTALLY SCROLLING CATEGORY TOOLBAR -->
+    <div class="absolute bottom-0 inset-x-0 z-20 px-gutter-md pb-[max(12px,env(safe-area-inset-bottom))] flex flex-col gap-gutter-sm">
+      <!-- Zones Bottom Sheet -->
+      <section aria-label="Zones sheet" class="rounded bg-panel-base/95 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.5)] overflow-hidden">
+        <header class="px-gutter-md py-gutter-sm bg-panel-header border-b border-white/[0.08] flex items-center justify-between">
+          <h2 data-design-text-token="title-sm" class="font-title text-title-sm text-text-title">Zones</h2>
+          <span data-design-text-token="stat-sm" class="font-stat text-stat-sm text-text-title tabular-nums">$20/cell</span>
+        </header>
+        <div class="p-gutter-md flex flex-col gap-gutter-sm">
+          <!-- Large R, C, I buttons -->
+          <div class="grid grid-cols-3 gap-gutter-sm">
+            <button type="button" aria-pressed="true" class="py-gutter-sm rounded-sm bg-zone-r/20 border border-zone-r flex flex-col items-center gap-0.5">
+              <span class="w-6 h-6 rounded-xs bg-zone-r text-on-zone-r font-stat text-stat-sm inline-flex items-center justify-center">R</span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-title">Residential</span>
+            </button>
+            <button type="button" class="py-gutter-sm rounded-sm bg-panel-nested border border-white/[0.08] flex flex-col items-center gap-0.5">
+              <span class="w-6 h-6 rounded-xs bg-zone-c text-on-zone-c font-stat text-stat-sm inline-flex items-center justify-center">C</span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-body">Commercial</span>
+            </button>
+            <button type="button" class="py-gutter-sm rounded-sm bg-panel-nested border border-white/[0.08] flex flex-col items-center gap-0.5">
+              <span class="w-6 h-6 rounded-xs bg-zone-i text-on-zone-i font-stat text-stat-sm inline-flex items-center justify-center">I</span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-body">Industrial</span>
+            </button>
+          </div>
+
+          <!-- Density toggle + Brush/Rectangle toggle -->
+          <div class="grid grid-cols-2 gap-gutter-sm">
+            <div class="p-0.5 rounded-sm bg-panel-nested border border-white/[0.08] grid grid-cols-2 gap-0.5">
+              <button type="button" aria-pressed="true" class="py-1 rounded-xs bg-selection text-on-selection font-label text-label-sm">Low</button>
+              <button type="button" class="py-1 rounded-xs text-text-body font-label text-label-sm">High</button>
+            </div>
+            <div class="p-0.5 rounded-sm bg-panel-nested border border-white/[0.08] grid grid-cols-2 gap-0.5">
+              <button type="button" aria-pressed="true" class="py-1 rounded-xs bg-selection text-on-selection font-label text-label-sm">Brush</button>
+              <button type="button" class="py-1 rounded-xs text-text-body font-label text-label-sm">Rect</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Horizontally scrolling category icons -->
+      <nav aria-label="Build categories" class="p-gutter-xs rounded bg-panel-base/95 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] flex items-center gap-gutter-xs overflow-x-auto">
+        <button type="button" aria-pressed="true" class="flex-shrink-0 w-14 py-1.5 rounded-sm bg-selection/20 border border-selection flex flex-col items-center gap-0.5">
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="5" height="16" rx="1" class="text-zone-r" stroke="currentColor"></rect><rect x="10" y="8" width="5" height="12" rx="1" class="text-zone-c" stroke="currentColor"></rect><rect x="17" y="11" width="4" height="9" rx="1" class="text-zone-i" stroke="currentColor"></rect></svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-title">Zones</span>
+        </button>
+        <button type="button" class="flex-shrink-0 w-14 py-1.5 rounded-sm flex flex-col items-center gap-0.5">
+          <svg class="w-5 h-5 text-text-title" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 20L9 4M19 20L15 4"></path><path d="M12 6v3M12 12v3M12 18v2" class="text-cat-roads" stroke="currentColor"></path></svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-body">Roads</span>
+        </button>
+        <button type="button" class="flex-shrink-0 w-14 py-1.5 rounded-sm flex flex-col items-center gap-0.5">
+          <svg class="w-5 h-5 text-text-title" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"></path><circle cx="18" cy="5" r="2" class="text-cat-electricity" fill="currentColor" stroke="none"></circle></svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-body">Power</span>
+        </button>
+        <button type="button" class="flex-shrink-0 w-14 py-1.5 rounded-sm flex flex-col items-center gap-0.5">
+          <svg class="w-5 h-5 text-text-title" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3C12 3 6 10 6 14.5a6 6 0 0 0 12 0C18 10 12 3 12 3z"></path><path d="M9.5 15.5a2.5 2.5 0 0 0 2.5 2.5" class="text-cat-water" stroke="currentColor"></path></svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-body">Water</span>
+        </button>
+        <button type="button" class="flex-shrink-0 w-14 py-1.5 rounded-sm flex flex-col items-center gap-0.5">
+          <svg class="w-5 h-5 text-text-title" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h16"></path><path d="M9 7V4h6v3" class="text-cat-garbage" stroke="currentColor"></path><path d="M6 7l1 13h10l1-13"></path></svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-body">Garbage</span>
+        </button>
+        <button type="button" class="flex-shrink-0 w-14 py-1.5 rounded-sm flex flex-col items-center gap-0.5">
+          <svg class="w-5 h-5 text-text-title" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="3"></rect><path d="M12 8v8M8 12h8" class="text-cat-healthcare" stroke="currentColor"></path></svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-body">Health</span>
+        </button>
+        <button type="button" class="flex-shrink-0 w-14 py-1.5 rounded-sm flex flex-col items-center gap-0.5">
+          <svg class="w-5 h-5 text-text-title" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3c2 3.5 5 5.5 5 10a5 5 0 0 1-10 0c0-2.5 1-4.5 2.5-6.5"></path><path d="M12 13a2.5 2.5 0 0 1 2.5 2.5c0 1.5-1 2.5-2.5 2.5" class="text-cat-fire" stroke="currentColor"></path></svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-body">Fire</span>
+        </button>
+        <button type="button" class="flex-shrink-0 w-14 py-1.5 rounded-sm flex flex-col items-center gap-0.5">
+          <svg class="w-5 h-5 text-text-title" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6l7-3z"></path><circle cx="12" cy="11" r="2" class="text-cat-police" stroke="currentColor"></circle></svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-body">Police</span>
+        </button>
+      </nav>
+    </div>
+  </div>
+
+
+</body></html>
+
+<!-- Services panel -->
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Tiny Metropolis — Services panel</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'panel-base': '#1E2733',
+        'on-panel-base': '#FFFFFF',
+        'panel-header': '#273241',
+        'on-panel-header': '#FFFFFF',
+        'panel-nested': '#2A3647',
+        'on-panel-nested': '#C9D4E3',
+        'panel-border': '#344254',
+        'selection': '#4F9DFF',
+        'on-selection': '#001C3B',
+        'selection-tint': '#1D3B5E',
+        'on-selection-tint': '#D5E3FF',
+        'text-title': '#FFFFFF',
+        'text-body': '#C9D4E3',
+        'text-muted': '#90A0B4',
+        'positive': '#5CCB7B',
+        'on-positive': '#00210B',
+        'warning': '#F5B83D',
+        'on-warning': '#271900',
+        'negative': '#F47A6E',
+        'on-negative': '#410002',
+        'zone-r': '#6DD16F',
+        'on-zone-r': '#002204',
+        'zone-c': '#5AA9F5',
+        'on-zone-c': '#001D35',
+        'zone-i': '#F2C94C',
+        'on-zone-i': '#241A00',
+        'cat-roads': '#9AA5B4',
+        'cat-electricity': '#F2C94C',
+        'cat-water': '#4F9DFF',
+        'cat-garbage': '#5CCB7B',
+        'cat-healthcare': '#F26885',
+        'cat-fire': '#F5823D',
+        'cat-police': '#5AA9F5',
+        'cat-education': '#A97DF5',
+        'cat-parks': '#6DD16F',
+        'cat-landmarks': '#E8C547',
+      },
+      borderRadius: {
+        'xs': '4px',
+        'sm': '6px',
+        'DEFAULT': '8px',
+        'md': '10px',
+        'lg': '12px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'hud-margin': '16px',
+      },
+      fontFamily: {
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'stat': ['"Inter"', 'sans-serif'],
+      },
+      fontSize: {
+        'headline-lg': ['18px', { lineHeight: '24px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'headline-md': ['15px', { lineHeight: '20px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'title-sm': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '14px', letterSpacing: '0px', fontWeight: '500' }],
+        'stat-lg': ['16px', { lineHeight: '20px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'stat-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '600' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'panel-enter': '180ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'panel-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'panel-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <style>
+    body { font-family: 'Inter', sans-serif; background-color: #141B24; color: #FFFFFF; }
+    ::-webkit-scrollbar { width: 4px; height: 4px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #344254; border-radius: 9999px; }
+  </style>
+</head>
+<body class="m-0 p-0 overflow-hidden select-none">
+  <div class="relative min-h-[1024px] w-full overflow-hidden bg-panel-base" data-stitch-vh="min-h-[1024px]===min-h-screen">
+    <img src="https://lh3.googleusercontent.com/aida/ALJJyrBOrz6vOEemoYwK4iSAA3DY_wTV0Qp3zRf1hiBtl1AaHFBCqrHhp1QP-Z63mQZyLKNCCOm0MSBP4SRIjSeICXulodH8edk9a9HIxTdLn70ef1Pr_jJ5mDrAs7-O73gjCcAKeKmjHHdJ-L24vXDKlE62uyHDCVotIB04FtSPGVBogEoCL-oU7EKQDE3lRIdXZ4Lc8XEdFKr2KKKrSoeacGGM7BW78PtwmLUD_beAhKQWkAvXNrG4fn9wSn7gVQgY1g" alt="Bright daytime aerial view of Tiny Metropolis" class="absolute inset-0 w-full h-full object-cover pointer-events-none">
+
+    <!-- TOP LEFT: Demand Bars -->
+    <aside class="absolute top-hud-margin left-hud-margin z-20">
+      <div class="px-gutter-md py-gutter-sm rounded bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] flex items-end gap-gutter-md">
+        <div class="flex flex-col items-center gap-gutter-xs">
+          <div class="w-3.5 h-16 rounded-xs bg-panel-nested border border-white/[0.08] flex items-end p-0.5"><div class="w-full h-[76%] rounded-xs bg-zone-r"></div></div>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-zone-r">R</span>
+          <span data-design-text-token="stat-sm" class="font-stat text-stat-sm text-text-body tabular-nums">76</span>
+        </div>
+        <div class="flex flex-col items-center gap-gutter-xs">
+          <div class="w-3.5 h-16 rounded-xs bg-panel-nested border border-white/[0.08] flex items-end p-0.5"><div class="w-full h-[54%] rounded-xs bg-zone-c"></div></div>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-zone-c">C</span>
+          <span data-design-text-token="stat-sm" class="font-stat text-stat-sm text-text-body tabular-nums">54</span>
+        </div>
+        <div class="flex flex-col items-center gap-gutter-xs">
+          <div class="w-3.5 h-16 rounded-xs bg-panel-nested border border-white/[0.08] flex items-end p-0.5"><div class="w-full h-[38%] rounded-xs bg-zone-i"></div></div>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-zone-i">I</span>
+          <span data-design-text-token="stat-sm" class="font-stat text-stat-sm text-text-body tabular-nums">38</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- TOP RIGHT: Stat Cluster -->
+    <header class="absolute top-hud-margin right-hud-margin z-20 flex items-center gap-gutter-sm">
+      <div class="h-10 px-gutter-md rounded bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] flex items-center gap-gutter-sm">
+        <span data-design-text-token="stat-lg" class="font-stat text-stat-lg text-text-title tabular-nums">$48,230</span>
+        <span data-design-text-token="stat-sm" class="font-stat text-stat-sm text-positive tabular-nums">+$1,240</span>
+      </div>
+      <div class="h-10 px-gutter-md rounded bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] flex items-center gap-gutter-sm">
+        <svg class="w-4 h-4 text-warning" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="9" r="3.5"></circle><path d="M9 3v1M9 14v1M3 9h1M14 9h1"></path><path d="M18.5 14.5a4 4 0 0 1-4.5 4.5 4 4 0 0 0 4.5-4.5z" class="text-text-body" stroke="currentColor"></path></svg>
+        <span data-design-text-token="label-md" class="font-label text-label-md text-text-body tabular-nums">14 Mar, Year 3</span>
+      </div>
+      <div class="h-10 px-gutter-xs rounded bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] flex items-center gap-gutter-xs">
+        <button type="button" aria-label="Pause" class="w-7 h-7 rounded-xs text-text-body inline-flex items-center justify-center"><svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="5" width="4" height="14" rx="1"></rect><rect x="14" y="5" width="4" height="14" rx="1"></rect></svg></button>
+        <button type="button" aria-label="Play" aria-pressed="true" class="w-7 h-7 rounded-xs bg-selection/20 border border-selection text-selection inline-flex items-center justify-center"><svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="7,5 19,12 7,19"></polygon></svg></button>
+        <button type="button" aria-label="Fast" class="w-7 h-7 rounded-xs text-text-body inline-flex items-center justify-center"><svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="4,6 12,12 4,18"></polygon><polygon points="12,6 20,12 12,18"></polygon></svg></button>
+        <button type="button" aria-label="Faster" class="w-7 h-7 rounded-xs text-text-body inline-flex items-center justify-center"><svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="3,6 9,12 3,18"></polygon><polygon points="9,6 15,12 9,18"></polygon><polygon points="15,6 21,12 15,18"></polygon></svg></button>
+      </div>
+      <div class="h-10 px-gutter-md rounded bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] flex items-center gap-gutter-xs">
+        <span data-design-text-token="stat-lg" class="font-stat text-stat-lg text-text-title tabular-nums">3,420</span>
+        <svg class="w-3.5 h-3.5 text-positive" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 19V5"></path><path d="M6 11l6-6 6 6"></path></svg>
+      </div>
+      <div class="h-10 px-gutter-md rounded bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] flex items-center gap-gutter-xs">
+        <svg class="w-4 h-4 text-positive" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"></circle><path d="M9 10h.01M15 10h.01"></path><path d="M8.5 14.5a4 4 0 0 0 7 0"></path></svg>
+        <span data-design-text-token="stat-lg" class="font-stat text-stat-lg text-text-title tabular-nums">78%</span>
+      </div>
+    </header>
+
+    <!-- HOVER TOOLTIP OVER HOSPITAL -->
+    <div role="tooltip" class="absolute bottom-68 left-1/2 -translate-x-1/2 z-30 w-72 rounded bg-panel-base/95 border border-selection/70 shadow-[0_12px_32px_rgba(10,16,26,0.65)] overflow-hidden">
+      <div class="px-gutter-md py-gutter-sm bg-panel-header border-b border-white/[0.08] flex items-center justify-between">
+        <span data-design-text-token="title-sm" class="font-title text-title-sm text-text-title">Hospital</span>
+        <div class="flex items-center gap-gutter-xs">
+          <span class="w-2 h-2 rounded-full bg-cat-healthcare"></span>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-body">Healthcare</span>
+        </div>
+      </div>
+      <div class="p-gutter-md flex flex-col gap-gutter-sm">
+        <div class="flex items-center gap-gutter-md">
+          <!-- Small coverage preview -->
+          <svg class="w-14 h-14 flex-shrink-0 rounded-xs bg-panel-nested p-1" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+            <circle cx="24" cy="24" r="19" fill="#F26885" fill-opacity="0.16" stroke="#F26885" stroke-width="1.5" stroke-dasharray="3 2"></circle>
+            <circle cx="24" cy="24" r="10" fill="#F26885" fill-opacity="0.28"></circle>
+            <rect x="20" y="20" width="8" height="8" rx="1.5" fill="#FFFFFF"></rect>
+          </svg>
+          <div class="flex flex-col gap-1 flex-1">
+            <div class="flex justify-between">
+              <span data-design-text-token="body-sm" class="font-body text-body-sm text-text-muted">Capacity</span>
+              <span data-design-text-token="stat-sm" class="font-stat text-stat-sm text-text-title tabular-nums">1,200 beds</span>
+            </div>
+            <div class="flex justify-between">
+              <span data-design-text-token="body-sm" class="font-body text-body-sm text-text-muted">Upkeep</span>
+              <span data-design-text-token="stat-sm" class="font-stat text-stat-sm text-text-title tabular-nums">$320/mo</span>
+            </div>
+            <div class="flex justify-between">
+              <span data-design-text-token="body-sm" class="font-body text-body-sm text-text-muted">Radius</span>
+              <span data-design-text-token="stat-sm" class="font-stat text-stat-sm text-text-title tabular-nums">28 cells</span>
+            </div>
+          </div>
+        </div>
+        <div class="px-gutter-sm py-gutter-xs rounded-xs bg-panel-nested border border-white/[0.06] text-center">
+          <span data-design-text-token="label-md" class="font-label text-label-md text-positive tabular-nums">Covers 4,000 residents</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- HEALTHCARE SERVICES DRAWER ABOVE TOOLBAR -->
+    <section aria-label="Healthcare buildings" class="absolute bottom-28 left-1/2 -translate-x-1/2 z-20 w-[720px] rounded bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] overflow-hidden">
+      <header class="px-gutter-lg py-gutter-sm bg-panel-header border-b border-white/[0.08] flex items-center justify-between">
+        <div class="flex items-center gap-gutter-sm">
+          <span class="w-2.5 h-2.5 rounded-full bg-cat-healthcare"></span>
+          <h2 data-design-text-token="title-sm" class="font-title text-title-sm text-text-title">Healthcare services</h2>
+        </div>
+        <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-muted">City coverage: 74%</span>
+      </header>
+
+      <div class="p-gutter-md grid grid-cols-3 gap-gutter-md">
+        <!-- Clinic -->
+        <div role="button" tabindex="0" class="p-gutter-md rounded-sm bg-panel-nested border border-white/[0.08] hover:bg-white/[0.06] flex items-center gap-gutter-md">
+          <svg class="w-12 h-12 flex-shrink-0" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+            <polygon points="24,10 40,18 24,26 8,18" fill="#CBD5E1"></polygon>
+            <polygon points="8,18 24,26 24,38 8,30" fill="#94A3B8"></polygon>
+            <polygon points="40,18 24,26 24,38 40,30" fill="#64748B"></polygon>
+            <path d="M24 14v8M20 18h8" stroke="#F26885" stroke-width="2.5" stroke-linecap="round"></path>
+          </svg>
+          <div class="flex flex-col gap-0.5 min-w-0">
+            <h3 data-design-text-token="title-sm" class="font-title text-title-sm text-text-title">Clinic</h3>
+            <span data-design-text-token="stat-sm" class="font-stat text-stat-sm text-text-title tabular-nums">$2,400</span>
+            <span data-design-text-token="body-sm" class="font-body text-body-sm text-text-muted tabular-nums">$80/mo · 14 cells</span>
+          </div>
+        </div>
+
+        <!-- Hospital (Hovered / Selected) -->
+        <div role="button" tabindex="0" class="p-gutter-md rounded-sm bg-panel-nested border border-selection shadow-[0_0_12px_rgba(79,157,255,0.35)] flex items-center gap-gutter-md">
+          <svg class="w-12 h-12 flex-shrink-0" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+            <polygon points="24,6 42,15 24,24 6,15" fill="#E2E8F0"></polygon>
+            <polygon points="6,15 24,24 24,42 6,33" fill="#94A3B8"></polygon>
+            <polygon points="42,15 24,24 24,42 42,33" fill="#64748B"></polygon>
+            <path d="M24 11v8M20 15h8" stroke="#F26885" stroke-width="2.5" stroke-linecap="round"></path>
+          </svg>
+          <div class="flex flex-col gap-0.5 min-w-0">
+            <h3 data-design-text-token="title-sm" class="font-title text-title-sm text-text-title">Hospital</h3>
+            <span data-design-text-token="stat-sm" class="font-stat text-stat-sm text-on-selection-tint tabular-nums">$12,000</span>
+            <span data-design-text-token="body-sm" class="font-body text-body-sm text-text-body tabular-nums">$320/mo · 28 cells</span>
+          </div>
+        </div>
+
+        <!-- Medical center -->
+        <div role="button" tabindex="0" class="p-gutter-md rounded-sm bg-panel-nested border border-white/[0.08] hover:bg-white/[0.06] flex items-center gap-gutter-md">
+          <svg class="w-12 h-12 flex-shrink-0" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+            <polygon points="24,4 44,14 24,24 4,14" fill="#F1F5F9"></polygon>
+            <polygon points="4,14 24,24 24,44 4,34" fill="#94A3B8"></polygon>
+            <polygon points="44,14 24,24 24,44 44,34" fill="#475569"></polygon>
+            <path d="M24 10v8M20 14h8" stroke="#F26885" stroke-width="2.5" stroke-linecap="round"></path>
+          </svg>
+          <div class="flex flex-col gap-0.5 min-w-0">
+            <h3 data-design-text-token="title-sm" class="font-title text-title-sm text-text-title">Medical center</h3>
+            <span data-design-text-token="stat-sm" class="font-stat text-stat-sm text-text-title tabular-nums">$28,000</span>
+            <span data-design-text-token="body-sm" class="font-body text-body-sm text-text-muted tabular-nums">$740/mo · 44 cells</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- BOTTOM LEFT -->
+    <div class="absolute bottom-hud-margin left-hud-margin z-20 flex items-center gap-gutter-md">
+      <div class="flex flex-col items-center gap-gutter-xs">
+        <button type="button" aria-label="Info views" class="w-11 h-11 rounded-full bg-panel-base/90 border border-white/[0.08] text-text-title inline-flex items-center justify-center shadow-[0_8px_24px_rgba(10,16,26,0.42)]"><svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l8 4.5-8 4.5-8-4.5L12 3z"></path><path d="M4 12l8 4.5 8-4.5"></path><path d="M4 16.5L12 21l8-4.5"></path></svg></button>
+        <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-title bg-panel-base/90 px-gutter-sm py-0.5 rounded-xs border border-white/[0.08]">Info views</span>
+      </div>
+      <div class="flex flex-col items-center gap-gutter-xs">
+        <button type="button" aria-label="Economy" class="w-11 h-11 rounded-full bg-panel-base/90 border border-white/[0.08] text-text-title inline-flex items-center justify-center shadow-[0_8px_24px_rgba(10,16,26,0.42)]"><svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19h16"></path><path d="M6 15v-4M12 15V7M18 15v-6"></path></svg></button>
+        <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-title bg-panel-base/90 px-gutter-sm py-0.5 rounded-xs border border-white/[0.08]">Economy</span>
+      </div>
+    </div>
+
+    <!-- BOTTOM CENTER: Main Toolbar (Healthcare selected) -->
+    <nav aria-label="Build categories" class="absolute bottom-hud-margin left-1/2 -translate-x-1/2 z-20">
+      <div class="p-gutter-sm rounded bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] flex items-center gap-gutter-xs">
+        <button type="button" class="w-16 py-gutter-xs rounded-sm border border-transparent hover:bg-white/[0.06] flex flex-col items-center gap-gutter-xs">
+          <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="5" height="16" rx="1" class="text-zone-r" stroke="currentColor"></rect><rect x="10" y="8" width="5" height="12" rx="1" class="text-zone-c" stroke="currentColor"></rect><rect x="17" y="11" width="4" height="9" rx="1" class="text-zone-i" stroke="currentColor"></rect></svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-body">Zones</span>
+        </button>
+        <button type="button" class="w-16 py-gutter-xs rounded-sm border border-transparent hover:bg-white/[0.06] flex flex-col items-center gap-gutter-xs">
+          <svg class="w-6 h-6 text-text-title" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 20L9 4M19 20L15 4"></path><path d="M12 6v3M12 12v3M12 18v2" class="text-cat-roads" stroke="currentColor"></path></svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-body">Roads</span>
+        </button>
+        <button type="button" class="w-16 py-gutter-xs rounded-sm border border-transparent hover:bg-white/[0.06] flex flex-col items-center gap-gutter-xs">
+          <svg class="w-6 h-6 text-text-title" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"></path><circle cx="18" cy="5" r="2" class="text-cat-electricity" fill="currentColor" stroke="none"></circle></svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-body">Electricity</span>
+        </button>
+        <button type="button" class="w-16 py-gutter-xs rounded-sm border border-transparent hover:bg-white/[0.06] flex flex-col items-center gap-gutter-xs">
+          <svg class="w-6 h-6 text-text-title" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3C12 3 6 10 6 14.5a6 6 0 0 0 12 0C18 10 12 3 12 3z"></path><path d="M9.5 15.5a2.5 2.5 0 0 0 2.5 2.5" class="text-cat-water" stroke="currentColor"></path></svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-body">Water</span>
+        </button>
+        <button type="button" class="w-16 py-gutter-xs rounded-sm border border-transparent hover:bg-white/[0.06] flex flex-col items-center gap-gutter-xs">
+          <svg class="w-6 h-6 text-text-title" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h16"></path><path d="M9 7V4h6v3" class="text-cat-garbage" stroke="currentColor"></path><path d="M6 7l1 13h10l1-13"></path></svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-body">Garbage</span>
+        </button>
+        <button type="button" aria-pressed="true" class="w-16 py-gutter-xs rounded-sm bg-selection/20 border border-selection shadow-[0_0_12px_rgba(79,157,255,0.35)] flex flex-col items-center gap-gutter-xs">
+          <svg class="w-6 h-6 text-text-title" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="3"></rect><path d="M12 8v8M8 12h8" class="text-cat-healthcare" stroke="currentColor"></path></svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-title">Healthcare</span>
+        </button>
+        <button type="button" class="w-16 py-gutter-xs rounded-sm border border-transparent hover:bg-white/[0.06] flex flex-col items-center gap-gutter-xs">
+          <svg class="w-6 h-6 text-text-title" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3c2 3.5 5 5.5 5 10a5 5 0 0 1-10 0c0-2.5 1-4.5 2.5-6.5"></path><path d="M12 13a2.5 2.5 0 0 1 2.5 2.5c0 1.5-1 2.5-2.5 2.5s-2.5-1-2.5-2.5" class="text-cat-fire" stroke="currentColor"></path></svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-body">Fire</span>
+        </button>
+        <button type="button" class="w-16 py-gutter-xs rounded-sm border border-transparent hover:bg-white/[0.06] flex flex-col items-center gap-gutter-xs">
+          <svg class="w-6 h-6 text-text-title" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6l7-3z"></path><circle cx="12" cy="11" r="2" class="text-cat-police" stroke="currentColor"></circle></svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-body">Police</span>
+        </button>
+        <button type="button" class="w-16 py-gutter-xs rounded-sm border border-transparent hover:bg-white/[0.06] flex flex-col items-center gap-gutter-xs">
+          <svg class="w-6 h-6 text-text-title" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 10l9-5 9 5-9 5-9-5z"></path><path d="M7 12.5v4.5c0 1.5 2.2 2.5 5 2.5s5-1 5-2.5v-4.5" class="text-cat-education" stroke="currentColor"></path></svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-body">Education</span>
+        </button>
+        <button type="button" class="w-16 py-gutter-xs rounded-sm border border-transparent hover:bg-white/[0.06] flex flex-col items-center gap-gutter-xs">
+          <svg class="w-6 h-6 text-text-title" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 4l-5 8h10l-5-8z" class="text-cat-parks" stroke="currentColor"></path><path d="M12 12v8M9 20h6"></path></svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-body">Parks</span>
+        </button>
+        <button type="button" class="w-16 py-gutter-xs rounded-sm border border-transparent hover:bg-white/[0.06] flex flex-col items-center gap-gutter-xs">
+          <svg class="w-6 h-6 text-text-title" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l2.5 5.5L20 9.5l-4 4 1 5.5-5-2.8-5 2.8 1-5.5-4-4 5.5-1L12 3z" class="text-cat-landmarks" stroke="currentColor"></path></svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-body">Landmarks</span>
+        </button>
+      </div>
+    </nav>
+
+    <!-- BOTTOM RIGHT -->
+    <div class="absolute bottom-hud-margin right-hud-margin z-20 flex items-end gap-gutter-md">
+      <div class="flex items-center gap-gutter-sm">
+        <button type="button" aria-label="Undo" class="w-10 h-10 rounded-full bg-panel-base/90 border border-white/[0.08] text-text-title shadow-[0_8px_24px_rgba(10,16,26,0.42)] inline-flex items-center justify-center"><svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 14L4 9l5-5"></path><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"></path></svg></button>
+        <button type="button" aria-label="Redo" class="w-10 h-10 rounded-full bg-panel-base/90 border border-white/[0.08] text-text-title shadow-[0_8px_24px_rgba(10,16,26,0.42)] inline-flex items-center justify-center"><svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 14l5-5-5-5"></path><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"></path></svg></button>
+        <button type="button" aria-label="Bulldoze" class="w-10 h-10 rounded-full bg-panel-base/90 border border-negative/40 text-negative shadow-[0_8px_24px_rgba(10,16,26,0.42)] inline-flex items-center justify-center"><svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 16h12l3-6H8l-5 6z"></path><circle cx="7" cy="19" r="2"></circle><circle cx="14" cy="19" r="2"></circle><path d="M18 17h3v-4"></path></svg></button>
+      </div>
+      <div class="relative w-28 h-24 rounded bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] overflow-hidden p-1.5">
+        <div class="w-full h-full rounded-xs bg-panel-nested relative overflow-hidden">
+          <svg class="w-full h-full" viewBox="0 0 100 80" fill="none"><path d="M0 55 Q 35 45, 60 60 T 100 50 L 100 66 Q 60 76, 35 61 T 0 70 Z" fill="#3B79B8" fill-opacity="0.6"></path><rect x="18" y="16" width="22" height="16" rx="2" fill="#6DD16F" fill-opacity="0.55"></rect><rect x="44" y="18" width="18" height="14" rx="2" fill="#5AA9F5" fill-opacity="0.55"></rect><rect x="66" y="14" width="18" height="18" rx="2" fill="#F2C94C" fill-opacity="0.55"></rect></svg>
+          <div class="absolute top-1 right-1 w-5 h-5 rounded-full bg-panel-base/90 border border-white/10 flex items-center justify-center"><span data-design-text-token="label-sm" class="font-label text-label-sm text-selection">N</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+
+</body></html>
+
+<!-- Economy window -->
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Tiny Metropolis — Economy window</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'panel-base': '#1E2733',
+        'on-panel-base': '#FFFFFF',
+        'panel-header': '#273241',
+        'on-panel-header': '#FFFFFF',
+        'panel-nested': '#2A3647',
+        'on-panel-nested': '#C9D4E3',
+        'panel-border': '#344254',
+        'selection': '#4F9DFF',
+        'on-selection': '#001C3B',
+        'selection-tint': '#1D3B5E',
+        'on-selection-tint': '#D5E3FF',
+        'text-title': '#FFFFFF',
+        'text-body': '#C9D4E3',
+        'text-muted': '#90A0B4',
+        'positive': '#5CCB7B',
+        'on-positive': '#00210B',
+        'warning': '#F5B83D',
+        'on-warning': '#271900',
+        'negative': '#F47A6E',
+        'on-negative': '#410002',
+        'zone-r': '#6DD16F',
+        'on-zone-r': '#002204',
+        'zone-c': '#5AA9F5',
+        'on-zone-c': '#001D35',
+        'zone-i': '#F2C94C',
+        'on-zone-i': '#241A00',
+        'cat-roads': '#9AA5B4',
+        'cat-electricity': '#F2C94C',
+        'cat-water': '#4F9DFF',
+        'cat-garbage': '#5CCB7B',
+        'cat-healthcare': '#F26885',
+        'cat-fire': '#F5823D',
+        'cat-police': '#5AA9F5',
+        'cat-education': '#A97DF5',
+        'cat-parks': '#6DD16F',
+        'cat-landmarks': '#E8C547',
+      },
+      borderRadius: {
+        'xs': '4px',
+        'sm': '6px',
+        'DEFAULT': '8px',
+        'md': '10px',
+        'lg': '12px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'hud-margin': '16px',
+      },
+      fontFamily: {
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'stat': ['"Inter"', 'sans-serif'],
+      },
+      fontSize: {
+        'headline-lg': ['18px', { lineHeight: '24px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'headline-md': ['15px', { lineHeight: '20px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'title-sm': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '14px', letterSpacing: '0px', fontWeight: '500' }],
+        'stat-lg': ['16px', { lineHeight: '20px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'stat-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '600' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'panel-enter': '180ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'panel-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'panel-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <style>
+    body { font-family: 'Inter', sans-serif; background-color: #141B24; color: #FFFFFF; }
+    ::-webkit-scrollbar { width: 4px; height: 4px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #344254; border-radius: 9999px; }
+  </style>
+</head>
+<body class="m-0 p-0 overflow-hidden select-none">
+  <div class="relative min-h-[1024px] w-full overflow-hidden bg-panel-base flex items-center justify-center" data-stitch-vh="min-h-[1024px]===min-h-screen">
+    <img src="https://lh3.googleusercontent.com/aida/ALJJyrBOrz6vOEemoYwK4iSAA3DY_wTV0Qp3zRf1hiBtl1AaHFBCqrHhp1QP-Z63mQZyLKNCCOm0MSBP4SRIjSeICXulodH8edk9a9HIxTdLn70ef1Pr_jJ5mDrAs7-O73gjCcAKeKmjHHdJ-L24vXDKlE62uyHDCVotIB04FtSPGVBogEoCL-oU7EKQDE3lRIdXZ4Lc8XEdFKr2KKKrSoeacGGM7BW78PtwmLUD_beAhKQWkAvXNrG4fn9wSn7gVQgY1g" alt="Bright daytime aerial view of Tiny Metropolis" class="absolute inset-0 w-full h-full object-cover pointer-events-none brightness-75">
+
+    <!-- CENTERED ECONOMY MODAL WINDOW -->
+    <main role="dialog" aria-labelledby="economy-title" class="relative z-30 w-[860px] rounded bg-panel-base/95 border border-white/[0.08] shadow-[0_16px_48px_rgba(10,16,26,0.7)] overflow-hidden">
+      <!-- Title Bar -->
+      <header class="px-gutter-lg py-gutter-md bg-panel-header border-b border-white/[0.08] flex items-center justify-between">
+        <div class="flex items-center gap-gutter-sm">
+          <svg class="w-5 h-5 text-selection" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 19h16"></path>
+            <path d="M6 15v-4M12 15V7M18 15v-6"></path>
+          </svg>
+          <h1 id="economy-title" data-design-text-token="headline-lg" class="font-headline text-headline-lg text-text-title">Economy</h1>
+        </div>
+        <button data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" type="button" class="px-gutter-md py-gutter-xs rounded-sm bg-panel-nested text-text-title border border-white/[0.08] font-label text-label-md hover:bg-white/10">
+          <span data-design-text-token="label-md">Close</span>
+        </button>
+      </header>
+
+      <!-- Tabs -->
+      <div role="tablist" aria-label="Economy sections" class="flex items-center gap-gutter-xs px-gutter-lg pt-gutter-sm bg-panel-header/60 border-b border-white/[0.08]">
+        <button role="tab" aria-selected="false" class="px-gutter-md py-gutter-sm font-label text-label-md text-text-muted hover:text-text-title border-b-2 border-transparent">Overview</button>
+        <button role="tab" aria-selected="true" class="px-gutter-md py-gutter-sm font-label text-label-md text-text-title border-b-2 border-selection bg-selection/10 rounded-t-xs">Taxes</button>
+        <button role="tab" aria-selected="false" class="px-gutter-md py-gutter-sm font-label text-label-md text-text-muted hover:text-text-title border-b-2 border-transparent">Services</button>
+        <button role="tab" aria-selected="false" class="px-gutter-md py-gutter-sm font-label text-label-md text-text-muted hover:text-text-title border-b-2 border-transparent">Loans</button>
+      </div>
+
+      <!-- Taxes Tab Content -->
+      <div role="tabpanel" class="p-gutter-lg grid grid-cols-12 gap-gutter-lg">
+        <!-- Left column: 3 Tax Sliders + Service Budget Slider -->
+        <section class="col-span-5 flex flex-col gap-gutter-md">
+          <div class="p-gutter-md rounded-sm bg-panel-nested border border-white/[0.08] flex flex-col gap-gutter-md">
+            <h2 data-design-text-token="title-sm" class="font-title text-title-sm text-text-title">Tax rates</h2>
+
+            <!-- Residential Tax -->
+            <div class="flex flex-col gap-gutter-xs">
+              <div class="flex items-center justify-between">
+                <div class="flex items-center gap-gutter-xs">
+                  <span class="w-5 h-5 rounded-xs bg-zone-r text-on-zone-r font-stat text-stat-sm inline-flex items-center justify-center">R</span>
+                  <span data-design-text-token="body-md" class="font-body text-body-md text-text-body">Residential</span>
+                </div>
+                <span data-design-text-token="stat-sm" class="font-stat text-stat-sm text-text-title tabular-nums">9%</span>
+              </div>
+              <input type="range" min="1" max="20" value="9" aria-label="Residential tax rate" class="w-full accent-zone-r cursor-pointer">
+            </div>
+
+            <!-- Commercial Tax -->
+            <div class="flex flex-col gap-gutter-xs">
+              <div class="flex items-center justify-between">
+                <div class="flex items-center gap-gutter-xs">
+                  <span class="w-5 h-5 rounded-xs bg-zone-c text-on-zone-c font-stat text-stat-sm inline-flex items-center justify-center">C</span>
+                  <span data-design-text-token="body-md" class="font-body text-body-md text-text-body">Commercial</span>
+                </div>
+                <span data-design-text-token="stat-sm" class="font-stat text-stat-sm text-text-title tabular-nums">10%</span>
+              </div>
+              <input type="range" min="1" max="20" value="10" aria-label="Commercial tax rate" class="w-full accent-zone-c cursor-pointer">
+            </div>
+
+            <!-- Industrial Tax -->
+            <div class="flex flex-col gap-gutter-xs">
+              <div class="flex items-center justify-between">
+                <div class="flex items-center gap-gutter-xs">
+                  <span class="w-5 h-5 rounded-xs bg-zone-i text-on-zone-i font-stat text-stat-sm inline-flex items-center justify-center">I</span>
+                  <span data-design-text-token="body-md" class="font-body text-body-md text-text-body">Industrial</span>
+                </div>
+                <span data-design-text-token="stat-sm" class="font-stat text-stat-sm text-text-title tabular-nums">11%</span>
+              </div>
+              <input type="range" min="1" max="20" value="11" aria-label="Industrial tax rate" class="w-full accent-zone-i cursor-pointer">
+            </div>
+          </div>
+
+          <!-- Service Budget Slider -->
+          <div class="p-gutter-md rounded-sm bg-panel-nested border border-white/[0.08] flex flex-col gap-gutter-xs">
+            <div class="flex items-center justify-between">
+              <span data-design-text-token="title-sm" class="font-title text-title-sm text-text-title">Service budget</span>
+              <span data-design-text-token="stat-sm" class="font-stat text-stat-sm text-on-selection-tint tabular-nums">100%</span>
+            </div>
+            <input type="range" min="50" max="150" value="100" aria-label="Service budget" class="w-full accent-selection cursor-pointer">
+            <span data-design-text-token="body-sm" class="font-body text-body-sm text-text-muted">Full funding for municipal services</span>
+          </div>
+        </section>
+
+        <!-- Right column: 12-Month Line Chart + Category Table -->
+        <section class="col-span-7 flex flex-col gap-gutter-md">
+          <!-- Line chart -->
+          <div class="p-gutter-md rounded-sm bg-panel-nested border border-white/[0.08] flex flex-col gap-gutter-sm">
+            <div class="flex items-center justify-between">
+              <h2 data-design-text-token="title-sm" class="font-title text-title-sm text-text-title">Income and expense (12 months)</h2>
+              <div class="flex items-center gap-gutter-md">
+                <div class="flex items-center gap-gutter-xs">
+                  <span class="w-2.5 h-2.5 rounded-full bg-positive"></span>
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-body">Income</span>
+                </div>
+                <div class="flex items-center gap-gutter-xs">
+                  <span class="w-2.5 h-2.5 rounded-full bg-negative"></span>
+                  <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-body">Expenses</span>
+                </div>
+              </div>
+            </div>
+            <svg class="w-full h-36" viewBox="0 0 440 120" fill="none" aria-label="12 month income and expense line chart">
+              <g stroke="#FFFFFF" stroke-opacity="0.08" stroke-width="1">
+                <line x1="36" y1="15" x2="430" y2="15"></line>
+                <line x1="36" y1="45" x2="430" y2="45"></line>
+                <line x1="36" y1="75" x2="430" y2="75"></line>
+                <line x1="36" y1="100" x2="430" y2="100"></line>
+              </g>
+              <text x="4" y="19" fill="#90A0B4" font-size="10">$10k</text>
+              <text x="10" y="49" fill="#90A0B4" font-size="10">$5k</text>
+              <text x="16" y="103" fill="#90A0B4" font-size="10">$0</text>
+              <!-- Income line -->
+              <polyline points="42,72 77,68 112,64 147,60 182,55 217,50 252,46 287,41 322,38 357,33 392,29 425,24" stroke="#5CCB7B" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"></polyline>
+              <!-- Expense line -->
+              <polyline points="42,78 77,74 112,72 147,67 182,64 217,61 252,58 287,54 322,52 357,49 392,46 425,43" stroke="#F47A6E" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"></polyline>
+              <g fill="#90A0B4" font-size="10">
+                <text x="36" y="115">Apr</text>
+                <text x="140" y="115">Jul</text>
+                <text x="245" y="115">Oct</text>
+                <text x="350" y="115">Jan</text>
+                <text x="410" y="115">Mar</text>
+              </g>
+            </svg>
+          </div>
+
+          <!-- Category Table -->
+          <div class="rounded-sm bg-panel-nested border border-white/[0.08] overflow-hidden">
+            <table class="w-full text-left border-collapse">
+              <thead>
+                <tr class="bg-panel-header border-b border-white/[0.08]">
+                  <th scope="col" class="px-gutter-md py-gutter-xs font-label text-label-md text-text-muted">Category</th>
+                  <th scope="col" class="px-gutter-md py-gutter-xs font-label text-label-md text-text-muted text-right">Monthly</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-white/[0.06]">
+                <tr>
+                  <td class="px-gutter-md py-1.5 font-body text-body-sm text-text-body">Residential taxes</td>
+                  <td class="px-gutter-md py-1.5 font-stat text-stat-sm text-positive text-right tabular-nums">+$2,840</td>
+                </tr>
+                <tr>
+                  <td class="px-gutter-md py-1.5 font-body text-body-sm text-text-body">Commercial taxes</td>
+                  <td class="px-gutter-md py-1.5 font-stat text-stat-sm text-positive text-right tabular-nums">+$1,920</td>
+                </tr>
+                <tr>
+                  <td class="px-gutter-md py-1.5 font-body text-body-sm text-text-body">Industrial taxes</td>
+                  <td class="px-gutter-md py-1.5 font-stat text-stat-sm text-positive text-right tabular-nums">+$1,380</td>
+                </tr>
+                <tr>
+                  <td class="px-gutter-md py-1.5 font-body text-body-sm text-text-body">Road upkeep</td>
+                  <td class="px-gutter-md py-1.5 font-stat text-stat-sm text-negative text-right tabular-nums">-$1,120</td>
+                </tr>
+                <tr>
+                  <td class="px-gutter-md py-1.5 font-body text-body-sm text-text-body">Services</td>
+                  <td class="px-gutter-md py-1.5 font-stat text-stat-sm text-negative text-right tabular-nums">-$2,460</td>
+                </tr>
+                <tr>
+                  <td class="px-gutter-md py-1.5 font-body text-body-sm text-text-body">Power and water</td>
+                  <td class="px-gutter-md py-1.5 font-stat text-stat-sm text-negative text-right tabular-nums">-$1,320</td>
+                </tr>
+              </tbody>
+              <tfoot>
+                <tr class="bg-panel-header border-t border-white/[0.12]">
+                  <td class="px-gutter-md py-gutter-sm font-title text-title-sm text-text-title">Total</td>
+                  <td class="px-gutter-md py-gutter-sm font-stat text-stat-sm text-positive text-right tabular-nums">+$1,240</td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+
+</body></html>
+
+<!-- Zoning tool -->
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Tiny Metropolis — Zoning tool</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'panel-base': '#1E2733',
+        'on-panel-base': '#FFFFFF',
+        'panel-header': '#273241',
+        'on-panel-header': '#FFFFFF',
+        'panel-nested': '#2A3647',
+        'on-panel-nested': '#C9D4E3',
+        'panel-border': '#344254',
+        'selection': '#4F9DFF',
+        'on-selection': '#001C3B',
+        'selection-tint': '#1D3B5E',
+        'on-selection-tint': '#D5E3FF',
+        'text-title': '#FFFFFF',
+        'text-body': '#C9D4E3',
+        'text-muted': '#90A0B4',
+        'positive': '#5CCB7B',
+        'on-positive': '#00210B',
+        'warning': '#F5B83D',
+        'on-warning': '#271900',
+        'negative': '#F47A6E',
+        'on-negative': '#410002',
+        'zone-r': '#6DD16F',
+        'on-zone-r': '#002204',
+        'zone-c': '#5AA9F5',
+        'on-zone-c': '#001D35',
+        'zone-i': '#F2C94C',
+        'on-zone-i': '#241A00',
+        'cat-roads': '#9AA5B4',
+        'cat-electricity': '#F2C94C',
+        'cat-water': '#4F9DFF',
+        'cat-garbage': '#5CCB7B',
+        'cat-healthcare': '#F26885',
+        'cat-fire': '#F5823D',
+        'cat-police': '#5AA9F5',
+        'cat-education': '#A97DF5',
+        'cat-parks': '#6DD16F',
+        'cat-landmarks': '#E8C547',
+      },
+      borderRadius: {
+        'xs': '4px',
+        'sm': '6px',
+        'DEFAULT': '8px',
+        'md': '10px',
+        'lg': '12px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'hud-margin': '16px',
+      },
+      fontFamily: {
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'stat': ['"Inter"', 'sans-serif'],
+      },
+      fontSize: {
+        'headline-lg': ['18px', { lineHeight: '24px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'headline-md': ['15px', { lineHeight: '20px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'title-sm': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '14px', letterSpacing: '0px', fontWeight: '500' }],
+        'stat-lg': ['16px', { lineHeight: '20px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'stat-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '600' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'panel-enter': '180ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'panel-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'panel-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <style>
+    body { font-family: 'Inter', sans-serif; background-color: #141B24; color: #FFFFFF; }
+    ::-webkit-scrollbar { width: 4px; height: 4px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #344254; border-radius: 9999px; }
+  </style>
+</head>
+<body class="m-0 p-0 overflow-hidden select-none">
+  <div class="relative min-h-[1024px] w-full overflow-hidden bg-panel-base" data-stitch-vh="min-h-[1024px]===min-h-screen">
+    <img src="https://lh3.googleusercontent.com/aida/ALJJyrBOrz6vOEemoYwK4iSAA3DY_wTV0Qp3zRf1hiBtl1AaHFBCqrHhp1QP-Z63mQZyLKNCCOm0MSBP4SRIjSeICXulodH8edk9a9HIxTdLn70ef1Pr_jJ5mDrAs7-O73gjCcAKeKmjHHdJ-L24vXDKlE62uyHDCVotIB04FtSPGVBogEoCL-oU7EKQDE3lRIdXZ4Lc8XEdFKr2KKKrSoeacGGM7BW78PtwmLUD_beAhKQWkAvXNrG4fn9wSn7gVQgY1g" alt="Bright daytime aerial view of Tiny Metropolis" class="absolute inset-0 w-full h-full object-cover pointer-events-none">
+
+    <!-- Colored zone overlays over cells next to roads with faint grid -->
+    <div class="absolute inset-0 pointer-events-none">
+      <svg class="w-full h-full" viewBox="0 0 1440 900" fill="none" aria-hidden="true">
+        <!-- Faint isometric grid -->
+        <g stroke="#FFFFFF" stroke-opacity="0.14" stroke-width="1">
+          <path d="M 320 420 L 620 260 M 360 442 L 660 282 M 400 464 L 700 304 M 440 486 L 740 326 M 480 508 L 780 348"></path>
+          <path d="M 320 420 L 520 530 M 380 388 L 580 498 M 440 356 L 640 466 M 500 324 L 700 434 M 560 292 L 760 402"></path>
+        </g>
+        <!-- Residential green zone cells -->
+        <polygon points="360,442 420,410 460,432 400,464" fill="#6DD16F" fill-opacity="0.42" stroke="#6DD16F" stroke-width="1.5"></polygon>
+        <polygon points="400,464 460,432 500,454 440,486" fill="#6DD16F" fill-opacity="0.42" stroke="#6DD16F" stroke-width="1.5"></polygon>
+        <polygon points="440,486 500,454 540,476 480,508" fill="#6DD16F" fill-opacity="0.42" stroke="#6DD16F" stroke-width="1.5"></polygon>
+        <!-- Commercial blue zone cells -->
+        <polygon points="500,324 560,292 600,314 540,346" fill="#5AA9F5" fill-opacity="0.42" stroke="#5AA9F5" stroke-width="1.5"></polygon>
+        <polygon points="540,346 600,314 640,336 580,368" fill="#5AA9F5" fill-opacity="0.42" stroke="#5AA9F5" stroke-width="1.5"></polygon>
+        <!-- Industrial yellow zone cells -->
+        <polygon points="780,348 840,316 880,338 820,370" fill="#F2C94C" fill-opacity="0.42" stroke="#F2C94C" stroke-width="1.5"></polygon>
+      </svg>
+    </div>
+
+    <!-- TOP LEFT: Demand Bars clearly showing R high, C medium, I low -->
+    <aside class="absolute top-hud-margin left-hud-margin z-20">
+      <div class="px-gutter-md py-gutter-sm rounded bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] flex items-end gap-gutter-md">
+        <div class="flex flex-col items-center gap-gutter-xs">
+          <div class="w-3.5 h-16 rounded-xs bg-panel-nested border border-white/[0.08] flex items-end p-0.5">
+            <div class="w-full h-[88%] rounded-xs bg-zone-r"></div>
+          </div>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-zone-r">R</span>
+          <span data-design-text-token="stat-sm" class="font-stat text-stat-sm text-text-body tabular-nums">88</span>
+        </div>
+        <div class="flex flex-col items-center gap-gutter-xs">
+          <div class="w-3.5 h-16 rounded-xs bg-panel-nested border border-white/[0.08] flex items-end p-0.5">
+            <div class="w-full h-[52%] rounded-xs bg-zone-c"></div>
+          </div>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-zone-c">C</span>
+          <span data-design-text-token="stat-sm" class="font-stat text-stat-sm text-text-body tabular-nums">52</span>
+        </div>
+        <div class="flex flex-col items-center gap-gutter-xs">
+          <div class="w-3.5 h-16 rounded-xs bg-panel-nested border border-white/[0.08] flex items-end p-0.5">
+            <div class="w-full h-[18%] rounded-xs bg-zone-i"></div>
+          </div>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-zone-i">I</span>
+          <span data-design-text-token="stat-sm" class="font-stat text-stat-sm text-text-body tabular-nums">18</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- TOP RIGHT: Stat Cluster -->
+    <header class="absolute top-hud-margin right-hud-margin z-20 flex items-center gap-gutter-sm">
+      <div class="h-10 px-gutter-md rounded bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] flex items-center gap-gutter-sm">
+        <span data-design-text-token="stat-lg" class="font-stat text-stat-lg text-text-title tabular-nums">$48,230</span>
+        <span data-design-text-token="stat-sm" class="font-stat text-stat-sm text-positive tabular-nums">+$1,240</span>
+      </div>
+      <div class="h-10 px-gutter-md rounded bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] flex items-center gap-gutter-sm">
+        <svg class="w-4 h-4 text-warning" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="9" r="3.5"></circle><path d="M9 3v1M9 14v1M3 9h1M14 9h1"></path><path d="M18.5 14.5a4 4 0 0 1-4.5 4.5 4 4 0 0 0 4.5-4.5z" class="text-text-body" stroke="currentColor"></path></svg>
+        <span data-design-text-token="label-md" class="font-label text-label-md text-text-body tabular-nums">14 Mar, Year 3</span>
+      </div>
+      <div class="h-10 px-gutter-xs rounded bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] flex items-center gap-gutter-xs">
+        <button type="button" aria-label="Pause" class="w-7 h-7 rounded-xs text-text-body hover:bg-white/10 inline-flex items-center justify-center"><svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="5" width="4" height="14" rx="1"></rect><rect x="14" y="5" width="4" height="14" rx="1"></rect></svg></button>
+        <button type="button" aria-label="Play" aria-pressed="true" class="w-7 h-7 rounded-xs bg-selection/20 border border-selection text-selection inline-flex items-center justify-center"><svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="7,5 19,12 7,19"></polygon></svg></button>
+        <button type="button" aria-label="Fast" class="w-7 h-7 rounded-xs text-text-body hover:bg-white/10 inline-flex items-center justify-center"><svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="4,6 12,12 4,18"></polygon><polygon points="12,6 20,12 12,18"></polygon></svg></button>
+        <button type="button" aria-label="Faster" class="w-7 h-7 rounded-xs text-text-body hover:bg-white/10 inline-flex items-center justify-center"><svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="3,6 9,12 3,18"></polygon><polygon points="9,6 15,12 9,18"></polygon><polygon points="15,6 21,12 15,18"></polygon></svg></button>
+      </div>
+      <div class="h-10 px-gutter-md rounded bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] flex items-center gap-gutter-xs">
+        <span data-design-text-token="stat-lg" class="font-stat text-stat-lg text-text-title tabular-nums">3,420</span>
+        <svg class="w-3.5 h-3.5 text-positive" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 19V5"></path><path d="M6 11l6-6 6 6"></path></svg>
+      </div>
+      <div class="h-10 px-gutter-md rounded bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] flex items-center gap-gutter-xs">
+        <svg class="w-4 h-4 text-positive" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"></circle><path d="M9 10h.01M15 10h.01"></path><path d="M8.5 14.5a4 4 0 0 0 7 0"></path></svg>
+        <span data-design-text-token="stat-lg" class="font-stat text-stat-lg text-text-title tabular-nums">78%</span>
+      </div>
+    </header>
+
+    <!-- ZONING TOOL DRAWER ABOVE TOOLBAR -->
+    <section aria-label="Zoning tool options" class="absolute bottom-28 left-1/2 -translate-x-1/2 z-20 w-[720px] rounded bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] overflow-hidden">
+      <header class="px-gutter-lg py-gutter-sm bg-panel-header border-b border-white/[0.08] flex items-center justify-between">
+        <h2 data-design-text-token="title-sm" class="font-title text-title-sm text-text-title">District zoning</h2>
+        <div class="flex items-center gap-gutter-md">
+          <!-- Brush / Rectangle toggle -->
+          <div class="p-0.5 rounded-sm bg-panel-nested border border-white/[0.08] flex items-center gap-0.5">
+            <button type="button" aria-pressed="true" class="px-gutter-sm py-gutter-xs rounded-xs bg-selection text-on-selection flex items-center gap-gutter-xs">
+              <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="5"></circle></svg>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm">Brush</span>
+            </button>
+            <button type="button" class="px-gutter-sm py-gutter-xs rounded-xs text-text-muted hover:text-text-title flex items-center gap-gutter-xs">
+              <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="6" width="16" height="12" rx="1"></rect></svg>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm">Rectangle</span>
+            </button>
+          </div>
+          <!-- Brush size slider -->
+          <div class="flex items-center gap-gutter-sm">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-body">Size</span>
+            <input type="range" min="1" max="5" value="3" aria-label="Brush size" class="w-24 accent-selection cursor-pointer">
+            <span data-design-text-token="stat-sm" class="font-stat text-stat-sm text-text-title tabular-nums">3x3</span>
+          </div>
+          <!-- Dezone button -->
+          <button data-component-id="button-destructive" data-component-type="button" data-component-variant="destructive" type="button" class="px-gutter-md py-gutter-xs rounded-sm bg-panel-nested text-negative border border-negative/40 font-label text-label-sm hover:bg-negative/15">
+            <span data-design-text-token="label-sm">Dezone</span>
+          </button>
+        </div>
+      </header>
+
+      <div class="p-gutter-md grid grid-cols-3 gap-gutter-md">
+        <!-- Residential -->
+        <div class="p-gutter-md rounded-sm bg-panel-nested border border-selection shadow-[0_0_12px_rgba(79,157,255,0.3)] flex flex-col gap-gutter-sm">
+          <div class="flex items-center gap-gutter-sm">
+            <span class="w-7 h-7 rounded-xs bg-zone-r text-on-zone-r font-stat text-stat-sm inline-flex items-center justify-center">R</span>
+            <span data-design-text-token="title-sm" class="font-title text-title-sm text-text-title">Residential</span>
+          </div>
+          <div class="grid grid-cols-2 gap-gutter-xs">
+            <button type="button" aria-pressed="true" class="py-gutter-xs rounded-xs bg-zone-r/20 border border-zone-r text-text-title font-label text-label-sm">Low</button>
+            <button type="button" class="py-gutter-xs rounded-xs bg-panel-base/70 border border-white/[0.08] text-text-body font-label text-label-sm hover:text-text-title">High</button>
+          </div>
+        </div>
+
+        <!-- Commercial -->
+        <div class="p-gutter-md rounded-sm bg-panel-nested border border-white/[0.08] flex flex-col gap-gutter-sm">
+          <div class="flex items-center gap-gutter-sm">
+            <span class="w-7 h-7 rounded-xs bg-zone-c text-on-zone-c font-stat text-stat-sm inline-flex items-center justify-center">C</span>
+            <span data-design-text-token="title-sm" class="font-title text-title-sm text-text-title">Commercial</span>
+          </div>
+          <div class="grid grid-cols-2 gap-gutter-xs">
+            <button type="button" class="py-gutter-xs rounded-xs bg-panel-base/70 border border-white/[0.08] text-text-body font-label text-label-sm hover:text-text-title">Low</button>
+            <button type="button" class="py-gutter-xs rounded-xs bg-panel-base/70 border border-white/[0.08] text-text-body font-label text-label-sm hover:text-text-title">High</button>
+          </div>
+        </div>
+
+        <!-- Industrial -->
+        <div class="p-gutter-md rounded-sm bg-panel-nested border border-white/[0.08] flex flex-col gap-gutter-sm">
+          <div class="flex items-center gap-gutter-sm">
+            <span class="w-7 h-7 rounded-xs bg-zone-i text-on-zone-i font-stat text-stat-sm inline-flex items-center justify-center">I</span>
+            <span data-design-text-token="title-sm" class="font-title text-title-sm text-text-title">Industrial</span>
+          </div>
+          <div class="grid grid-cols-2 gap-gutter-xs">
+            <button type="button" class="py-gutter-xs rounded-xs bg-panel-base/70 border border-white/[0.08] text-text-body font-label text-label-sm hover:text-text-title">Low</button>
+            <button type="button" class="py-gutter-xs rounded-xs bg-panel-base/70 border border-white/[0.08] text-text-body font-label text-label-sm hover:text-text-title">High</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- BOTTOM LEFT -->
+    <div class="absolute bottom-hud-margin left-hud-margin z-20 flex items-center gap-gutter-md">
+      <div class="flex flex-col items-center gap-gutter-xs">
+        <button type="button" aria-label="Info views" class="w-11 h-11 rounded-full bg-panel-base/90 border border-white/[0.08] text-text-title inline-flex items-center justify-center shadow-[0_8px_24px_rgba(10,16,26,0.42)]"><svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l8 4.5-8 4.5-8-4.5L12 3z"></path><path d="M4 12l8 4.5 8-4.5"></path><path d="M4 16.5L12 21l8-4.5"></path></svg></button>
+        <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-title bg-panel-base/90 px-gutter-sm py-0.5 rounded-xs border border-white/[0.08]">Info views</span>
+      </div>
+      <div class="flex flex-col items-center gap-gutter-xs">
+        <button type="button" aria-label="Economy" class="w-11 h-11 rounded-full bg-panel-base/90 border border-white/[0.08] text-text-title inline-flex items-center justify-center shadow-[0_8px_24px_rgba(10,16,26,0.42)]"><svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19h16"></path><path d="M6 15v-4M12 15V7M18 15v-6"></path></svg></button>
+        <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-title bg-panel-base/90 px-gutter-sm py-0.5 rounded-xs border border-white/[0.08]">Economy</span>
+      </div>
+    </div>
+
+    <!-- BOTTOM CENTER: Main Toolbar (Zones selected) -->
+    <nav aria-label="Build categories" class="absolute bottom-hud-margin left-1/2 -translate-x-1/2 z-20">
+      <div class="p-gutter-sm rounded bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] flex items-center gap-gutter-xs">
+        <button type="button" aria-pressed="true" class="w-16 py-gutter-xs rounded-sm bg-selection/20 border border-selection shadow-[0_0_12px_rgba(79,157,255,0.35)] flex flex-col items-center gap-gutter-xs">
+          <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="5" height="16" rx="1" class="text-zone-r" stroke="currentColor"></rect><rect x="10" y="8" width="5" height="12" rx="1" class="text-zone-c" stroke="currentColor"></rect><rect x="17" y="11" width="4" height="9" rx="1" class="text-zone-i" stroke="currentColor"></rect></svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-title">Zones</span>
+        </button>
+        <button type="button" class="w-16 py-gutter-xs rounded-sm border border-transparent hover:bg-white/[0.06] flex flex-col items-center gap-gutter-xs">
+          <svg class="w-6 h-6 text-text-title" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 20L9 4M19 20L15 4"></path><path d="M12 6v3M12 12v3M12 18v2" class="text-cat-roads" stroke="currentColor"></path></svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-body">Roads</span>
+        </button>
+        <button type="button" class="w-16 py-gutter-xs rounded-sm border border-transparent hover:bg-white/[0.06] flex flex-col items-center gap-gutter-xs">
+          <svg class="w-6 h-6 text-text-title" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"></path><circle cx="18" cy="5" r="2" class="text-cat-electricity" fill="currentColor" stroke="none"></circle></svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-body">Electricity</span>
+        </button>
+        <button type="button" class="w-16 py-gutter-xs rounded-sm border border-transparent hover:bg-white/[0.06] flex flex-col items-center gap-gutter-xs">
+          <svg class="w-6 h-6 text-text-title" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3C12 3 6 10 6 14.5a6 6 0 0 0 12 0C18 10 12 3 12 3z"></path><path d="M9.5 15.5a2.5 2.5 0 0 0 2.5 2.5" class="text-cat-water" stroke="currentColor"></path></svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-body">Water</span>
+        </button>
+        <button type="button" class="w-16 py-gutter-xs rounded-sm border border-transparent hover:bg-white/[0.06] flex flex-col items-center gap-gutter-xs">
+          <svg class="w-6 h-6 text-text-title" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h16"></path><path d="M9 7V4h6v3" class="text-cat-garbage" stroke="currentColor"></path><path d="M6 7l1 13h10l1-13"></path></svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-body">Garbage</span>
+        </button>
+        <button type="button" class="w-16 py-gutter-xs rounded-sm border border-transparent hover:bg-white/[0.06] flex flex-col items-center gap-gutter-xs">
+          <svg class="w-6 h-6 text-text-title" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="3"></rect><path d="M12 8v8M8 12h8" class="text-cat-healthcare" stroke="currentColor"></path></svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-body">Healthcare</span>
+        </button>
+        <button type="button" class="w-16 py-gutter-xs rounded-sm border border-transparent hover:bg-white/[0.06] flex flex-col items-center gap-gutter-xs">
+          <svg class="w-6 h-6 text-text-title" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3c2 3.5 5 5.5 5 10a5 5 0 0 1-10 0c0-2.5 1-4.5 2.5-6.5"></path><path d="M12 13a2.5 2.5 0 0 1 2.5 2.5c0 1.5-1 2.5-2.5 2.5s-2.5-1-2.5-2.5" class="text-cat-fire" stroke="currentColor"></path></svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-body">Fire</span>
+        </button>
+        <button type="button" class="w-16 py-gutter-xs rounded-sm border border-transparent hover:bg-white/[0.06] flex flex-col items-center gap-gutter-xs">
+          <svg class="w-6 h-6 text-text-title" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6l7-3z"></path><circle cx="12" cy="11" r="2" class="text-cat-police" stroke="currentColor"></circle></svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-body">Police</span>
+        </button>
+        <button type="button" class="w-16 py-gutter-xs rounded-sm border border-transparent hover:bg-white/[0.06] flex flex-col items-center gap-gutter-xs">
+          <svg class="w-6 h-6 text-text-title" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 10l9-5 9 5-9 5-9-5z"></path><path d="M7 12.5v4.5c0 1.5 2.2 2.5 5 2.5s5-1 5-2.5v-4.5" class="text-cat-education" stroke="currentColor"></path></svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-body">Education</span>
+        </button>
+        <button type="button" class="w-16 py-gutter-xs rounded-sm border border-transparent hover:bg-white/[0.06] flex flex-col items-center gap-gutter-xs">
+          <svg class="w-6 h-6 text-text-title" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 4l-5 8h10l-5-8z" class="text-cat-parks" stroke="currentColor"></path><path d="M12 12v8M9 20h6"></path></svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-body">Parks</span>
+        </button>
+        <button type="button" class="w-16 py-gutter-xs rounded-sm border border-transparent hover:bg-white/[0.06] flex flex-col items-center gap-gutter-xs">
+          <svg class="w-6 h-6 text-text-title" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l2.5 5.5L20 9.5l-4 4 1 5.5-5-2.8-5 2.8 1-5.5-4-4 5.5-1L12 3z" class="text-cat-landmarks" stroke="currentColor"></path></svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-body">Landmarks</span>
+        </button>
+      </div>
+    </nav>
+
+    <!-- BOTTOM RIGHT -->
+    <div class="absolute bottom-hud-margin right-hud-margin z-20 flex items-end gap-gutter-md">
+      <div class="flex items-center gap-gutter-sm">
+        <button type="button" aria-label="Undo" class="w-10 h-10 rounded-full bg-panel-base/90 border border-white/[0.08] text-text-title shadow-[0_8px_24px_rgba(10,16,26,0.42)] inline-flex items-center justify-center"><svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 14L4 9l5-5"></path><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"></path></svg></button>
+        <button type="button" aria-label="Redo" class="w-10 h-10 rounded-full bg-panel-base/90 border border-white/[0.08] text-text-title shadow-[0_8px_24px_rgba(10,16,26,0.42)] inline-flex items-center justify-center"><svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 14l5-5-5-5"></path><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"></path></svg></button>
+        <button type="button" aria-label="Bulldoze" class="w-10 h-10 rounded-full bg-panel-base/90 border border-negative/40 text-negative shadow-[0_8px_24px_rgba(10,16,26,0.42)] inline-flex items-center justify-center"><svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 16h12l3-6H8l-5 6z"></path><circle cx="7" cy="19" r="2"></circle><circle cx="14" cy="19" r="2"></circle><path d="M18 17h3v-4"></path></svg></button>
+      </div>
+      <div class="relative w-28 h-24 rounded bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] overflow-hidden p-1.5">
+        <div class="w-full h-full rounded-xs bg-panel-nested relative overflow-hidden">
+          <svg class="w-full h-full" viewBox="0 0 100 80" fill="none"><path d="M0 55 Q 35 45, 60 60 T 100 50 L 100 66 Q 60 76, 35 61 T 0 70 Z" fill="#3B79B8" fill-opacity="0.6"></path><rect x="18" y="16" width="22" height="16" rx="2" fill="#6DD16F" fill-opacity="0.55"></rect><rect x="44" y="18" width="18" height="14" rx="2" fill="#5AA9F5" fill-opacity="0.55"></rect><rect x="66" y="14" width="18" height="18" rx="2" fill="#F2C94C" fill-opacity="0.55"></rect></svg>
+          <div class="absolute top-1 right-1 w-5 h-5 rounded-full bg-panel-base/90 border border-white/10 flex items-center justify-center"><span data-design-text-token="label-sm" class="font-label text-label-sm text-selection">N</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+
+</body></html>
+
+<!-- Info view -->
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Tiny Metropolis — Info view</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'panel-base': '#1E2733',
+        'on-panel-base': '#FFFFFF',
+        'panel-header': '#273241',
+        'on-panel-header': '#FFFFFF',
+        'panel-nested': '#2A3647',
+        'on-panel-nested': '#C9D4E3',
+        'panel-border': '#344254',
+        'selection': '#4F9DFF',
+        'on-selection': '#001C3B',
+        'selection-tint': '#1D3B5E',
+        'on-selection-tint': '#D5E3FF',
+        'text-title': '#FFFFFF',
+        'text-body': '#C9D4E3',
+        'text-muted': '#90A0B4',
+        'positive': '#5CCB7B',
+        'on-positive': '#00210B',
+        'warning': '#F5B83D',
+        'on-warning': '#271900',
+        'negative': '#F47A6E',
+        'on-negative': '#410002',
+        'zone-r': '#6DD16F',
+        'on-zone-r': '#002204',
+        'zone-c': '#5AA9F5',
+        'on-zone-c': '#001D35',
+        'zone-i': '#F2C94C',
+        'on-zone-i': '#241A00',
+        'cat-roads': '#9AA5B4',
+        'cat-electricity': '#F2C94C',
+        'cat-water': '#4F9DFF',
+        'cat-garbage': '#5CCB7B',
+        'cat-healthcare': '#F26885',
+        'cat-fire': '#F5823D',
+        'cat-police': '#5AA9F5',
+        'cat-education': '#A97DF5',
+        'cat-parks': '#6DD16F',
+        'cat-landmarks': '#E8C547',
+      },
+      borderRadius: {
+        'xs': '4px',
+        'sm': '6px',
+        'DEFAULT': '8px',
+        'md': '10px',
+        'lg': '12px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'hud-margin': '16px',
+      },
+      fontFamily: {
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'stat': ['"Inter"', 'sans-serif'],
+      },
+      fontSize: {
+        'headline-lg': ['18px', { lineHeight: '24px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'headline-md': ['15px', { lineHeight: '20px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'title-sm': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '14px', letterSpacing: '0px', fontWeight: '500' }],
+        'stat-lg': ['16px', { lineHeight: '20px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'stat-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '600' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'panel-enter': '180ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'panel-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'panel-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <style>
+    body { font-family: 'Inter', sans-serif; background-color: #141B24; color: #FFFFFF; }
+    ::-webkit-scrollbar { width: 4px; height: 4px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #344254; border-radius: 9999px; }
+  </style>
+</head>
+<body class="m-0 p-0 overflow-hidden select-none">
+  <div class="relative min-h-[1024px] w-full overflow-hidden bg-panel-base" data-stitch-vh="min-h-[1024px]===min-h-screen">
+    <!-- Desaturated city backdrop under power overlay -->
+    <img src="https://lh3.googleusercontent.com/aida/ALJJyrBOrz6vOEemoYwK4iSAA3DY_wTV0Qp3zRf1hiBtl1AaHFBCqrHhp1QP-Z63mQZyLKNCCOm0MSBP4SRIjSeICXulodH8edk9a9HIxTdLn70ef1Pr_jJ5mDrAs7-O73gjCcAKeKmjHHdJ-L24vXDKlE62uyHDCVotIB04FtSPGVBogEoCL-oU7EKQDE3lRIdXZ4Lc8XEdFKr2KKKrSoeacGGM7BW78PtwmLUD_beAhKQWkAvXNrG4fn9wSn7gVQgY1g" alt="Bright daytime aerial view of Tiny Metropolis with power overlay" class="absolute inset-0 w-full h-full object-cover pointer-events-none brightness-75 saturate-50">
+
+    <!-- Power Overlay: green = supplied, coral = no supply -->
+    <div class="absolute inset-0 pointer-events-none">
+      <svg class="w-full h-full" viewBox="0 0 1440 900" fill="none" aria-hidden="true">
+        <!-- Supplied districts (green) -->
+        <polygon points="300,450 560,310 820,450 560,590" fill="#5CCB7B" fill-opacity="0.34" stroke="#5CCB7B" stroke-width="2"></polygon>
+        <polygon points="440,290 660,180 860,290 640,400" fill="#5CCB7B" fill-opacity="0.34" stroke="#5CCB7B" stroke-width="2"></polygon>
+        <!-- Unsupplied east end buildings (coral) -->
+        <polygon points="880,380 1040,295 1180,375 1020,460" fill="#F2685B" fill-opacity="0.42" stroke="#F2685B" stroke-width="2"></polygon>
+        <polygon points="940,500 1080,425 1190,485 1050,560" fill="#F2685B" fill-opacity="0.42" stroke="#F2685B" stroke-width="2"></polygon>
+        <!-- Transmission grid lines -->
+        <path d="M 460 440 L 640 340 L 760 410" stroke="#F2C94C" stroke-width="2.5" stroke-dasharray="6 4"></path>
+      </svg>
+    </div>
+
+    <!-- LEFT VERTICAL MENU: Info view overlays -->
+    <aside aria-label="Info view overlays" class="absolute top-hud-margin left-hud-margin z-20 w-52 rounded bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] overflow-hidden">
+      <header class="px-gutter-md py-gutter-sm bg-panel-header border-b border-white/[0.08] flex items-center justify-between">
+        <h2 data-design-text-token="title-sm" class="font-title text-title-sm text-text-title">Info views</h2>
+      </header>
+      <nav class="p-gutter-sm flex flex-col gap-gutter-xs">
+        <button type="button" aria-pressed="true" class="w-full px-gutter-md py-gutter-sm rounded-sm bg-selection/20 border border-selection text-text-title shadow-[0_0_10px_rgba(79,157,255,0.3)] flex items-center gap-gutter-sm text-left">
+          <svg class="w-4 h-4 text-cat-electricity flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"></path></svg>
+          <span data-design-text-token="label-md" class="font-label text-label-md">Power</span>
+        </button>
+        <button type="button" class="w-full px-gutter-md py-gutter-sm rounded-sm border border-transparent hover:bg-white/[0.06] text-text-body flex items-center gap-gutter-sm text-left">
+          <svg class="w-4 h-4 text-cat-water flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3C12 3 6 10 6 14.5a6 6 0 0 0 12 0C18 10 12 3 12 3z"></path></svg>
+          <span data-design-text-token="label-md" class="font-label text-label-md">Water</span>
+        </button>
+        <button type="button" class="w-full px-gutter-md py-gutter-sm rounded-sm border border-transparent hover:bg-white/[0.06] text-text-body flex items-center gap-gutter-sm text-left">
+          <svg class="w-4 h-4 text-warning flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 17h16M6 13c0-3 2.5-5 6-5s6 2 6 5"></path></svg>
+          <span data-design-text-token="label-md" class="font-label text-label-md">Pollution</span>
+        </button>
+        <button type="button" class="w-full px-gutter-md py-gutter-sm rounded-sm border border-transparent hover:bg-white/[0.06] text-text-body flex items-center gap-gutter-sm text-left">
+          <svg class="w-4 h-4 text-cat-fire flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 5L6 9H3v6h3l5 4V5z"></path><path d="M15.5 8.5a5 5 0 0 1 0 7"></path></svg>
+          <span data-design-text-token="label-md" class="font-label text-label-md">Noise</span>
+        </button>
+        <button type="button" class="w-full px-gutter-md py-gutter-sm rounded-sm border border-transparent hover:bg-white/[0.06] text-text-body flex items-center gap-gutter-sm text-left">
+          <svg class="w-4 h-4 text-cat-roads flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 20L9 4M19 20L15 4"></path></svg>
+          <span data-design-text-token="label-md" class="font-label text-label-md">Traffic</span>
+        </button>
+        <button type="button" class="w-full px-gutter-md py-gutter-sm rounded-sm border border-transparent hover:bg-white/[0.06] text-text-body flex items-center gap-gutter-sm text-left">
+          <svg class="w-4 h-4 text-cat-landmarks flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v18M16 7H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H8"></path></svg>
+          <span data-design-text-token="label-md" class="font-label text-label-md">Land value</span>
+        </button>
+        <button type="button" class="w-full px-gutter-md py-gutter-sm rounded-sm border border-transparent hover:bg-white/[0.06] text-text-body flex items-center gap-gutter-sm text-left">
+          <svg class="w-4 h-4 text-positive flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"></circle><path d="M8.5 14.5a4 4 0 0 0 7 0"></path></svg>
+          <span data-design-text-token="label-md" class="font-label text-label-md">Happiness</span>
+        </button>
+        <button type="button" class="w-full px-gutter-md py-gutter-sm rounded-sm border border-transparent hover:bg-white/[0.06] text-text-body flex items-center gap-gutter-sm text-left">
+          <svg class="w-4 h-4 text-cat-healthcare flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 7v10M7 12h10"></path></svg>
+          <span data-design-text-token="label-md" class="font-label text-label-md">Health</span>
+        </button>
+        <button type="button" class="w-full px-gutter-md py-gutter-sm rounded-sm border border-transparent hover:bg-white/[0.06] text-text-body flex items-center gap-gutter-sm text-left">
+          <svg class="w-4 h-4 text-cat-education flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 10l9-5 9 5-9 5-9-5z"></path></svg>
+          <span data-design-text-token="label-md" class="font-label text-label-md">Education</span>
+        </button>
+      </nav>
+    </aside>
+
+    <!-- TOP RIGHT: Stat Cluster + Legend Card -->
+    <div class="absolute top-hud-margin right-hud-margin z-20 flex flex-col items-end gap-gutter-sm">
+      <header class="flex items-center gap-gutter-sm">
+        <div class="h-10 px-gutter-md rounded bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] flex items-center gap-gutter-sm">
+          <span data-design-text-token="stat-lg" class="font-stat text-stat-lg text-text-title tabular-nums">$48,230</span>
+          <span data-design-text-token="stat-sm" class="font-stat text-stat-sm text-positive tabular-nums">+$1,240</span>
+        </div>
+        <div class="h-10 px-gutter-md rounded bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] flex items-center gap-gutter-sm">
+          <span data-design-text-token="label-md" class="font-label text-label-md text-text-body tabular-nums">14 Mar, Year 3</span>
+        </div>
+        <div class="h-10 px-gutter-md rounded bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] flex items-center gap-gutter-xs">
+          <span data-design-text-token="stat-lg" class="font-stat text-stat-lg text-text-title tabular-nums">3,420</span>
+        </div>
+        <div class="h-10 px-gutter-md rounded bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] flex items-center gap-gutter-xs">
+          <span data-design-text-token="stat-lg" class="font-stat text-stat-lg text-text-title tabular-nums">78%</span>
+        </div>
+      </header>
+
+      <!-- Legend Card -->
+      <article class="w-72 rounded bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] overflow-hidden">
+        <header class="px-gutter-md py-gutter-sm bg-panel-header border-b border-white/[0.08] flex items-center justify-between">
+          <h3 data-design-text-token="title-sm" class="font-title text-title-sm text-text-title">Power grid legend</h3>
+          <span data-design-text-token="stat-sm" class="font-stat text-stat-sm text-positive tabular-nums">42 / 50 MW</span>
+        </header>
+        <div class="p-gutter-md flex flex-col gap-gutter-sm">
+          <div class="flex flex-col gap-gutter-xs">
+            <div class="h-2.5 w-full rounded-full bg-gradient-to-r from-negative via-warning to-positive"></div>
+            <div class="flex justify-between">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-negative">No supply</span>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-positive">Supplied</span>
+            </div>
+          </div>
+          <div class="p-gutter-sm rounded-sm bg-panel-nested border border-negative/40 flex items-center gap-gutter-sm">
+            <svg class="w-4 h-4 text-negative flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"></path></svg>
+            <span data-design-text-token="body-sm" class="font-body text-body-sm text-text-title tabular-nums">12 buildings have no power.</span>
+          </div>
+        </div>
+      </article>
+    </div>
+
+    <!-- EXIT INFO VIEW BUTTON (Top Center) -->
+    <div class="absolute top-hud-margin left-1/2 -translate-x-1/2 z-20">
+      <button data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" type="button" class="inline-flex items-center gap-gutter-sm px-gutter-lg py-gutter-sm rounded-full bg-panel-base/95 border border-selection/70 text-text-title shadow-[0_8px_24px_rgba(10,16,26,0.5)] hover:bg-panel-header">
+        <svg class="w-4 h-4 text-selection" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"></path></svg>
+        <span data-design-text-token="label-md" class="font-label text-label-md">Exit info view</span>
+      </button>
+    </div>
+
+    <!-- BOTTOM LEFT -->
+    <div class="absolute bottom-hud-margin left-hud-margin z-20 flex items-center gap-gutter-md">
+      <div class="flex flex-col items-center gap-gutter-xs">
+        <button type="button" aria-label="Info views" aria-pressed="true" class="w-11 h-11 rounded-full bg-selection/20 border border-selection text-selection shadow-[0_0_12px_rgba(79,157,255,0.35)] inline-flex items-center justify-center"><svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l8 4.5-8 4.5-8-4.5L12 3z"></path><path d="M4 12l8 4.5 8-4.5"></path><path d="M4 16.5L12 21l8-4.5"></path></svg></button>
+        <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-title bg-panel-base/90 px-gutter-sm py-0.5 rounded-xs border border-selection/60">Info views</span>
+      </div>
+      <div class="flex flex-col items-center gap-gutter-xs">
+        <button type="button" aria-label="Economy" class="w-11 h-11 rounded-full bg-panel-base/90 border border-white/[0.08] text-text-title inline-flex items-center justify-center shadow-[0_8px_24px_rgba(10,16,26,0.42)]"><svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19h16"></path><path d="M6 15v-4M12 15V7M18 15v-6"></path></svg></button>
+        <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-title bg-panel-base/90 px-gutter-sm py-0.5 rounded-xs border border-white/[0.08]">Economy</span>
+      </div>
+    </div>
+
+    <!-- BOTTOM RIGHT -->
+    <div class="absolute bottom-hud-margin right-hud-margin z-20 flex items-end gap-gutter-md">
+      <div class="relative w-28 h-24 rounded bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] overflow-hidden p-1.5">
+        <div class="w-full h-full rounded-xs bg-panel-nested relative overflow-hidden">
+          <svg class="w-full h-full" viewBox="0 0 100 80" fill="none"><rect x="18" y="16" width="42" height="32" rx="2" fill="#5CCB7B" fill-opacity="0.55"></rect><rect x="64" y="16" width="20" height="28" rx="2" fill="#F2685B" fill-opacity="0.6"></rect></svg>
+          <div class="absolute top-1 right-1 w-5 h-5 rounded-full bg-panel-base/90 border border-white/10 flex items-center justify-center"><span data-design-text-token="label-sm" class="font-label text-label-sm text-selection">N</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+
+</body></html>
+
+<!-- Gameplay, desktop -->
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Tiny Metropolis — Gameplay, desktop</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'panel-base': '#1E2733',
+        'on-panel-base': '#FFFFFF',
+        'panel-header': '#273241',
+        'on-panel-header': '#FFFFFF',
+        'panel-nested': '#2A3647',
+        'on-panel-nested': '#C9D4E3',
+        'panel-border': '#344254',
+        'selection': '#4F9DFF',
+        'on-selection': '#001C3B',
+        'selection-tint': '#1D3B5E',
+        'on-selection-tint': '#D5E3FF',
+        'text-title': '#FFFFFF',
+        'text-body': '#C9D4E3',
+        'text-muted': '#90A0B4',
+        'positive': '#5CCB7B',
+        'on-positive': '#00210B',
+        'warning': '#F5B83D',
+        'on-warning': '#271900',
+        'negative': '#F47A6E',
+        'on-negative': '#410002',
+        'zone-r': '#6DD16F',
+        'on-zone-r': '#002204',
+        'zone-c': '#5AA9F5',
+        'on-zone-c': '#001D35',
+        'zone-i': '#F2C94C',
+        'on-zone-i': '#241A00',
+        'cat-roads': '#9AA5B4',
+        'cat-electricity': '#F2C94C',
+        'cat-water': '#4F9DFF',
+        'cat-garbage': '#5CCB7B',
+        'cat-healthcare': '#F26885',
+        'cat-fire': '#F5823D',
+        'cat-police': '#5AA9F5',
+        'cat-education': '#A97DF5',
+        'cat-parks': '#6DD16F',
+        'cat-landmarks': '#E8C547',
+      },
+      borderRadius: {
+        'xs': '4px',
+        'sm': '6px',
+        'DEFAULT': '8px',
+        'md': '10px',
+        'lg': '12px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'hud-margin': '16px',
+      },
+      fontFamily: {
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'stat': ['"Inter"', 'sans-serif'],
+      },
+      fontSize: {
+        'headline-lg': ['18px', { lineHeight: '24px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'headline-md': ['15px', { lineHeight: '20px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'title-sm': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '14px', letterSpacing: '0px', fontWeight: '500' }],
+        'stat-lg': ['16px', { lineHeight: '20px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'stat-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '600' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'panel-enter': '180ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'panel-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'panel-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <style>
+    body { font-family: 'Inter', sans-serif; background-color: #141B24; color: #FFFFFF; }
+    ::-webkit-scrollbar { width: 4px; height: 4px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #344254; border-radius: 9999px; }
+  </style>
+</head>
+<body class="m-0 p-0 overflow-hidden select-none">
+  <div class="relative min-h-[1024px] w-full overflow-hidden bg-panel-base" data-stitch-vh="min-h-[1024px]===min-h-screen">
+    <!-- Illustrated aerial low-poly city backdrop -->
+    <img src="https://lh3.googleusercontent.com/aida/ALJJyrBOrz6vOEemoYwK4iSAA3DY_wTV0Qp3zRf1hiBtl1AaHFBCqrHhp1QP-Z63mQZyLKNCCOm0MSBP4SRIjSeICXulodH8edk9a9HIxTdLn70ef1Pr_jJ5mDrAs7-O73gjCcAKeKmjHHdJ-L24vXDKlE62uyHDCVotIB04FtSPGVBogEoCL-oU7EKQDE3lRIdXZ4Lc8XEdFKr2KKKrSoeacGGM7BW78PtwmLUD_beAhKQWkAvXNrG4fn9wSn7gVQgY1g" alt="Bright daytime aerial view of Tiny Metropolis" class="absolute inset-0 w-full h-full object-cover pointer-events-none">
+
+    <!-- Map overlays: floating status bubbles, blue cell highlight, and road preview -->
+    <div class="absolute inset-0 pointer-events-none">
+      <!-- Floating status bubble: No power -->
+      <div class="absolute top-[36%] left-[63%] flex flex-col items-center">
+        <div class="px-gutter-sm py-gutter-xs rounded-full bg-panel-base/90 border border-warning/70 shadow-[0_8px_20px_rgba(10,16,26,0.45)] flex items-center gap-gutter-xs">
+          <svg class="w-3.5 h-3.5 text-warning" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"></path>
+          </svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-title">No power</span>
+        </div>
+        <div class="w-0.5 h-3 bg-warning/70"></div>
+        <div class="w-2 h-2 rounded-full bg-warning"></div>
+      </div>
+
+      <!-- Floating status bubble: No water -->
+      <div class="absolute top-[48%] left-[71%] flex flex-col items-center">
+        <div class="px-gutter-sm py-gutter-xs rounded-full bg-panel-base/90 border border-selection/70 shadow-[0_8px_20px_rgba(10,16,26,0.45)] flex items-center gap-gutter-xs">
+          <svg class="w-3.5 h-3.5 text-selection" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 2.5C12 2.5 6 9.5 6 14a6 6 0 0 0 12 0c0-4.5-6-11.5-6-11.5z"></path>
+          </svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-title">No water</span>
+        </div>
+        <div class="w-0.5 h-3 bg-selection/70"></div>
+        <div class="w-2 h-2 rounded-full bg-selection"></div>
+      </div>
+
+      <!-- Road preview + blue cell highlight under cursor -->
+      <svg class="absolute inset-0 w-full h-full" viewBox="0 0 1440 900" fill="none" aria-hidden="true">
+        <!-- Faint isometric road preview line -->
+        <path d="M 430 560 L 670 432" stroke="#4F9DFF" stroke-width="18" stroke-opacity="0.32" stroke-linecap="round"></path>
+        <path d="M 430 560 L 670 432" stroke="#4F9DFF" stroke-width="2" stroke-dasharray="6 6"></path>
+        <!-- Highlighted cell under cursor -->
+        <polygon points="670,418 696,432 670,446 644,432" fill="#4F9DFF" fill-opacity="0.35" stroke="#4F9DFF" stroke-width="2"></polygon>
+      </svg>
+
+      <!-- Road preview measurement tooltip -->
+      <div data-component-id="tooltip-standard" data-component-type="tooltip" data-component-variant="standard" class="absolute top-[41%] left-[48%] px-gutter-md py-gutter-xs rounded-sm bg-panel-base/95 border border-selection/70 shadow-[0_8px_24px_rgba(10,16,26,0.5)]">
+        <span data-design-text-token="stat-sm" class="font-stat text-stat-sm text-text-title tabular-nums">Length 12 cells, $120</span>
+      </div>
+    </div>
+
+    <!-- TOP LEFT: R C I Vertical Demand Bars -->
+    <aside class="absolute top-hud-margin left-hud-margin z-20">
+      <div class="px-gutter-md py-gutter-sm rounded bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] flex items-end gap-gutter-md">
+        <!-- R Bar -->
+        <div class="flex flex-col items-center gap-gutter-xs">
+          <div class="w-3.5 h-16 rounded-xs bg-panel-nested border border-white/[0.08] flex items-end p-0.5">
+            <div class="w-full h-[76%] rounded-xs bg-zone-r"></div>
+          </div>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-zone-r">R</span>
+          <span data-design-text-token="stat-sm" class="font-stat text-stat-sm text-text-body tabular-nums">76</span>
+        </div>
+        <!-- C Bar -->
+        <div class="flex flex-col items-center gap-gutter-xs">
+          <div class="w-3.5 h-16 rounded-xs bg-panel-nested border border-white/[0.08] flex items-end p-0.5">
+            <div class="w-full h-[54%] rounded-xs bg-zone-c"></div>
+          </div>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-zone-c">C</span>
+          <span data-design-text-token="stat-sm" class="font-stat text-stat-sm text-text-body tabular-nums">54</span>
+        </div>
+        <!-- I Bar -->
+        <div class="flex flex-col items-center gap-gutter-xs">
+          <div class="w-3.5 h-16 rounded-xs bg-panel-nested border border-white/[0.08] flex items-end p-0.5">
+            <div class="w-full h-[38%] rounded-xs bg-zone-i"></div>
+          </div>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-zone-i">I</span>
+          <span data-design-text-token="stat-sm" class="font-stat text-stat-sm text-text-body tabular-nums">38</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- TOP RIGHT CLUSTER + TOWN TALK FEED -->
+    <div class="absolute top-hud-margin right-hud-margin z-20 flex flex-col items-end gap-gutter-sm">
+      <!-- One row of compact stat panels -->
+      <header class="flex items-center gap-gutter-sm">
+        <!-- Treasury -->
+        <div class="h-10 px-gutter-md rounded bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] flex items-center gap-gutter-sm">
+          <span data-design-text-token="stat-lg" class="font-stat text-stat-lg text-text-title tabular-nums">$48,230</span>
+          <span data-design-text-token="stat-sm" class="font-stat text-stat-sm text-positive tabular-nums">+$1,240</span>
+        </div>
+
+        <!-- Date + Day/Night icon -->
+        <div class="h-10 px-gutter-md rounded bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] flex items-center gap-gutter-sm">
+          <svg class="w-4 h-4 text-warning" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="9" cy="9" r="3.5"></circle>
+            <path d="M9 3v1M9 14v1M3 9h1M14 9h1"></path>
+            <path d="M18.5 14.5a4 4 0 0 1-4.5 4.5 4 4 0 0 0 4.5-4.5z" class="text-text-body" stroke="currentColor"></path>
+          </svg>
+          <span data-design-text-token="label-md" class="font-label text-label-md text-text-body tabular-nums">14 Mar, Year 3</span>
+        </div>
+
+        <!-- Speed Control -->
+        <div class="h-10 px-gutter-xs rounded bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] flex items-center gap-gutter-xs">
+          <button type="button" aria-label="Pause" class="w-7 h-7 rounded-xs text-text-body hover:bg-white/10 inline-flex items-center justify-center">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="6" y="5" width="4" height="14" rx="1"></rect>
+              <rect x="14" y="5" width="4" height="14" rx="1"></rect>
+            </svg>
+          </button>
+          <button type="button" aria-label="Play" aria-pressed="true" class="w-7 h-7 rounded-xs bg-selection/20 border border-selection text-selection shadow-[0_0_8px_rgba(79,157,255,0.35)] inline-flex items-center justify-center">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polygon points="7,5 19,12 7,19"></polygon>
+            </svg>
+          </button>
+          <button type="button" aria-label="Fast" class="w-7 h-7 rounded-xs text-text-body hover:bg-white/10 inline-flex items-center justify-center">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polygon points="4,6 12,12 4,18"></polygon>
+              <polygon points="12,6 20,12 12,18"></polygon>
+            </svg>
+          </button>
+          <button type="button" aria-label="Faster" class="w-7 h-7 rounded-xs text-text-body hover:bg-white/10 inline-flex items-center justify-center">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polygon points="3,6 9,12 3,18"></polygon>
+              <polygon points="9,6 15,12 9,18"></polygon>
+              <polygon points="15,6 21,12 15,18"></polygon>
+            </svg>
+          </button>
+        </div>
+
+        <!-- Population -->
+        <div class="h-10 px-gutter-md rounded bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] flex items-center gap-gutter-xs">
+          <svg class="w-4 h-4 text-text-body" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="9" cy="8" r="3"></circle>
+            <path d="M3 19c0-3 2.5-5 6-5s6 2 6 5"></path>
+            <path d="M16 11a2.5 2.5 0 1 0 0-5"></path>
+            <path d="M21 19c0-2.2-1.5-3.8-3.5-4.4"></path>
+          </svg>
+          <span data-design-text-token="stat-lg" class="font-stat text-stat-lg text-text-title tabular-nums">3,420</span>
+          <svg class="w-3.5 h-3.5 text-positive" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 19V5"></path>
+            <path d="M6 11l6-6 6 6"></path>
+          </svg>
+        </div>
+
+        <!-- Happiness -->
+        <div class="h-10 px-gutter-md rounded bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] flex items-center gap-gutter-xs">
+          <svg class="w-4 h-4 text-positive" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9"></circle>
+            <path d="M9 10h.01M15 10h.01"></path>
+            <path d="M8.5 14.5a4 4 0 0 0 7 0"></path>
+          </svg>
+          <span data-design-text-token="stat-lg" class="font-stat text-stat-lg text-text-title tabular-nums">78%</span>
+        </div>
+      </header>
+
+      <!-- Town talk feed card -->
+      <article data-component-id="card-elevated" data-component-type="card" data-component-variant="elevated" class="w-80 rounded bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] overflow-hidden">
+        <header class="px-gutter-md py-gutter-sm bg-panel-header border-b border-white/[0.08] flex items-center justify-between">
+          <div class="flex items-center gap-gutter-sm">
+            <svg class="w-4 h-4 text-selection" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9l-5 3V6z"></path>
+              <path d="M8 9h8M8 12h5"></path>
+            </svg>
+            <h3 data-design-text-token="title-sm" class="font-title text-title-sm text-text-title">Town talk</h3>
+          </div>
+          <button type="button" aria-label="Collapse Town talk" class="w-6 h-6 rounded-xs text-text-muted hover:text-text-title hover:bg-white/10 inline-flex items-center justify-center">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M18 15l-6-6-6 6"></path>
+            </svg>
+          </button>
+        </header>
+        <div class="p-gutter-sm flex flex-col gap-gutter-xs max-h-48 overflow-y-auto">
+          <div class="p-gutter-sm rounded-sm bg-panel-nested border border-white/[0.06] flex items-start gap-gutter-sm">
+            <div class="w-7 h-7 rounded-full bg-positive/20 border border-positive/50 flex-shrink-0 flex items-center justify-center">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-title">AL</span>
+            </div>
+            <p data-design-text-token="body-sm" class="font-body text-body-sm text-text-body">The new park is lovely!</p>
+          </div>
+          <div class="p-gutter-sm rounded-sm bg-panel-nested border border-white/[0.06] flex items-start gap-gutter-sm">
+            <div class="w-7 h-7 rounded-full bg-selection/20 border border-selection/50 flex-shrink-0 flex items-center justify-center">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-title">MK</span>
+            </div>
+            <p data-design-text-token="body-sm" class="font-body text-body-sm text-text-body">Traffic on 5th Avenue is getting heavy.</p>
+          </div>
+          <div class="p-gutter-sm rounded-sm bg-panel-nested border border-white/[0.06] flex items-start gap-gutter-sm">
+            <div class="w-7 h-7 rounded-full bg-warning/20 border border-warning/50 flex-shrink-0 flex items-center justify-center">
+              <span data-design-text-token="label-sm" class="font-label text-label-sm text-warning">SR</span>
+            </div>
+            <p data-design-text-token="body-sm" class="font-body text-body-sm text-text-body">Still no power in the east end.</p>
+          </div>
+        </div>
+      </article>
+    </div>
+
+    <!-- BOTTOM LEFT: Info views + Economy -->
+    <div class="absolute bottom-hud-margin left-hud-margin z-20 flex items-center gap-gutter-md">
+      <div class="flex flex-col items-center gap-gutter-xs">
+        <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Info views" class="w-11 h-11 rounded-full bg-panel-base/90 border border-white/[0.08] text-text-title inline-flex items-center justify-center shadow-[0_8px_24px_rgba(10,16,26,0.42)] hover:bg-white/10">
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3l8 4.5-8 4.5-8-4.5L12 3z"></path>
+            <path d="M4 12l8 4.5 8-4.5"></path>
+            <path d="M4 16.5L12 21l8-4.5"></path>
+          </svg>
+        </button>
+        <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-title bg-panel-base/90 px-gutter-sm py-0.5 rounded-xs border border-white/[0.08]">Info views</span>
+      </div>
+      <div class="flex flex-col items-center gap-gutter-xs">
+        <button data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Economy" class="w-11 h-11 rounded-full bg-panel-base/90 border border-white/[0.08] text-text-title inline-flex items-center justify-center shadow-[0_8px_24px_rgba(10,16,26,0.42)] hover:bg-white/10">
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 19h16"></path>
+            <path d="M6 15v-4M12 15V7M18 15v-6"></path>
+          </svg>
+        </button>
+        <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-title bg-panel-base/90 px-gutter-sm py-0.5 rounded-xs border border-white/[0.08]">Economy</span>
+      </div>
+    </div>
+
+    <!-- BOTTOM CENTER: Main Build Toolbar (Roads selected) -->
+    <nav aria-label="Build categories" class="absolute bottom-hud-margin left-1/2 -translate-x-1/2 z-20">
+      <div class="p-gutter-sm rounded bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] flex items-center gap-gutter-xs">
+        <!-- 1. Zones -->
+        <button type="button" class="w-16 py-gutter-xs rounded-sm border border-transparent hover:bg-white/[0.06] flex flex-col items-center gap-gutter-xs">
+          <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="4" width="5" height="16" rx="1" class="text-zone-r" stroke="currentColor"></rect>
+            <rect x="10" y="8" width="5" height="12" rx="1" class="text-zone-c" stroke="currentColor"></rect>
+            <rect x="17" y="11" width="4" height="9" rx="1" class="text-zone-i" stroke="currentColor"></rect>
+          </svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-body">Zones</span>
+        </button>
+
+        <!-- 2. Roads (SELECTED) -->
+        <button type="button" aria-pressed="true" class="w-16 py-gutter-xs rounded-sm bg-selection/20 border border-selection shadow-[0_0_12px_rgba(79,157,255,0.35)] flex flex-col items-center gap-gutter-xs">
+          <svg class="w-6 h-6 text-text-title" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M5 20L9 4M19 20L15 4"></path>
+            <path d="M12 6v3M12 12v3M12 18v2" class="text-cat-roads" stroke="currentColor"></path>
+          </svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-title">Roads</span>
+        </button>
+
+        <!-- 3. Electricity -->
+        <button type="button" class="w-16 py-gutter-xs rounded-sm border border-transparent hover:bg-white/[0.06] flex flex-col items-center gap-gutter-xs">
+          <svg class="w-6 h-6 text-text-title" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"></path>
+            <circle cx="18" cy="5" r="2" class="text-cat-electricity" fill="currentColor" stroke="none"></circle>
+          </svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-body">Electricity</span>
+        </button>
+
+        <!-- 4. Water -->
+        <button type="button" class="w-16 py-gutter-xs rounded-sm border border-transparent hover:bg-white/[0.06] flex flex-col items-center gap-gutter-xs">
+          <svg class="w-6 h-6 text-text-title" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3C12 3 6 10 6 14.5a6 6 0 0 0 12 0C18 10 12 3 12 3z"></path>
+            <path d="M9.5 15.5a2.5 2.5 0 0 0 2.5 2.5" class="text-cat-water" stroke="currentColor"></path>
+          </svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-body">Water</span>
+        </button>
+
+        <!-- 5. Garbage -->
+        <button type="button" class="w-16 py-gutter-xs rounded-sm border border-transparent hover:bg-white/[0.06] flex flex-col items-center gap-gutter-xs">
+          <svg class="w-6 h-6 text-text-title" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 7h16"></path>
+            <path d="M9 7V4h6v3" class="text-cat-garbage" stroke="currentColor"></path>
+            <path d="M6 7l1 13h10l1-13"></path>
+          </svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-body">Garbage</span>
+        </button>
+
+        <!-- 6. Healthcare -->
+        <button type="button" class="w-16 py-gutter-xs rounded-sm border border-transparent hover:bg-white/[0.06] flex flex-col items-center gap-gutter-xs">
+          <svg class="w-6 h-6 text-text-title" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="4" y="4" width="16" height="16" rx="3"></rect>
+            <path d="M12 8v8M8 12h8" class="text-cat-healthcare" stroke="currentColor"></path>
+          </svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-body">Healthcare</span>
+        </button>
+
+        <!-- 7. Fire -->
+        <button type="button" class="w-16 py-gutter-xs rounded-sm border border-transparent hover:bg-white/[0.06] flex flex-col items-center gap-gutter-xs">
+          <svg class="w-6 h-6 text-text-title" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3c2 3.5 5 5.5 5 10a5 5 0 0 1-10 0c0-2.5 1-4.5 2.5-6.5"></path>
+            <path d="M12 13a2.5 2.5 0 0 1 2.5 2.5c0 1.5-1 2.5-2.5 2.5s-2.5-1-2.5-2.5" class="text-cat-fire" stroke="currentColor"></path>
+          </svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-body">Fire</span>
+        </button>
+
+        <!-- 8. Police -->
+        <button type="button" class="w-16 py-gutter-xs rounded-sm border border-transparent hover:bg-white/[0.06] flex flex-col items-center gap-gutter-xs">
+          <svg class="w-6 h-6 text-text-title" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6l7-3z"></path>
+            <circle cx="12" cy="11" r="2" class="text-cat-police" stroke="currentColor"></circle>
+          </svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-body">Police</span>
+        </button>
+
+        <!-- 9. Education -->
+        <button type="button" class="w-16 py-gutter-xs rounded-sm border border-transparent hover:bg-white/[0.06] flex flex-col items-center gap-gutter-xs">
+          <svg class="w-6 h-6 text-text-title" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 10l9-5 9 5-9 5-9-5z"></path>
+            <path d="M7 12.5v4.5c0 1.5 2.2 2.5 5 2.5s5-1 5-2.5v-4.5" class="text-cat-education" stroke="currentColor"></path>
+          </svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-body">Education</span>
+        </button>
+
+        <!-- 10. Parks -->
+        <button type="button" class="w-16 py-gutter-xs rounded-sm border border-transparent hover:bg-white/[0.06] flex flex-col items-center gap-gutter-xs">
+          <svg class="w-6 h-6 text-text-title" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 4l-5 8h10l-5-8z" class="text-cat-parks" stroke="currentColor"></path>
+            <path d="M12 12v8M9 20h6"></path>
+          </svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-body">Parks</span>
+        </button>
+
+        <!-- 11. Landmarks -->
+        <button type="button" class="w-16 py-gutter-xs rounded-sm border border-transparent hover:bg-white/[0.06] flex flex-col items-center gap-gutter-xs">
+          <svg class="w-6 h-6 text-text-title" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3l2.5 5.5L20 9.5l-4 4 1 5.5-5-2.8-5 2.8 1-5.5-4-4 5.5-1L12 3z" class="text-cat-landmarks" stroke="currentColor"></path>
+          </svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-body">Landmarks</span>
+        </button>
+      </div>
+    </nav>
+
+    <!-- BOTTOM RIGHT: Undo, Redo, Bulldoze + Minimap with Compass -->
+    <div class="absolute bottom-hud-margin right-hud-margin z-20 flex items-end gap-gutter-md">
+      <div class="flex items-center gap-gutter-sm">
+        <button type="button" aria-label="Undo" class="w-10 h-10 rounded-full bg-panel-base/90 border border-white/[0.08] text-text-title shadow-[0_8px_24px_rgba(10,16,26,0.42)] inline-flex items-center justify-center hover:bg-white/10">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M9 14L4 9l5-5"></path>
+            <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"></path>
+          </svg>
+        </button>
+        <button type="button" aria-label="Redo" class="w-10 h-10 rounded-full bg-panel-base/90 border border-white/[0.08] text-text-title shadow-[0_8px_24px_rgba(10,16,26,0.42)] inline-flex items-center justify-center hover:bg-white/10">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M15 14l5-5-5-5"></path>
+            <path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"></path>
+          </svg>
+        </button>
+        <button type="button" aria-label="Bulldoze" class="w-10 h-10 rounded-full bg-panel-base/90 border border-negative/40 text-negative shadow-[0_8px_24px_rgba(10,16,26,0.42)] inline-flex items-center justify-center hover:bg-negative/15">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 16h12l3-6H8l-5 6z"></path>
+            <circle cx="7" cy="19" r="2"></circle>
+            <circle cx="14" cy="19" r="2"></circle>
+            <path d="M18 17h3v-4"></path>
+          </svg>
+        </button>
+      </div>
+
+      <!-- Small Minimap with Compass -->
+      <div class="relative w-28 h-24 rounded bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] overflow-hidden p-1.5">
+        <div class="w-full h-full rounded-xs bg-panel-nested relative overflow-hidden">
+          <svg class="w-full h-full" viewBox="0 0 100 80" fill="none" aria-hidden="true">
+            <path d="M0 55 Q 35 45, 60 60 T 100 50 L 100 66 Q 60 76, 35 61 T 0 70 Z" fill="#3B79B8" fill-opacity="0.6"></path>
+            <rect x="18" y="16" width="22" height="16" rx="2" fill="#6DD16F" fill-opacity="0.55"></rect>
+            <rect x="44" y="18" width="18" height="14" rx="2" fill="#5AA9F5" fill-opacity="0.55"></rect>
+            <rect x="66" y="14" width="18" height="18" rx="2" fill="#F2C94C" fill-opacity="0.55"></rect>
+            <rect x="30" y="24" width="38" height="24" stroke="#FFFFFF" stroke-width="1.2" stroke-opacity="0.7"></rect>
+          </svg>
+          <!-- Compass -->
+          <div class="absolute top-1 right-1 w-5 h-5 rounded-full bg-panel-base/90 border border-white/10 flex items-center justify-center">
+            <span data-design-text-token="label-sm" class="font-label text-label-sm text-selection">N</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+
+</body></html>
+
+<!-- Road tool -->
+<!DOCTYPE html><html lang="en"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Tiny Metropolis — Road tool</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'panel-base': '#1E2733',
+        'on-panel-base': '#FFFFFF',
+        'panel-header': '#273241',
+        'on-panel-header': '#FFFFFF',
+        'panel-nested': '#2A3647',
+        'on-panel-nested': '#C9D4E3',
+        'panel-border': '#344254',
+        'selection': '#4F9DFF',
+        'on-selection': '#001C3B',
+        'selection-tint': '#1D3B5E',
+        'on-selection-tint': '#D5E3FF',
+        'text-title': '#FFFFFF',
+        'text-body': '#C9D4E3',
+        'text-muted': '#90A0B4',
+        'positive': '#5CCB7B',
+        'on-positive': '#00210B',
+        'warning': '#F5B83D',
+        'on-warning': '#271900',
+        'negative': '#F47A6E',
+        'on-negative': '#410002',
+        'zone-r': '#6DD16F',
+        'on-zone-r': '#002204',
+        'zone-c': '#5AA9F5',
+        'on-zone-c': '#001D35',
+        'zone-i': '#F2C94C',
+        'on-zone-i': '#241A00',
+        'cat-roads': '#9AA5B4',
+        'cat-electricity': '#F2C94C',
+        'cat-water': '#4F9DFF',
+        'cat-garbage': '#5CCB7B',
+        'cat-healthcare': '#F26885',
+        'cat-fire': '#F5823D',
+        'cat-police': '#5AA9F5',
+        'cat-education': '#A97DF5',
+        'cat-parks': '#6DD16F',
+        'cat-landmarks': '#E8C547',
+      },
+      borderRadius: {
+        'xs': '4px',
+        'sm': '6px',
+        'DEFAULT': '8px',
+        'md': '10px',
+        'lg': '12px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '12px',
+        'gutter-lg': '16px',
+        'gutter-xl': '24px',
+        'hud-margin': '16px',
+      },
+      fontFamily: {
+        'headline': ['"Inter"', 'sans-serif'],
+        'title': ['"Inter"', 'sans-serif'],
+        'body': ['"Inter"', 'sans-serif'],
+        'label': ['"Inter"', 'sans-serif'],
+        'stat': ['"Inter"', 'sans-serif'],
+      },
+      fontSize: {
+        'headline-lg': ['18px', { lineHeight: '24px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'headline-md': ['15px', { lineHeight: '20px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'title-sm': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-md': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '500' }],
+        'label-sm': ['11px', { lineHeight: '14px', letterSpacing: '0px', fontWeight: '500' }],
+        'stat-lg': ['16px', { lineHeight: '20px', letterSpacing: '-0.01em', fontWeight: '600' }],
+        'stat-sm': ['12px', { lineHeight: '16px', letterSpacing: '0px', fontWeight: '600' }],
+      },
+      transitionDuration: {
+        'state-change': '120ms',
+        'panel-enter': '180ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'panel-enter': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'panel-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+  <style>
+    body { font-family: 'Inter', sans-serif; background-color: #141B24; color: #FFFFFF; }
+    ::-webkit-scrollbar { width: 4px; height: 4px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #344254; border-radius: 9999px; }
+  </style>
+</head>
+<body class="m-0 p-0 overflow-hidden select-none">
+  <div class="relative min-h-[1024px] w-full overflow-hidden bg-panel-base" data-stitch-vh="min-h-[1024px]===min-h-screen">
+    <img src="https://lh3.googleusercontent.com/aida/ALJJyrBOrz6vOEemoYwK4iSAA3DY_wTV0Qp3zRf1hiBtl1AaHFBCqrHhp1QP-Z63mQZyLKNCCOm0MSBP4SRIjSeICXulodH8edk9a9HIxTdLn70ef1Pr_jJ5mDrAs7-O73gjCcAKeKmjHHdJ-L24vXDKlE62uyHDCVotIB04FtSPGVBogEoCL-oU7EKQDE3lRIdXZ4Lc8XEdFKr2KKKrSoeacGGM7BW78PtwmLUD_beAhKQWkAvXNrG4fn9wSn7gVQgY1g" alt="Bright daytime aerial view of Tiny Metropolis" class="absolute inset-0 w-full h-full object-cover pointer-events-none">
+
+    <!-- Map ghost road preview with measurements and total cost -->
+    <div class="absolute inset-0 pointer-events-none">
+      <svg class="w-full h-full" viewBox="0 0 1440 900" fill="none" aria-hidden="true">
+        <path d="M 480 490 L 720 364 L 880 450" stroke="#4F9DFF" stroke-width="26" stroke-opacity="0.28" stroke-linecap="round" stroke-linejoin="round"></path>
+        <path d="M 480 490 L 720 364 L 880 450" stroke="#4F9DFF" stroke-width="2.5" stroke-dasharray="8 6" stroke-linejoin="round"></path>
+        <circle cx="480" cy="490" r="6" fill="#4F9DFF"></circle>
+        <circle cx="720" cy="364" r="5" fill="#4F9DFF"></circle>
+        <polygon points="880,434 908,450 880,466 852,450" fill="#4F9DFF" fill-opacity="0.38" stroke="#4F9DFF" stroke-width="2"></polygon>
+      </svg>
+      <div data-component-id="tooltip-standard" data-component-type="tooltip" data-component-variant="standard" class="absolute top-[41%] left-[62%] px-gutter-md py-gutter-xs rounded-sm bg-panel-base/95 border border-selection/70 shadow-[0_8px_24px_rgba(10,16,26,0.5)] flex items-center gap-gutter-sm">
+        <span data-design-text-token="stat-sm" class="font-stat text-stat-sm text-text-title tabular-nums">16 cells</span>
+        <span class="text-text-muted">|</span>
+        <span data-design-text-token="stat-sm" class="font-stat text-stat-sm text-selection tabular-nums">$400</span>
+      </div>
+    </div>
+
+    <!-- TOP LEFT: Demand Bars -->
+    <aside class="absolute top-hud-margin left-hud-margin z-20">
+      <div class="px-gutter-md py-gutter-sm rounded bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] flex items-end gap-gutter-md">
+        <div class="flex flex-col items-center gap-gutter-xs">
+          <div class="w-3.5 h-16 rounded-xs bg-panel-nested border border-white/[0.08] flex items-end p-0.5">
+            <div class="w-full h-[76%] rounded-xs bg-zone-r"></div>
+          </div>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-zone-r">R</span>
+          <span data-design-text-token="stat-sm" class="font-stat text-stat-sm text-text-body tabular-nums">76</span>
+        </div>
+        <div class="flex flex-col items-center gap-gutter-xs">
+          <div class="w-3.5 h-16 rounded-xs bg-panel-nested border border-white/[0.08] flex items-end p-0.5">
+            <div class="w-full h-[54%] rounded-xs bg-zone-c"></div>
+          </div>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-zone-c">C</span>
+          <span data-design-text-token="stat-sm" class="font-stat text-stat-sm text-text-body tabular-nums">54</span>
+        </div>
+        <div class="flex flex-col items-center gap-gutter-xs">
+          <div class="w-3.5 h-16 rounded-xs bg-panel-nested border border-white/[0.08] flex items-end p-0.5">
+            <div class="w-full h-[38%] rounded-xs bg-zone-i"></div>
+          </div>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-zone-i">I</span>
+          <span data-design-text-token="stat-sm" class="font-stat text-stat-sm text-text-body tabular-nums">38</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- TOP RIGHT: Stat Cluster -->
+    <header class="absolute top-hud-margin right-hud-margin z-20 flex items-center gap-gutter-sm">
+      <div class="h-10 px-gutter-md rounded bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] flex items-center gap-gutter-sm">
+        <span data-design-text-token="stat-lg" class="font-stat text-stat-lg text-text-title tabular-nums">$48,230</span>
+        <span data-design-text-token="stat-sm" class="font-stat text-stat-sm text-positive tabular-nums">+$1,240</span>
+      </div>
+      <div class="h-10 px-gutter-md rounded bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] flex items-center gap-gutter-sm">
+        <svg class="w-4 h-4 text-warning" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="9" cy="9" r="3.5"></circle>
+          <path d="M9 3v1M9 14v1M3 9h1M14 9h1"></path>
+          <path d="M18.5 14.5a4 4 0 0 1-4.5 4.5 4 4 0 0 0 4.5-4.5z" class="text-text-body" stroke="currentColor"></path>
+        </svg>
+        <span data-design-text-token="label-md" class="font-label text-label-md text-text-body tabular-nums">14 Mar, Year 3</span>
+      </div>
+      <div class="h-10 px-gutter-xs rounded bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] flex items-center gap-gutter-xs">
+        <button type="button" aria-label="Pause" class="w-7 h-7 rounded-xs text-text-body hover:bg-white/10 inline-flex items-center justify-center">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="5" width="4" height="14" rx="1"></rect><rect x="14" y="5" width="4" height="14" rx="1"></rect></svg>
+        </button>
+        <button type="button" aria-label="Play" aria-pressed="true" class="w-7 h-7 rounded-xs bg-selection/20 border border-selection text-selection inline-flex items-center justify-center">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="7,5 19,12 7,19"></polygon></svg>
+        </button>
+        <button type="button" aria-label="Fast" class="w-7 h-7 rounded-xs text-text-body hover:bg-white/10 inline-flex items-center justify-center">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="4,6 12,12 4,18"></polygon><polygon points="12,6 20,12 12,18"></polygon></svg>
+        </button>
+        <button type="button" aria-label="Faster" class="w-7 h-7 rounded-xs text-text-body hover:bg-white/10 inline-flex items-center justify-center">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="3,6 9,12 3,18"></polygon><polygon points="9,6 15,12 9,18"></polygon><polygon points="15,6 21,12 15,18"></polygon></svg>
+        </button>
+      </div>
+      <div class="h-10 px-gutter-md rounded bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] flex items-center gap-gutter-xs">
+        <span data-design-text-token="stat-lg" class="font-stat text-stat-lg text-text-title tabular-nums">3,420</span>
+        <svg class="w-3.5 h-3.5 text-positive" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"></path><path d="M6 11l6-6 6 6"></path></svg>
+      </div>
+      <div class="h-10 px-gutter-md rounded bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] flex items-center gap-gutter-xs">
+        <svg class="w-4 h-4 text-positive" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M9 10h.01M15 10h.01"></path><path d="M8.5 14.5a4 4 0 0 0 7 0"></path></svg>
+        <span data-design-text-token="stat-lg" class="font-stat text-stat-lg text-text-title tabular-nums">78%</span>
+      </div>
+    </header>
+
+    <!-- ROAD TOOL DRAWER ABOVE TOOLBAR -->
+    <section aria-label="Road tool options" class="absolute bottom-28 left-1/2 -translate-x-1/2 z-20 w-[720px] rounded bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] overflow-hidden">
+      <header class="px-gutter-lg py-gutter-sm bg-panel-header border-b border-white/[0.08] flex items-center justify-between">
+        <h2 data-design-text-token="title-sm" class="font-title text-title-sm text-text-title">Road network</h2>
+        <!-- Side options row: Straight / L-shaped toggle + Upgrade mode -->
+        <div class="flex items-center gap-gutter-sm">
+          <div class="p-0.5 rounded-sm bg-panel-nested border border-white/[0.08] flex items-center gap-0.5">
+            <button type="button" class="px-gutter-sm py-gutter-xs rounded-xs text-text-muted hover:text-text-title flex items-center gap-gutter-xs">
+              <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 18L20 6"></path></svg>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm">Straight</span>
+            </button>
+            <button type="button" aria-pressed="true" class="px-gutter-sm py-gutter-xs rounded-xs bg-selection text-on-selection flex items-center gap-gutter-xs">
+              <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 18V7h14"></path></svg>
+              <span data-design-text-token="label-sm" class="font-label text-label-sm">L-shaped</span>
+            </button>
+          </div>
+          <button type="button" class="px-gutter-md py-gutter-xs rounded-sm bg-panel-nested border border-white/[0.08] text-text-body hover:text-text-title flex items-center gap-gutter-xs">
+            <svg class="w-3.5 h-3.5 text-selection" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"></path></svg>
+            <span data-design-text-token="label-sm" class="font-label text-label-sm">Upgrade</span>
+          </button>
+        </div>
+      </header>
+
+      <div class="p-gutter-md grid grid-cols-3 gap-gutter-md">
+        <!-- Street -->
+        <div role="button" tabindex="0" data-component-id="card-interactive-2" data-component-type="card" data-component-variant="interactive" class="p-gutter-md rounded-sm bg-panel-nested border border-white/[0.08] hover:bg-white/[0.06] flex flex-col gap-gutter-sm">
+          <div class="flex items-center justify-between">
+            <h3 data-design-text-token="title-sm" class="font-title text-title-sm text-text-title">Street</h3>
+            <span data-design-text-token="stat-sm" class="font-stat text-stat-sm text-text-title tabular-nums">$10/cell</span>
+          </div>
+          <!-- Cross-section drawing: 2 lanes + sidewalks -->
+          <svg class="w-full h-10 rounded-xs bg-panel-base/80" viewBox="0 0 180 40" fill="none" aria-hidden="true">
+            <rect x="10" y="26" width="22" height="6" fill="#64748B"></rect>
+            <rect x="32" y="28" width="116" height="4" fill="#334155"></rect>
+            <line x1="90" y1="28" x2="90" y2="32" stroke="#F2C94C" stroke-width="1.5" stroke-dasharray="2 2"></line>
+            <rect x="148" y="26" width="22" height="6" fill="#64748B"></rect>
+            <path d="M21 20v6M159 20v6" stroke="#90A0B4" stroke-width="1.5" stroke-linecap="round"></path>
+          </svg>
+          <div class="flex items-center justify-between text-text-muted">
+            <span data-design-text-token="body-sm" class="font-body text-body-sm">2 lanes, sidewalks</span>
+            <span data-design-text-token="stat-sm" class="font-stat text-stat-sm tabular-nums">1,200 veh/h</span>
+          </div>
+        </div>
+
+        <!-- Avenue (Selected) -->
+        <div role="button" tabindex="0" data-component-id="card-interactive-2" data-component-type="card" data-component-variant="interactive" class="p-gutter-md rounded-sm bg-panel-nested border border-selection shadow-[0_0_12px_rgba(79,157,255,0.3)] flex flex-col gap-gutter-sm">
+          <div class="flex items-center justify-between">
+            <h3 data-design-text-token="title-sm" class="font-title text-title-sm text-text-title">Avenue</h3>
+            <span data-design-text-token="stat-sm" class="font-stat text-stat-sm text-on-selection-tint tabular-nums">$25/cell</span>
+          </div>
+          <!-- Cross-section drawing: 4 lanes + median + sidewalks -->
+          <svg class="w-full h-10 rounded-xs bg-panel-base/80" viewBox="0 0 180 40" fill="none" aria-hidden="true">
+            <rect x="6" y="25" width="18" height="7" fill="#64748B"></rect>
+            <rect x="24" y="28" width="58" height="4" fill="#334155"></rect>
+            <rect x="82" y="23" width="16" height="9" rx="1" fill="#5CCB7B" fill-opacity="0.7"></rect>
+            <rect x="98" y="28" width="58" height="4" fill="#334155"></rect>
+            <rect x="156" y="25" width="18" height="7" fill="#64748B"></rect>
+            <circle cx="90" cy="18" r="4" fill="#6DD16F" fill-opacity="0.7"></circle>
+          </svg>
+          <div class="flex items-center justify-between text-text-body">
+            <span data-design-text-token="body-sm" class="font-body text-body-sm">4 lanes, median</span>
+            <span data-design-text-token="stat-sm" class="font-stat text-stat-sm tabular-nums">3,600 veh/h</span>
+          </div>
+        </div>
+
+        <!-- Bridge -->
+        <div role="button" tabindex="0" data-component-id="card-interactive-2" data-component-type="card" data-component-variant="interactive" class="p-gutter-md rounded-sm bg-panel-nested border border-white/[0.08] hover:bg-white/[0.06] flex flex-col gap-gutter-sm">
+          <div class="flex items-center justify-between">
+            <h3 data-design-text-token="title-sm" class="font-title text-title-sm text-text-title">Bridge</h3>
+            <span data-design-text-token="stat-sm" class="font-stat text-stat-sm text-text-title tabular-nums">$60/cell</span>
+          </div>
+          <!-- Cross-section drawing: span deck + cables + water below -->
+          <svg class="w-full h-10 rounded-xs bg-panel-base/80" viewBox="0 0 180 40" fill="none" aria-hidden="true">
+            <rect x="12" y="24" width="156" height="5" fill="#64748B"></rect>
+            <path d="M40 24V10M140 24V10" stroke="#9AA5B4" stroke-width="2"></path>
+            <path d="M40 10L12 24M40 10L68 24M140 10L112 24M140 10L168 24" stroke="#9AA5B4" stroke-width="1"></path>
+            <path d="M10 35 Q 50 32, 90 35 T 170 35" stroke="#4F9DFF" stroke-width="2" stroke-opacity="0.6"></path>
+          </svg>
+          <div class="flex items-center justify-between text-text-muted">
+            <span data-design-text-token="body-sm" class="font-body text-body-sm">4 lanes, water span</span>
+            <span data-design-text-token="stat-sm" class="font-stat text-stat-sm tabular-nums">3,600 veh/h</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- BOTTOM LEFT -->
+    <div class="absolute bottom-hud-margin left-hud-margin z-20 flex items-center gap-gutter-md">
+      <div class="flex flex-col items-center gap-gutter-xs">
+        <button type="button" aria-label="Info views" class="w-11 h-11 rounded-full bg-panel-base/90 border border-white/[0.08] text-text-title inline-flex items-center justify-center shadow-[0_8px_24px_rgba(10,16,26,0.42)]">
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 4.5-8 4.5-8-4.5L12 3z"></path><path d="M4 12l8 4.5 8-4.5"></path><path d="M4 16.5L12 21l8-4.5"></path></svg>
+        </button>
+        <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-title bg-panel-base/90 px-gutter-sm py-0.5 rounded-xs border border-white/[0.08]">Info views</span>
+      </div>
+      <div class="flex flex-col items-center gap-gutter-xs">
+        <button type="button" aria-label="Economy" class="w-11 h-11 rounded-full bg-panel-base/90 border border-white/[0.08] text-text-title inline-flex items-center justify-center shadow-[0_8px_24px_rgba(10,16,26,0.42)]">
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19h16"></path><path d="M6 15v-4M12 15V7M18 15v-6"></path></svg>
+        </button>
+        <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-title bg-panel-base/90 px-gutter-sm py-0.5 rounded-xs border border-white/[0.08]">Economy</span>
+      </div>
+    </div>
+
+    <!-- BOTTOM CENTER: Main Toolbar (Roads selected) -->
+    <nav aria-label="Build categories" class="absolute bottom-hud-margin left-1/2 -translate-x-1/2 z-20">
+      <div class="p-gutter-sm rounded bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] flex items-center gap-gutter-xs">
+        <button type="button" class="w-16 py-gutter-xs rounded-sm border border-transparent hover:bg-white/[0.06] flex flex-col items-center gap-gutter-xs">
+          <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="5" height="16" rx="1" class="text-zone-r" stroke="currentColor"></rect><rect x="10" y="8" width="5" height="12" rx="1" class="text-zone-c" stroke="currentColor"></rect><rect x="17" y="11" width="4" height="9" rx="1" class="text-zone-i" stroke="currentColor"></rect></svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-body">Zones</span>
+        </button>
+        <button type="button" aria-pressed="true" class="w-16 py-gutter-xs rounded-sm bg-selection/20 border border-selection shadow-[0_0_12px_rgba(79,157,255,0.35)] flex flex-col items-center gap-gutter-xs">
+          <svg class="w-6 h-6 text-text-title" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 20L9 4M19 20L15 4"></path><path d="M12 6v3M12 12v3M12 18v2" class="text-cat-roads" stroke="currentColor"></path></svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-title">Roads</span>
+        </button>
+        <button type="button" class="w-16 py-gutter-xs rounded-sm border border-transparent hover:bg-white/[0.06] flex flex-col items-center gap-gutter-xs">
+          <svg class="w-6 h-6 text-text-title" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z"></path><circle cx="18" cy="5" r="2" class="text-cat-electricity" fill="currentColor" stroke="none"></circle></svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-body">Electricity</span>
+        </button>
+        <button type="button" class="w-16 py-gutter-xs rounded-sm border border-transparent hover:bg-white/[0.06] flex flex-col items-center gap-gutter-xs">
+          <svg class="w-6 h-6 text-text-title" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3C12 3 6 10 6 14.5a6 6 0 0 0 12 0C18 10 12 3 12 3z"></path><path d="M9.5 15.5a2.5 2.5 0 0 0 2.5 2.5" class="text-cat-water" stroke="currentColor"></path></svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-body">Water</span>
+        </button>
+        <button type="button" class="w-16 py-gutter-xs rounded-sm border border-transparent hover:bg-white/[0.06] flex flex-col items-center gap-gutter-xs">
+          <svg class="w-6 h-6 text-text-title" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7h16"></path><path d="M9 7V4h6v3" class="text-cat-garbage" stroke="currentColor"></path><path d="M6 7l1 13h10l1-13"></path></svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-body">Garbage</span>
+        </button>
+        <button type="button" class="w-16 py-gutter-xs rounded-sm border border-transparent hover:bg-white/[0.06] flex flex-col items-center gap-gutter-xs">
+          <svg class="w-6 h-6 text-text-title" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="3"></rect><path d="M12 8v8M8 12h8" class="text-cat-healthcare" stroke="currentColor"></path></svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-body">Healthcare</span>
+        </button>
+        <button type="button" class="w-16 py-gutter-xs rounded-sm border border-transparent hover:bg-white/[0.06] flex flex-col items-center gap-gutter-xs">
+          <svg class="w-6 h-6 text-text-title" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3c2 3.5 5 5.5 5 10a5 5 0 0 1-10 0c0-2.5 1-4.5 2.5-6.5"></path><path d="M12 13a2.5 2.5 0 0 1 2.5 2.5c0 1.5-1 2.5-2.5 2.5s-2.5-1-2.5-2.5" class="text-cat-fire" stroke="currentColor"></path></svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-body">Fire</span>
+        </button>
+        <button type="button" class="w-16 py-gutter-xs rounded-sm border border-transparent hover:bg-white/[0.06] flex flex-col items-center gap-gutter-xs">
+          <svg class="w-6 h-6 text-text-title" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6l7-3z"></path><circle cx="12" cy="11" r="2" class="text-cat-police" stroke="currentColor"></circle></svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-body">Police</span>
+        </button>
+        <button type="button" class="w-16 py-gutter-xs rounded-sm border border-transparent hover:bg-white/[0.06] flex flex-col items-center gap-gutter-xs">
+          <svg class="w-6 h-6 text-text-title" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 10l9-5 9 5-9 5-9-5z"></path><path d="M7 12.5v4.5c0 1.5 2.2 2.5 5 2.5s5-1 5-2.5v-4.5" class="text-cat-education" stroke="currentColor"></path></svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-body">Education</span>
+        </button>
+        <button type="button" class="w-16 py-gutter-xs rounded-sm border border-transparent hover:bg-white/[0.06] flex flex-col items-center gap-gutter-xs">
+          <svg class="w-6 h-6 text-text-title" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 4l-5 8h10l-5-8z" class="text-cat-parks" stroke="currentColor"></path><path d="M12 12v8M9 20h6"></path></svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-body">Parks</span>
+        </button>
+        <button type="button" class="w-16 py-gutter-xs rounded-sm border border-transparent hover:bg-white/[0.06] flex flex-col items-center gap-gutter-xs">
+          <svg class="w-6 h-6 text-text-title" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l2.5 5.5L20 9.5l-4 4 1 5.5-5-2.8-5 2.8 1-5.5-4-4 5.5-1L12 3z" class="text-cat-landmarks" stroke="currentColor"></path></svg>
+          <span data-design-text-token="label-sm" class="font-label text-label-sm text-text-body">Landmarks</span>
+        </button>
+      </div>
+    </nav>
+
+    <!-- BOTTOM RIGHT -->
+    <div class="absolute bottom-hud-margin right-hud-margin z-20 flex items-end gap-gutter-md">
+      <div class="flex items-center gap-gutter-sm">
+        <button type="button" aria-label="Undo" class="w-10 h-10 rounded-full bg-panel-base/90 border border-white/[0.08] text-text-title shadow-[0_8px_24px_rgba(10,16,26,0.42)] inline-flex items-center justify-center"><svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 14L4 9l5-5"></path><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"></path></svg></button>
+        <button type="button" aria-label="Redo" class="w-10 h-10 rounded-full bg-panel-base/90 border border-white/[0.08] text-text-title shadow-[0_8px_24px_rgba(10,16,26,0.42)] inline-flex items-center justify-center"><svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 14l5-5-5-5"></path><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"></path></svg></button>
+        <button type="button" aria-label="Bulldoze" class="w-10 h-10 rounded-full bg-panel-base/90 border border-negative/40 text-negative shadow-[0_8px_24px_rgba(10,16,26,0.42)] inline-flex items-center justify-center"><svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 16h12l3-6H8l-5 6z"></path><circle cx="7" cy="19" r="2"></circle><circle cx="14" cy="19" r="2"></circle><path d="M18 17h3v-4"></path></svg></button>
+      </div>
+      <div class="relative w-28 h-24 rounded bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] overflow-hidden p-1.5">
+        <div class="w-full h-full rounded-xs bg-panel-nested relative overflow-hidden">
+          <svg class="w-full h-full" viewBox="0 0 100 80" fill="none"><path d="M0 55 Q 35 45, 60 60 T 100 50 L 100 66 Q 60 76, 35 61 T 0 70 Z" fill="#3B79B8" fill-opacity="0.6"></path><rect x="18" y="16" width="22" height="16" rx="2" fill="#6DD16F" fill-opacity="0.55"></rect><rect x="44" y="18" width="18" height="14" rx="2" fill="#5AA9F5" fill-opacity="0.55"></rect><rect x="66" y="14" width="18" height="18" rx="2" fill="#F2C94C" fill-opacity="0.55"></rect></svg>
+          <div class="absolute top-1 right-1 w-5 h-5 rounded-full bg-panel-base/90 border border-white/10 flex items-center justify-center"><span data-design-text-token="label-sm" class="font-label text-label-sm text-selection">N</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+
+</body></html>

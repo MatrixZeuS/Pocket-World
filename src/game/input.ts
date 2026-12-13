@@ -1,22 +1,44 @@
 import * as THREE from 'three';
 import { CityCamera } from './camera';
 import { FacilityType } from './facilities';
-import { RoadToolMode } from './roads';
+import { RoadPathMode, RoadToolMode } from './roads';
 import { TerrainRenderer, isValidCell, worldToCell } from './terrain';
 import { ZonePaintMode, ZoneType } from './zones';
 
 export type DockCategory =
-  | 'roads'
   | 'zones'
-  | 'utilities'
-  | 'services'
+  | 'roads'
+  | 'electricity'
+  | 'water'
+  | 'garbage'
+  | 'healthcare'
+  | 'fire'
+  | 'police'
+  | 'education'
   | 'parks'
+  | 'landmarks'
   | 'bulldoze'
   | 'info';
+
+export function isFacilityDockCategory(cat: DockCategory): boolean {
+  return (
+    cat === 'electricity' ||
+    cat === 'water' ||
+    cat === 'garbage' ||
+    cat === 'healthcare' ||
+    cat === 'fire' ||
+    cat === 'police' ||
+    cat === 'education' ||
+    cat === 'parks' ||
+    cat === 'landmarks'
+  );
+}
 
 export interface ActiveToolState {
   category: DockCategory;
   roadMode: RoadToolMode;
+  roadPathMode: RoadPathMode;
+  roadUpgradeMode: boolean;
   zoneType: ZoneType;
   zonePaintMode: ZonePaintMode;
   brushSize: number;
@@ -52,6 +74,8 @@ export class CityInputController {
   private activeTool: ActiveToolState = {
     category: 'roads',
     roadMode: 'street',
+    roadPathMode: 'l_shaped',
+    roadUpgradeMode: false,
     zoneType: 'res_low',
     zonePaintMode: 'brush',
     brushSize: 1,
@@ -163,11 +187,7 @@ export class CityInputController {
         return;
       }
 
-      if (
-        this.activeTool.category === 'utilities' ||
-        this.activeTool.category === 'services' ||
-        this.activeTool.category === 'parks'
-      ) {
+      if (isFacilityDockCategory(this.activeTool.category)) {
         this.tapPointerId = e.pointerId;
         this.tapStartX = e.clientX;
         this.tapStartY = e.clientY;

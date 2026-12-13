@@ -1,5 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { FacilityType } from '../game/facilities';
+import { DockCategory } from '../game/input';
+import { OverlayMode } from '../game/overlays';
+import { RoadToolMode } from '../game/roads';
 import { ZoneType } from '../game/zones';
 
 export function getFacilityThumbId(type: FacilityType): string {
@@ -19,6 +22,8 @@ export function getFacilityThumbId(type: FacilityType): string {
     case 'police_station':
       return 'thumb-police';
     case 'clinic':
+    case 'hospital':
+    case 'medical_center':
       return 'thumb-clinic';
     case 'school':
       return 'thumb-school';
@@ -54,14 +59,16 @@ export function getFacilityIconName(type: FacilityType): string {
     case 'police_station':
       return 'police';
     case 'clinic':
+    case 'hospital':
+    case 'medical_center':
       return 'clinic';
     case 'school':
+    case 'university':
       return 'school';
     case 'garbage_depot':
       return 'garbage';
     case 'small_park':
     case 'city_hall':
-    case 'university':
     case 'stadium':
       return 'small-park';
     case 'large_park':
@@ -80,6 +87,7 @@ export function getZoneThumbId(zone: ZoneType): string | null {
     case 'com_high':
       return 'thumb-office-tower';
     case 'ind':
+    case 'ind_high':
       return 'thumb-factory';
     default:
       return null;
@@ -126,7 +134,7 @@ export function AssetThumb({
   id,
   assetFiles,
   alt,
-  className = 'w-8 h-8 rounded-lg',
+  className = 'w-8 h-8 rounded-sm',
   swatch,
 }: {
   id: string | null | undefined;
@@ -146,7 +154,7 @@ export function AssetThumb({
     if (swatch) {
       return (
         <span
-          className="w-3.5 h-3.5 rounded-sm border border-white/25 shrink-0"
+          className="w-3.5 h-3.5 rounded-[4px] border border-white/25 shrink-0"
           style={{ backgroundColor: swatch }}
           aria-hidden="true"
         />
@@ -160,76 +168,314 @@ export function AssetThumb({
       src={src}
       alt={alt}
       onError={() => setFailed(true)}
-      className={`${className} bg-white/10 border border-white/15 p-0.5 object-contain shrink-0 select-none`}
+      className={`${className} bg-panel-base/80 border border-white/10 p-0.5 object-contain shrink-0 select-none`}
       draggable={false}
     />
   );
 }
 
-export function RoadCategoryIcon({ className = 'w-5 h-5' }: { className?: string }) {
+export function DockCategorySvg({
+  category,
+  className = 'w-6 h-6',
+}: {
+  category: DockCategory;
+  className?: string;
+}) {
+  switch (category) {
+    case 'zones':
+      return (
+        <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <rect x="3" y="4" width="5" height="16" rx="1" className="text-zone-r" stroke="currentColor" />
+          <rect x="10" y="8" width="5" height="12" rx="1" className="text-zone-c" stroke="currentColor" />
+          <rect x="17" y="11" width="4" height="9" rx="1" className="text-zone-i" stroke="currentColor" />
+        </svg>
+      );
+    case 'roads':
+      return (
+        <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M5 20L9 4M19 20L15 4" />
+          <path d="M12 6v3M12 12v3M12 18v2" className="text-cat-roads" stroke="currentColor" />
+        </svg>
+      );
+    case 'electricity':
+      return (
+        <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z" />
+          <circle cx="18" cy="5" r="2" className="text-cat-electricity" fill="currentColor" stroke="none" />
+        </svg>
+      );
+    case 'water':
+      return (
+        <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M12 3C12 3 6 10 6 14.5a6 6 0 0 0 12 0C18 10 12 3 12 3z" />
+          <path d="M9.5 15.5a2.5 2.5 0 0 0 2.5 2.5" className="text-cat-water" stroke="currentColor" />
+        </svg>
+      );
+    case 'garbage':
+      return (
+        <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M4 7h16" />
+          <path d="M9 7V4h6v3" className="text-cat-garbage" stroke="currentColor" />
+          <path d="M6 7l1 13h10l1-13" />
+        </svg>
+      );
+    case 'healthcare':
+      return (
+        <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <rect x="4" y="4" width="16" height="16" rx="3" />
+          <path d="M12 8v8M8 12h8" className="text-cat-healthcare" stroke="currentColor" />
+        </svg>
+      );
+    case 'fire':
+      return (
+        <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M12 3c2 3.5 5 5.5 5 10a5 5 0 0 1-10 0c0-2.5 1-4.5 2.5-6.5" />
+          <path d="M12 13a2.5 2.5 0 0 1 2.5 2.5c0 1.5-1 2.5-2.5 2.5s-2.5-1-2.5-2.5" className="text-cat-fire" stroke="currentColor" />
+        </svg>
+      );
+    case 'police':
+      return (
+        <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6l7-3z" />
+          <circle cx="12" cy="11" r="2" className="text-cat-police" stroke="currentColor" />
+        </svg>
+      );
+    case 'education':
+      return (
+        <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M3 10l9-5 9 5-9 5-9-5z" />
+          <path d="M7 12.5v4.5c0 1.5 2.2 2.5 5 2.5s5-1 5-2.5v-4.5" className="text-cat-education" stroke="currentColor" />
+        </svg>
+      );
+    case 'parks':
+      return (
+        <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M12 4l-5 8h10l-5-8z" className="text-cat-parks" stroke="currentColor" />
+          <path d="M12 12v8M9 20h6" />
+        </svg>
+      );
+    case 'landmarks':
+      return (
+        <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M12 3l2.5 5.5L20 9.5l-4 4 1 5.5-5-2.8-5 2.8 1-5.5-4-4 5.5-1L12 3z" className="text-cat-landmarks" stroke="currentColor" />
+        </svg>
+      );
+    case 'bulldoze':
+      return <BulldozeIcon className={className} />;
+    default:
+      return <InfoIcon className={className} />;
+  }
+}
+
+export function OverlayMenuIcon({ mode, className = 'w-4 h-4 shrink-0' }: { mode: OverlayMode; className?: string }) {
+  switch (mode) {
+    case 'power':
+      return (
+        <svg className={`${className} text-cat-electricity`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+          <path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z" />
+        </svg>
+      );
+    case 'water':
+      return (
+        <svg className={`${className} text-cat-water`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+          <path d="M12 3C12 3 6 10 6 14.5a6 6 0 0 0 12 0C18 10 12 3 12 3z" />
+        </svg>
+      );
+    case 'pollution':
+      return (
+        <svg className={`${className} text-warning`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+          <path d="M4 17h16M6 13c0-3 2.5-5 6-5s6 2 6 5" />
+        </svg>
+      );
+    case 'noise':
+      return (
+        <svg className={`${className} text-cat-fire`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+          <path d="M11 5L6 9H3v6h3l5 4V5z" />
+          <path d="M15.5 8.5a5 5 0 0 1 0 7" />
+        </svg>
+      );
+    case 'traffic':
+      return (
+        <svg className={`${className} text-cat-roads`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+          <path d="M5 20L9 4M19 20L15 4" />
+        </svg>
+      );
+    case 'land_value':
+      return (
+        <svg className={`${className} text-cat-landmarks`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+          <path d="M12 3v18M16 7H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H8" />
+        </svg>
+      );
+    case 'happiness':
+      return (
+        <svg className={`${className} text-positive`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+          <circle cx="12" cy="12" r="9" />
+          <path d="M8.5 14.5a4 4 0 0 0 7 0" />
+        </svg>
+      );
+    case 'clinic':
+      return (
+        <svg className={`${className} text-cat-healthcare`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+          <path d="M12 7v10M7 12h10" />
+        </svg>
+      );
+    case 'school':
+      return (
+        <svg className={`${className} text-cat-education`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+          <path d="M3 10l9-5 9 5-9 5-9-5z" />
+        </svg>
+      );
+    case 'fire':
+      return (
+        <svg className={`${className} text-cat-fire`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+          <path d="M12 3c2 3.5 5 5.5 5 10a5 5 0 0 1-10 0c0-2.5 1-4.5 2.5-6.5" />
+        </svg>
+      );
+    case 'police':
+      return (
+        <svg className={`${className} text-cat-police`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+          <path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6l7-3z" />
+        </svg>
+      );
+    case 'garbage':
+      return (
+        <svg className={`${className} text-cat-garbage`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+          <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" />
+        </svg>
+      );
+    case 'parks':
+      return (
+        <svg className={`${className} text-cat-parks`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+          <path d="M12 4l-5 8h10l-5-8zM12 12v8" />
+        </svg>
+      );
+    default:
+      return <OverlayIcon className={className} />;
+  }
+}
+
+export function RoadCrossSectionSvg({ mode }: { mode: RoadToolMode }) {
+  if (mode === 'street') {
+    return (
+      <svg className="w-full h-10 rounded-[4px] bg-panel-base/80" viewBox="0 0 180 40" fill="none" aria-hidden="true">
+        <rect x="10" y="26" width="22" height="6" fill="#64748B" />
+        <rect x="32" y="28" width="116" height="4" fill="#334155" />
+        <line x1="90" y1="28" x2="90" y2="32" stroke="#F2C94C" strokeWidth="1.5" strokeDasharray="2 2" />
+        <rect x="148" y="26" width="22" height="6" fill="#64748B" />
+        <path d="M21 20v6M159 20v6" stroke="#90A0B4" strokeWidth="1.5" strokeLinecap="round" />
+      </svg>
+    );
+  }
+  if (mode === 'avenue') {
+    return (
+      <svg className="w-full h-10 rounded-[4px] bg-panel-base/80" viewBox="0 0 180 40" fill="none" aria-hidden="true">
+        <rect x="6" y="25" width="18" height="7" fill="#64748B" />
+        <rect x="24" y="28" width="58" height="4" fill="#334155" />
+        <rect x="82" y="23" width="16" height="9" rx="1" fill="#5CCB7B" fillOpacity="0.7" />
+        <rect x="98" y="28" width="58" height="4" fill="#334155" />
+        <rect x="156" y="25" width="18" height="7" fill="#64748B" />
+        <circle cx="90" cy="18" r="4" fill="#6DD16F" fillOpacity="0.7" />
+      </svg>
+    );
+  }
+  if (mode === 'bridge') {
+    return (
+      <svg className="w-full h-10 rounded-[4px] bg-panel-base/80" viewBox="0 0 180 40" fill="none" aria-hidden="true">
+        <rect x="12" y="24" width="156" height="5" fill="#64748B" />
+        <path d="M40 24V10M140 24V10" stroke="#9AA5B4" strokeWidth="2" />
+        <path d="M40 10L12 24M40 10L68 24M140 10L112 24M140 10L168 24" stroke="#9AA5B4" strokeWidth="1" />
+        <path d="M10 35 Q 50 32, 90 35 T 170 35" stroke="#4F9DFF" strokeWidth="2" strokeOpacity="0.6" />
+      </svg>
+    );
+  }
   return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
-      <path d="M5 20L9 4M19 20L15 4" />
-      <path d="M12 6v3M12 12v3M12 18v2" strokeDasharray="2 2" />
+    <svg className="w-full h-10 rounded-[4px] bg-panel-base/80" viewBox="0 0 180 40" fill="none" aria-hidden="true">
+      <rect x="8" y="26" width="164" height="6" fill="#273241" />
+      <rect x="12" y="27" width="74" height="4" fill="#334155" />
+      <rect x="86" y="24" width="8" height="8" rx="1" fill="#9AA5B4" />
+      <rect x="94" y="27" width="74" height="4" fill="#334155" />
+      <line x1="49" y1="27" x2="49" y2="31" stroke="#FFFFFF" strokeWidth="1.2" strokeDasharray="3 2" />
+      <line x1="131" y1="27" x2="131" y2="31" stroke="#FFFFFF" strokeWidth="1.2" strokeDasharray="3 2" />
     </svg>
   );
 }
 
-export function ZoneCategoryIcon({ className = 'w-5 h-5' }: { className?: string }) {
+export function FacilityIsoSvg({
+  type,
+  accentColor,
+}: {
+  type: FacilityType;
+  accentColor: string;
+}) {
+  const isHealthcare = type === 'clinic' || type === 'hospital' || type === 'medical_center';
+  const isLarge = type === 'hospital' || type === 'medical_center' || type === 'large_park' || type === 'city_hall' || type === 'university' || type === 'stadium';
   return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
-      <rect x="3" y="3" width="8" height="8" rx="1.5" fill="currentColor" fillOpacity="0.18" />
-      <rect x="13" y="3" width="8" height="8" rx="1.5" />
-      <rect x="3" y="13" width="8" height="8" rx="1.5" />
-      <rect x="13" y="13" width="8" height="8" rx="1.5" fill="currentColor" fillOpacity="0.18" />
+    <svg className="w-11 h-11 flex-shrink-0" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+      <polygon
+        points={isLarge ? '24,5 43,14 24,23 5,14' : '24,10 40,18 24,26 8,18'}
+        fill="#E2E8F0"
+      />
+      <polygon
+        points={isLarge ? '5,14 24,23 24,42 5,33' : '8,18 24,26 24,38 8,30'}
+        fill="#94A3B8"
+      />
+      <polygon
+        points={isLarge ? '43,14 24,23 24,42 43,33' : '40,18 24,26 24,38 40,30'}
+        fill="#64748B"
+      />
+      {isHealthcare ? (
+        <path d="M24 10v8M20 14h8" stroke={accentColor} strokeWidth="2.5" strokeLinecap="round" />
+      ) : (
+        <circle cx="24" cy="14" r="3.5" fill={accentColor} />
+      )}
     </svg>
   );
 }
 
-export function UtilitiesIcon({ className = 'w-5 h-5' }: { className?: string }) {
+export function BulldozeIcon({ className = 'w-4 h-4' }: { className?: string }) {
   return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
-      <path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z" />
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+      <path d="M3 16h12l3-6H8l-5 6z" />
+      <circle cx="7" cy="19" r="2" />
+      <circle cx="14" cy="19" r="2" />
+      <path d="M18 17h3v-4" />
     </svg>
   );
 }
 
-export function ServicesIcon({ className = 'w-5 h-5' }: { className?: string }) {
+export function InfoIcon({ className = 'w-4 h-4' }: { className?: string }) {
   return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
-      <path d="M3 21h18M5 21V9l7-5 7 5v12" />
-      <path d="M9 21v-6h6v6" />
-      <path d="M12 8v4M10 10h4" />
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+      <path d="M12 3l8 4.5-8 4.5-8-4.5L12 3z" />
+      <path d="M4 12l8 4.5 8-4.5" />
+      <path d="M4 16.5L12 21l8-4.5" />
     </svg>
   );
 }
 
-export function ParksIcon({ className = 'w-5 h-5' }: { className?: string }) {
+export function EconomyIcon({ className = 'w-4 h-4' }: { className?: string }) {
   return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
-      <path d="M12 3l-5 7h3l-3 5h10l-3-5h3l-5-7z" />
-      <path d="M12 15v6M8 21h8" />
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+      <path d="M4 19h16" />
+      <path d="M6 15v-4M12 15V7M18 15v-6" />
     </svg>
   );
 }
 
-export function BulldozeIcon({ className = 'w-5 h-5' }: { className?: string }) {
+export function UndoIcon({ className = 'w-4 h-4' }: { className?: string }) {
   return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
-      <path d="M3 16h11v-5H6l-3 5z" />
-      <path d="M14 14h4l2 4" />
-      <path d="M20 12v7" />
-      <circle cx="6.5" cy="18.5" r="2" />
-      <circle cx="12.5" cy="18.5" r="2" />
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+      <path d="M9 14L4 9l5-5" />
+      <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
     </svg>
   );
 }
 
-export function InfoIcon({ className = 'w-5 h-5' }: { className?: string }) {
+export function RedoIcon({ className = 'w-4 h-4' }: { className?: string }) {
   return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
-      <circle cx="12" cy="12" r="9" />
-      <path d="M12 16v-4M12 8h.01" />
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+      <path d="M15 14l5-5-5-5" />
+      <path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13" />
     </svg>
   );
 }
@@ -268,7 +514,7 @@ export function HappinessFaceIcon({
             : 'happiness-very-sad';
 
   const color =
-    score >= 68 ? 'text-emerald-400' : score >= 45 ? 'text-amber-300' : 'text-rose-400';
+    score >= 68 ? 'text-positive' : score >= 45 ? 'text-warning' : 'text-negative';
 
   const svgFallback = (
     <svg
@@ -305,13 +551,7 @@ export function HappinessFaceIcon({
 }
 
 export function OverlayIcon({ className = 'w-4 h-4' }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
-      <path d="M12 3L3 8l9 5 9-5-9-5z" />
-      <path d="M3 13l9 5 9-5" />
-      <path d="M3 18l9 5 9-5" />
-    </svg>
-  );
+  return <InfoIcon className={className} />;
 }
 
 export function SettingsIcon({ className = 'w-4 h-4' }: { className?: string }) {
@@ -325,16 +565,16 @@ export function SettingsIcon({ className = 'w-4 h-4' }: { className?: string }) 
 
 export function PowerBoltIcon({ className = 'w-3.5 h-3.5' }: { className?: string }) {
   return (
-    <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true">
-      <path d="M13 2L4.5 13.5H11L10 22l8.5-11.5H12L13 2z" />
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+      <path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z" />
     </svg>
   );
 }
 
 export function WaterDropIcon({ className = 'w-3.5 h-3.5' }: { className?: string }) {
   return (
-    <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true">
-      <path d="M12 2.5C8.5 7.2 6 10.6 6 14.2a6 6 0 0 0 12 0c0-3.6-2.5-7-6-11.7z" />
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+      <path d="M12 2.5C12 2.5 6 9.5 6 14a6 6 0 0 0 12 0c0-4.5-6-11.5-6-11.5z" />
     </svg>
   );
 }
@@ -348,44 +588,36 @@ export function TrendArrowIcon({
 }) {
   if (trend === 1) {
     return (
-      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" className={`${className} text-emerald-400`} aria-label="Population growing">
-        <path d="M3 11L7.5 6.5L10 9L13.5 5" />
-        <path d="M10.5 5H13.5V8" />
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className={`${className} text-positive`} aria-label="Population growing">
+        <path d="M12 19V5" />
+        <path d="M6 11l6-6 6 6" />
       </svg>
     );
   }
   if (trend === -1) {
     return (
-      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" className={`${className} text-rose-400`} aria-label="Population declining">
-        <path d="M3 5L7.5 9.5L10 7L13.5 11" />
-        <path d="M10.5 11H13.5V8" />
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className={`${className} text-negative`} aria-label="Population declining">
+        <path d="M12 5v14" />
+        <path d="M6 13l6 6 6-6" />
       </svg>
     );
   }
   return (
-    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" className={`${className} text-slate-400`} aria-label="Population steady">
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" className={`${className} text-text-muted`} aria-label="Population steady">
       <path d="M3 8h10" />
     </svg>
   );
 }
 
 export function ZonePatternBadge({ zoneType }: { zoneType: ZoneType }) {
-  const cls =
-    zoneType === 'res_low' || zoneType === 'res_high'
-      ? 'cb-res'
-      : zoneType === 'com_low' || zoneType === 'com_high'
-        ? 'cb-com'
-        : 'cb-ind';
-  const letter =
-    zoneType === 'res_low' || zoneType === 'res_high'
-      ? 'R'
-      : zoneType === 'com_low' || zoneType === 'com_high'
-        ? 'C'
-        : 'I';
+  const isRes = zoneType === 'res_low' || zoneType === 'res_high';
+  const isCom = zoneType === 'com_low' || zoneType === 'com_high';
+  const cls = isRes ? 'bg-zone-r text-on-zone-r' : isCom ? 'bg-zone-c text-on-zone-c' : 'bg-zone-i text-on-zone-i';
+  const letter = isRes ? 'R' : isCom ? 'C' : 'I';
   return (
     <span
       aria-hidden="true"
-      className={`w-4 h-4 rounded-[4px] border border-white/30 inline-flex items-center justify-center text-[9px] font-black text-slate-950 shrink-0 ${cls}`}
+      className={`w-6 h-6 rounded-[4px] inline-flex items-center justify-center text-[12px] font-semibold shrink-0 ${cls}`}
     >
       {letter}
     </span>

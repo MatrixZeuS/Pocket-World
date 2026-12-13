@@ -5,16 +5,16 @@
 export const GAME_NAME = 'Tiny Metropolis';
 
 // Grid & Chunking
-export const GRID_SIZE = 64; // 64 x 64 cells
+export const GRID_SIZE = 96; // 96 x 96 cells
 export const CHUNK_SIZE = 16; // 16 x 16 cells per terrain chunk
-export const CHUNKS_PER_AXIS = GRID_SIZE / CHUNK_SIZE; // 4 x 4 = 16 chunks
+export const CHUNKS_PER_AXIS = GRID_SIZE / CHUNK_SIZE; // 6 x 6 = 36 chunks
 export const CELL_SIZE = 1.0;
-export const TOTAL_CELLS = GRID_SIZE * GRID_SIZE; // 4096
+export const TOTAL_CELLS = GRID_SIZE * GRID_SIZE; // 9216
 
 // Elevation & Buildability
 export const WATER_LEVEL = 0.0;
-export const MIN_HEIGHT = -2.6;
-export const MAX_HEIGHT = 4.5;
+export const MIN_HEIGHT = -3.0;
+export const MAX_HEIGHT = 11.5;
 export const SLOPE_LIMIT = 0.48; // max neighbor height delta for buildable cells
 export const HEIGHT_QUANT_SCALE = 1000; // Int16 quantization factor for compact saves
 
@@ -30,7 +30,7 @@ export const UPKEEP_AVENUE = 2.0;
 export const UPKEEP_BRIDGE = 3.0;
 export const UPKEEP_HIGHWAY = 3.5;
 export const BULLDOZE_ROAD_REFUND_RATE = 0.5;
-export const MAX_BRIDGE_LENGTH = 4;
+export const MAX_BRIDGE_LENGTH = 12;
 
 // Traffic & Pedestrians
 export const MAX_VEHICLES = 300;
@@ -52,28 +52,29 @@ export const ROAD_TRAFFIC_SPECS = {
 export const SIM_TICKS_PER_SEC = 4;
 export const SIM_FIXED_DT = 1 / SIM_TICKS_PER_SEC; // 0.25s
 export const SIM_DAYS_PER_MONTH = 3;
-export const DAY_CYCLE_DURATION_SEC = 30; // 1 in-game day = 30s at 1x
+export const DAY_CYCLE_DURATION_SEC = 30; // 1 in-game calendar day = 30s at 1x
+export const DAY_NIGHT_CYCLE_DURATION_SEC = 780; // Full day-to-night cycle = 13 min at 1x (< 15 min)
 export const SIM_FRAME_BUDGET_MS = 18; // reduce per-tick slice work if frame rises above 18ms
 export const CLASSIC_NEGATIVE_MONTHS_LIMIT = 3;
 export const CLASSIC_ABANDON_TICKS = 160; // ~40s unserved before abandonment in Classic mode
 
 // Zoning & Buildings
 export const ZONE_ROAD_RANGE = 2; // max distance from road
-export const MAX_TREES = 1200;
-export const MAX_BUILDINGS = 1024;
-export const MAX_FACILITIES = 256;
+export const MAX_TREES = 2200;
+export const MAX_BUILDINGS = 1600;
+export const MAX_FACILITIES = 360;
 export const BUILD_SPAWN_DURATION_SEC = 3.0;
 export const BUILDING_SPAWN_INTERVAL_SEC = 2.0;
 
 // History & Save
 export const MAX_UNDO_STEPS = 30;
 export const AUTOSAVE_INTERVAL_MS = 30000;
-export const SAVE_VERSION = 2;
-export const SAVE_STORAGE_KEY = 'tiny_metropolis_save_v2';
+export const SAVE_VERSION = 3;
+export const SAVE_STORAGE_KEY = 'tiny_metropolis_save_v3';
 
 // Camera & Input
 export const CAMERA_MIN_DISTANCE = 10;
-export const CAMERA_MAX_DISTANCE = 85;
+export const CAMERA_MAX_DISTANCE = 128;
 export const CAMERA_MIN_POLAR = 0.25;
 export const CAMERA_MAX_POLAR = Math.PI * 0.45;
 export const CAMERA_DAMPING = 0.08;
@@ -165,13 +166,15 @@ export const DEFAULT_TAX_RATES = {
   industrial: 9,
 } as const;
 
-// Flat-shaded low-poly city palette
+// Terrain & city architectural palette
 export const PALETTE = {
   grassLight: 0x7cb97a,
   grassMid: 0x67a368,
-  grassHill: 0x5c9460,
+  grassHill: 0x568c5a,
   sandShore: 0xdfd0a8,
-  rockSlope: 0x8a877e,
+  rockSlope: 0x7c7b74,
+  rockAlpine: 0x686e78,
+  rockSnow: 0xf4f8fc,
   riverBed: 0x4c7c91,
   waterSurface: 0x4b9bc4,
   waterFoam: 0xeaf6fb,

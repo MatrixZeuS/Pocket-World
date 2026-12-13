@@ -11,32 +11,30 @@ import {
 import {
   COST_AVENUE,
   COST_BRIDGE,
-  COST_BUS_STOP_STUB,
   COST_HIGHWAY,
   COST_STREET,
   CitySettings,
   DriveSide,
   GAME_NAME,
+  GRID_SIZE,
   MILESTONES,
   MilestoneDef,
   MilestoneId,
   QualityPreset,
   TextureSetting,
-  UPKEEP_AVENUE,
-  UPKEEP_BRIDGE,
-  UPKEEP_HIGHWAY,
-  UPKEEP_STREET,
   WeatherType,
 } from '../game/constants';
-import { DevDebugStats, InspectedCellInfo } from '../game/engine';
+import { DevDebugStats, InspectedCellInfo, SavedCityMeta } from '../game/engine';
 import {
   FACILITY_DEFS,
+  FacilityDef,
   FacilityType,
+  FacilityUiCategory,
   VALID_FACILITY_TYPES,
 } from '../game/facilities';
-import { DockCategory } from '../game/input';
-import { OVERLAY_OPTIONS, OverlayMode } from '../game/overlays';
-import { RoadToolMode } from '../game/roads';
+import { DockCategory, isFacilityDockCategory } from '../game/input';
+import { OverlayMode } from '../game/overlays';
+import { RoadPathMode, RoadToolMode } from '../game/roads';
 import { DemandMeters, SimSpeed } from '../game/sim';
 import { generateRandomSeed } from '../game/terrain';
 import { TrafficStatsSnapshot } from '../game/traffic';
@@ -47,21 +45,20 @@ import {
   BulldozeIcon,
   CloseIcon,
   DiceIcon,
+  DockCategorySvg,
+  EconomyIcon,
+  FacilityIsoSvg,
   HappinessFaceIcon,
   InfoIcon,
-  OverlayIcon,
-  ParksIcon,
+  OverlayMenuIcon,
   PowerBoltIcon,
-  RoadCategoryIcon,
-  ServicesIcon,
+  RedoIcon,
+  RoadCrossSectionSvg,
   SettingsIcon,
   TrendArrowIcon,
-  UtilitiesIcon,
+  UndoIcon,
   WaterDropIcon,
-  ZoneCategoryIcon,
-  ZonePatternBadge,
   getFacilityThumbId,
-  getZoneThumbId,
 } from './CityIcons';
 
 export interface CityUIProps {
@@ -69,6 +66,8 @@ export interface CityUIProps {
   webglError: boolean;
   category: DockCategory;
   roadMode: RoadToolMode;
+  roadPathMode: RoadPathMode;
+  roadUpgradeMode: boolean;
   zoneType: ZoneType;
   zonePaintMode: ZonePaintMode;
   brushSize: number;
@@ -87,6 +86,7 @@ export interface CityUIProps {
   metrics: CityMetricsSummary;
   taxRates: TaxRates;
   serviceBudgetPct: number;
+  loanPrincipal: number;
   budgetHistory: MonthlyBudgetRecord[];
   unlockedMilestones: MilestoneId[];
   milestoneBanner: MilestoneDef | null;
@@ -94,12 +94,26 @@ export interface CityUIProps {
   advisorTips: string[];
   advisorDismissed: boolean;
   seed: string;
+  hasSavedCity: boolean;
+  savedCityMeta: SavedCityMeta | null;
   canUndo: boolean;
   canRedo: boolean;
   buildingCount: number;
   facilityCount: number;
   roadCount: number;
   zonedCount: number;
+  categoryCoverage: Record<FacilityUiCategory, string>;
+  camYawRad: number;
+  camFocusCell: { gx: number; gz: number };
+  minimapGrid: Uint8Array;
+  minimapVersion: number;
+  worldCallouts: Array<{
+    id: number;
+    kind: 'power' | 'water' | 'abandoned';
+    label: string;
+    x: number;
+    y: number;
+  }>;
   livePreviewCost: number | null;
   livePreviewCount: number;
   livePreviewValid: boolean;
@@ -116,9 +130,15 @@ export interface CityUIProps {
   assetIcons: Record<string, string>;
   assetFiles: Record<string, string>;
 
-  onStart: (mode: GameMode, sandbox: boolean) => void;
+  onContinue: () => void;
+  onStart: (seed: string, mode: GameMode, sandbox: boolean) => void;
   onSelectCategory: (cat: DockCategory) => void;
+  onToggleBulldoze: () => void;
+  onEnterInfoView: (initialOverlay?: OverlayMode) => void;
+  onExitInfoView: () => void;
   onSelectRoadMode: (mode: RoadToolMode) => void;
+  onSelectRoadPathMode: (mode: RoadPathMode) => void;
+  onToggleRoadUpgradeMode: () => void;
   onSelectZoneType: (zone: ZoneType) => void;
   onSelectZonePaintMode: (mode: ZonePaintMode) => void;
   onSelectBrushSize: (size: number) => void;
@@ -132,6 +152,9 @@ export interface CityUIProps {
   onSetModeAndSandbox: (mode: GameMode, sandbox: boolean) => void;
   onSetTaxRates: (rates: TaxRates) => void;
   onSetServiceBudgetPct: (pct: number) => void;
+  onTakeLoan: (amount: number) => void;
+  onRepayLoan: (amount: number) => void;
+  onFocusMinimapCell: (gx: number, gz: number) => void;
   onDismissAdvisor: () => void;
   onDismissMilestoneBanner: () => void;
   onExportJson: () => void;
@@ -143,123 +166,98 @@ export interface CityUIProps {
   onPlayUiSound?: () => void;
 }
 
-const CATEGORIES: Array<{
-  id: DockCategory;
+const TOOLBAR_CATEGORIES: Array<{
+  id: Exclude<DockCategory, 'bulldoze' | 'info'>;
   label: string;
-  assetIcon: string;
-  Icon: React.ComponentType<{ className?: string }>;
+  mobileLabel: string;
 }> = [
-  { id: 'roads', label: 'Roads', assetIcon: 'street', Icon: RoadCategoryIcon },
-  { id: 'zones', label: 'Zones', assetIcon: 'residential', Icon: ZoneCategoryIcon },
-  { id: 'utilities', label: 'Utilities', assetIcon: 'coal-plant', Icon: UtilitiesIcon },
-  { id: 'services', label: 'Services', assetIcon: 'fire-station', Icon: ServicesIcon },
-  { id: 'parks', label: 'Parks', assetIcon: 'small-park', Icon: ParksIcon },
-  { id: 'bulldoze', label: 'Bulldoze', assetIcon: 'bulldoze', Icon: BulldozeIcon },
-  { id: 'info', label: 'Info', assetIcon: 'info', Icon: InfoIcon },
+  { id: 'zones', label: 'Zones', mobileLabel: 'Zones' },
+  { id: 'roads', label: 'Roads', mobileLabel: 'Roads' },
+  { id: 'electricity', label: 'Electricity', mobileLabel: 'Power' },
+  { id: 'water', label: 'Water', mobileLabel: 'Water' },
+  { id: 'garbage', label: 'Garbage', mobileLabel: 'Garbage' },
+  { id: 'healthcare', label: 'Healthcare', mobileLabel: 'Health' },
+  { id: 'fire', label: 'Fire', mobileLabel: 'Fire' },
+  { id: 'police', label: 'Police', mobileLabel: 'Police' },
+  { id: 'education', label: 'Education', mobileLabel: 'Educate' },
+  { id: 'parks', label: 'Parks', mobileLabel: 'Parks' },
+  { id: 'landmarks', label: 'Landmarks', mobileLabel: 'Landmarks' },
 ];
+
+const FACILITY_CATEGORY_META: Record<
+  FacilityUiCategory,
+  { title: string; dotClass: string; hex: string }
+> = {
+  electricity: { title: 'Electricity utilities', dotClass: 'bg-cat-electricity', hex: '#F2C94C' },
+  water: { title: 'Water supply', dotClass: 'bg-cat-water', hex: '#4F9DFF' },
+  garbage: { title: 'Sanitation services', dotClass: 'bg-cat-garbage', hex: '#5CCB7B' },
+  healthcare: { title: 'Healthcare services', dotClass: 'bg-cat-healthcare', hex: '#F26885' },
+  fire: { title: 'Fire protection', dotClass: 'bg-cat-fire', hex: '#F5823D' },
+  police: { title: 'Police protection', dotClass: 'bg-cat-police', hex: '#5AA9F5' },
+  education: { title: 'Education & research', dotClass: 'bg-cat-education', hex: '#A97DF5' },
+  parks: { title: 'Parks & plazas', dotClass: 'bg-cat-parks', hex: '#6DD16F' },
+  landmarks: { title: 'Civic landmarks', dotClass: 'bg-cat-landmarks', hex: '#E8C547' },
+};
 
 const ROAD_OPTIONS: Array<{
   id: RoadToolMode;
   label: string;
   cost: number;
-  upkeep: number;
+  specLeft: string;
+  specRight: string;
   milestone: MilestoneId;
-  hint: string;
 }> = [
   {
     id: 'street',
     label: 'Street',
     cost: COST_STREET,
-    upkeep: UPKEEP_STREET,
+    specLeft: '2 lanes, sidewalks',
+    specRight: '1,200 veh/h',
     milestone: 'hamlet',
-    hint: '2-lane neighborhood street with sidewalks & streetlamps',
   },
   {
     id: 'avenue',
     label: 'Avenue',
     cost: COST_AVENUE,
-    upkeep: UPKEEP_AVENUE,
+    specLeft: '4 lanes, median',
+    specRight: '3,600 veh/h',
     milestone: 'village',
-    hint: '4-lane tree-lined arterial for higher traffic flow',
   },
   {
     id: 'bridge',
     label: 'Bridge',
     cost: COST_BRIDGE,
-    upkeep: UPKEEP_BRIDGE,
+    specLeft: '4 lanes, water span',
+    specRight: '3,600 veh/h',
     milestone: 'hamlet',
-    hint: 'Crosses rivers & lakes (up to 4 water cells per span)',
   },
   {
     id: 'highway',
     label: 'Highway',
     cost: COST_HIGHWAY,
-    upkeep: UPKEEP_HIGHWAY,
+    specLeft: '6 lanes, express',
+    specRight: '6,000 veh/h',
     milestone: 'city',
-    hint: 'High-speed trunk road moving heavy commuter & freight volume',
   },
 ];
 
-const ZONE_OPTIONS: Array<{
-  id: ZoneType;
-  label: string;
-  swatch: string;
-  milestone: MilestoneId;
-  hint: string;
-}> = [
-  {
-    id: 'res_low',
-    label: 'Res Low',
-    swatch: '#4ade80',
-    milestone: 'hamlet',
-    hint: 'Low-density cottages & yards for growing families',
-  },
-  {
-    id: 'res_high',
-    label: 'Res High',
-    swatch: '#16a34a',
-    milestone: 'village',
-    hint: 'High-density apartments & towers near transit & parks',
-  },
-  {
-    id: 'com_low',
-    label: 'Com Low',
-    swatch: '#60a5fa',
-    milestone: 'hamlet',
-    hint: 'Neighborhood cafes, shops & corner markets',
-  },
-  {
-    id: 'com_high',
-    label: 'Com High',
-    swatch: '#2563eb',
-    milestone: 'village',
-    hint: 'High-rise offices & bustling commercial plazas',
-  },
-  {
-    id: 'ind',
-    label: 'Industrial',
-    swatch: '#fbbf24',
-    milestone: 'hamlet',
-    hint: 'Workshops & factories creating jobs & freight (keep away from homes)',
-  },
+const INFO_VIEW_ITEMS: Array<{ id: OverlayMode; label: string }> = [
+  { id: 'power', label: 'Power' },
+  { id: 'water', label: 'Water' },
+  { id: 'pollution', label: 'Pollution' },
+  { id: 'noise', label: 'Noise' },
+  { id: 'traffic', label: 'Traffic' },
+  { id: 'land_value', label: 'Land value' },
+  { id: 'happiness', label: 'Happiness' },
+  { id: 'clinic', label: 'Health' },
+  { id: 'school', label: 'Education' },
+  { id: 'fire', label: 'Fire' },
+  { id: 'police', label: 'Police' },
+  { id: 'garbage', label: 'Garbage' },
+  { id: 'parks', label: 'Parks' },
 ];
 
-const OVERLAY_SWATCHES: Record<OverlayMode, string> = {
-  none: '#64748b',
-  traffic: '#22c55e',
-  power: '#facc15',
-  water: '#38bdf8',
-  pollution: '#b45309',
-  noise: '#a855f7',
-  land_value: '#10b981',
-  happiness: '#34d399',
-  fire: '#ef4444',
-  police: '#3b82f6',
-  clinic: '#14b8a6',
-  school: '#f59e0b',
-  garbage: '#84cc16',
-  parks: '#4ade80',
-};
+type EconomyTab = 'overview' | 'taxes' | 'services' | 'loans';
 
 function getMilestoneRequirementLabel(id: MilestoneId): string {
   const m = MILESTONES.find((item) => item.id === id);
@@ -320,7 +318,7 @@ function AnimatedCounter({
 
     const startVal = currentRef.current;
     const startTime = performance.now();
-    const duration = 280;
+    const duration = 240;
     let raf = 0;
 
     const step = (now: number) => {
@@ -351,7 +349,19 @@ function AnimatedCounter({
   );
 }
 
-function BudgetChartCanvas({ history }: { history: MonthlyBudgetRecord[] }) {
+function MinimapCanvas({
+  grid,
+  version,
+  focusCell,
+  yawRad,
+  onFocusCell,
+}: {
+  grid: Uint8Array;
+  version: number;
+  focusCell: { gx: number; gz: number };
+  yawRad: number;
+  onFocusCell: (gx: number, gz: number) => void;
+}) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
@@ -360,113 +370,398 @@ function BudgetChartCanvas({ history }: { history: MonthlyBudgetRecord[] }) {
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const w = canvas.width;
-    const h = canvas.height;
-    ctx.clearRect(0, 0, w, h);
-
-    ctx.fillStyle = '#091224';
-    ctx.fillRect(0, 0, w, h);
-
-    const padL = 42;
-    const padR = 14;
-    const padT = 14;
-    const padB = 22;
-    const plotW = w - padL - padR;
-    const plotH = h - padT - padB;
-
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.09)';
-    ctx.lineWidth = 1;
-    for (let i = 0; i <= 3; i++) {
-      const y = padT + (plotH * i) / 3;
-      ctx.beginPath();
-      ctx.moveTo(padL, y);
-      ctx.lineTo(w - padR, y);
-      ctx.stroke();
+    const size = GRID_SIZE;
+    const img = ctx.createImageData(size, size);
+    const data = img.data;
+    for (let i = 0; i < size * size; i++) {
+      const code = grid[i] ?? 0;
+      const off = i * 4;
+      let r = 42;
+      let g = 54;
+      let b = 71;
+      if (code === 1) {
+        r = 59;
+        g = 121;
+        b = 184;
+      } else if (code === 2) {
+        r = 100;
+        g = 116;
+        b = 139;
+      } else if (code === 3) {
+        r = 109;
+        g = 209;
+        b = 111;
+      } else if (code === 4) {
+        r = 90;
+        g = 169;
+        b = 245;
+      } else if (code === 5) {
+        r = 242;
+        g = 201;
+        b = 76;
+      } else if (code === 6) {
+        r = 226;
+        g = 232;
+        b = 240;
+      }
+      data[off] = r;
+      data[off + 1] = g;
+      data[off + 2] = b;
+      data[off + 3] = 255;
     }
+    ctx.putImageData(img, 0, 0);
 
-    if (history.length === 0) {
-      ctx.fillStyle = '#94a3b8';
-      ctx.font = '11px system-ui, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText('Monthly history records after Month 1 settles', w / 2, h / 2 + 4);
-      return;
-    }
+    // Draw camera viewport box around focus cell
+    const boxW = 16;
+    const boxH = 12;
+    const bx = Math.max(0, Math.min(size - boxW, Math.round(focusCell.gx - boxW / 2)));
+    const bz = Math.max(0, Math.min(size - boxH, Math.round(focusCell.gz - boxH / 2)));
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+    ctx.lineWidth = 1.25;
+    ctx.strokeRect(bx + 0.5, bz + 0.5, boxW, boxH);
+  }, [grid, version, focusCell.gx, focusCell.gz]);
 
-    let maxVal = 100;
-    for (const r of history) {
-      maxVal = Math.max(maxVal, r.income, r.expenses);
-    }
-    maxVal = Math.ceil(maxVal / 50) * 50;
+  const handleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const gx = Math.max(0, Math.min(GRID_SIZE - 1, Math.floor(((e.clientX - rect.left) / rect.width) * GRID_SIZE)));
+    const gz = Math.max(0, Math.min(GRID_SIZE - 1, Math.floor(((e.clientY - rect.top) / rect.height) * GRID_SIZE)));
+    onFocusCell(gx, gz);
+  };
 
-    ctx.fillStyle = '#94a3b8';
-    ctx.font = '10px system-ui, sans-serif';
-    ctx.textAlign = 'right';
-    ctx.fillText(`$${maxVal}`, padL - 6, padT + 4);
-    ctx.fillText('$0', padL - 6, padT + plotH + 3);
-
-    const drawSeries = (vals: number[], stroke: string) => {
-      ctx.strokeStyle = stroke;
-      ctx.lineWidth = 2.4;
-      ctx.beginPath();
-      vals.forEach((val, idx) => {
-        const x =
-          vals.length === 1
-            ? padL + plotW * 0.5
-            : padL + (plotW * idx) / (vals.length - 1);
-        const y = padT + plotH - (val / maxVal) * plotH;
-        if (idx === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      });
-      ctx.stroke();
-
-      ctx.fillStyle = stroke;
-      vals.forEach((val, idx) => {
-        const x =
-          vals.length === 1
-            ? padL + plotW * 0.5
-            : padL + (plotW * idx) / (vals.length - 1);
-        const y = padT + plotH - (val / maxVal) * plotH;
-        ctx.beginPath();
-        ctx.arc(x, y, 2.8, 0, Math.PI * 2);
-        ctx.fill();
-      });
-    };
-
-    drawSeries(
-      history.map((r) => r.income),
-      '#34d399'
-    );
-    drawSeries(
-      history.map((r) => r.expenses),
-      '#fb7185'
-    );
-
-    ctx.fillStyle = '#cbd5e1';
-    ctx.font = '10px system-ui, sans-serif';
-    ctx.textAlign = 'left';
-    ctx.fillText(history[0].monthLabel, padL, h - 6);
-    if (history.length > 1) {
-      ctx.textAlign = 'right';
-      ctx.fillText(history[history.length - 1].monthLabel, w - padR, h - 6);
-    }
-  }, [history]);
+  const deg = Math.round((-yawRad * 180) / Math.PI);
 
   return (
-    <canvas
-      ref={canvasRef}
-      width={360}
-      height={130}
-      className="w-full h-[130px] rounded-xl border border-white/15 bg-[#091224]"
-      aria-label="Income versus Expenses over the last 12 months"
-    />
+    <div
+      className="relative w-28 h-24 rounded-[8px] bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] overflow-hidden p-1.5"
+      data-testid="minimap-panel"
+    >
+      <div className="w-full h-full rounded-[4px] bg-panel-nested relative overflow-hidden">
+        <canvas
+          ref={canvasRef}
+          width={GRID_SIZE}
+          height={GRID_SIZE}
+          onClick={handleClick}
+          aria-label="City minimap, click to pan camera"
+          className="w-full h-full block cursor-pointer"
+        />
+        <div
+          className="pointer-events-none absolute top-1 right-1 w-5 h-5 rounded-full bg-panel-base/90 border border-white/10 flex items-center justify-center"
+          style={{ transform: `rotate(${deg}deg)` }}
+          title="North direction"
+        >
+          <span className="text-[10px] font-semibold text-selection leading-none">N</span>
+        </div>
+      </div>
+    </div>
   );
 }
 
-interface ToolHoverMeta {
+function EconomyLineChartSvg({ history }: { history: MonthlyBudgetRecord[] }) {
+  const width = 440;
+  const height = 120;
+  const padL = 40;
+  const padR = 14;
+  const padT = 14;
+  const padB = 22;
+  const plotW = width - padL - padR;
+  const plotH = height - padT - padB;
+
+  if (history.length === 0) {
+    return (
+      <div className="h-36 w-full rounded-[4px] bg-panel-base/60 border border-white/[0.06] flex items-center justify-center text-[12px] text-text-muted">
+        Monthly history records after Month 1 settles
+      </div>
+    );
+  }
+
+  let maxVal = 200;
+  for (const r of history) {
+    maxVal = Math.max(maxVal, r.income, r.expenses);
+  }
+  maxVal = Math.ceil(maxVal / 100) * 100;
+
+  const toPoint = (val: number, idx: number) => {
+    const x = history.length === 1 ? padL + plotW * 0.5 : padL + (plotW * idx) / (history.length - 1);
+    const y = padT + plotH - (val / maxVal) * plotH;
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  };
+
+  const incomePts = history.map((r, i) => toPoint(r.income, i)).join(' ');
+  const expensePts = history.map((r, i) => toPoint(r.expenses, i)).join(' ');
+
+  return (
+    <svg
+      className="w-full h-36"
+      viewBox={`0 0 ${width} ${height}`}
+      fill="none"
+      aria-label="12 month income and expense line chart"
+    >
+      <g stroke="#FFFFFF" strokeOpacity="0.08" strokeWidth="1">
+        <line x1={padL} y1={padT} x2={width - padR} y2={padT} />
+        <line x1={padL} y1={padT + plotH * 0.33} x2={width - padR} y2={padT + plotH * 0.33} />
+        <line x1={padL} y1={padT + plotH * 0.66} x2={width - padR} y2={padT + plotH * 0.66} />
+        <line x1={padL} y1={padT + plotH} x2={width - padR} y2={padT + plotH} />
+      </g>
+      <text x="4" y={padT + 4} fill="#90A0B4" fontSize="10">
+        ${maxVal >= 1000 ? `${(maxVal / 1000).toFixed(1)}k` : maxVal}
+      </text>
+      <text x="4" y={padT + plotH * 0.5 + 3} fill="#90A0B4" fontSize="10">
+        ${Math.round(maxVal * 0.5) >= 1000 ? `${(maxVal * 0.0005).toFixed(1)}k` : Math.round(maxVal * 0.5)}
+      </text>
+      <text x="16" y={padT + plotH + 3} fill="#90A0B4" fontSize="10">
+        $0
+      </text>
+      {history.length === 1 ? (
+        <>
+          <circle
+            cx={padL + plotW * 0.5}
+            cy={padT + plotH - (history[0].income / maxVal) * plotH}
+            r="4"
+            fill="#5CCB7B"
+          />
+          <circle
+            cx={padL + plotW * 0.5}
+            cy={padT + plotH - (history[0].expenses / maxVal) * plotH}
+            r="4"
+            fill="#F47A6E"
+          />
+        </>
+      ) : (
+        <>
+          <polyline
+            points={incomePts}
+            stroke="#5CCB7B"
+            strokeWidth="2.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+          <polyline
+            points={expensePts}
+            stroke="#F47A6E"
+            strokeWidth="2.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </>
+      )}
+      <text x={padL} y={height - 4} fill="#90A0B4" fontSize="10">
+        {history[0].monthLabel}
+      </text>
+      {history.length > 1 && (
+        <text x={width - padR - 44} y={height - 4} fill="#90A0B4" fontSize="10">
+          {history[history.length - 1].monthLabel}
+        </text>
+      )}
+    </svg>
+  );
+}
+
+function getFacilityCapacityInfo(def: FacilityDef): { metricLabel: string; metricVal: string; footerText: string } {
+  if (def.powerOutput > 0) {
+    return {
+      metricLabel: 'Output',
+      metricVal: `${def.powerOutput} MW`,
+      footerText: def.solarScaled ? 'Clean daytime power (0 at night)' : `Powers ~${Math.round(def.powerOutput * 1.4)} homes`,
+    };
+  }
+  if (def.waterOutput > 0) {
+    return {
+      metricLabel: 'Output',
+      metricVal: `${def.waterOutput} kL`,
+      footerText: def.requiresWaterEdge ? 'Place touching river or lake edge' : 'Supplies piped pressure anywhere',
+    };
+  }
+  if (def.uiCategory === 'healthcare') {
+    const beds = def.id === 'clinic' ? 120 : def.id === 'hospital' ? 1200 : 2600;
+    return {
+      metricLabel: 'Capacity',
+      metricVal: `${beds.toLocaleString()} beds`,
+      footerText: `Covers ~${(beds * 3).toLocaleString()} residents`,
+    };
+  }
+  if (def.serviceRadius > 0) {
+    return {
+      metricLabel: 'Footprint',
+      metricVal: `${def.footprint}x${def.footprint}`,
+      footerText: `Radius ${def.serviceRadius} cells coverage`,
+    };
+  }
+  return {
+    metricLabel: 'Footprint',
+    metricVal: `${def.footprint}x${def.footprint}`,
+    footerText: def.summary,
+  };
+}
+
+function buildLegendData(
+  overlay: OverlayMode,
+  metrics: CityMetricsSummary,
+  trafficStats: TrafficStatsSnapshot,
+  categoryCoverage: Record<FacilityUiCategory, string>
+): {
   title: string;
-  costText: string;
-  upkeepText?: string;
-  summary: string;
+  statText: string;
+  statColor: string;
+  lowLabel: string;
+  highLabel: string;
+  gradientClass: string;
+  alertText: string | null;
+} {
+  switch (overlay) {
+    case 'power':
+      return {
+        title: 'Power grid legend',
+        statText: `${metrics.powerCapacity} / ${metrics.powerDemand} MW`,
+        statColor: metrics.powerCapacity >= metrics.powerDemand ? 'text-positive' : 'text-negative',
+        lowLabel: 'No supply',
+        highLabel: 'Supplied',
+        gradientClass: 'from-negative via-warning to-positive',
+        alertText:
+          metrics.unpoweredCount > 0
+            ? `${metrics.unpoweredCount} ${metrics.unpoweredCount === 1 ? 'building has' : 'buildings have'} no power.`
+            : null,
+      };
+    case 'water':
+      return {
+        title: 'Water network legend',
+        statText: `${metrics.waterCapacity} / ${metrics.waterDemand} kL`,
+        statColor: metrics.waterCapacity >= metrics.waterDemand ? 'text-cat-water' : 'text-negative',
+        lowLabel: 'No water',
+        highLabel: 'Pressurized',
+        gradientClass: 'from-negative via-warning to-cat-water',
+        alertText:
+          metrics.unwateredCount > 0
+            ? `${metrics.unwateredCount} ${metrics.unwateredCount === 1 ? 'building has' : 'buildings have'} no water.`
+            : null,
+      };
+    case 'traffic':
+      return {
+        title: 'Traffic flow legend',
+        statText: `${trafficStats.activeVehicles} vehicles`,
+        statColor: trafficStats.overloadedStreetCount > 0 ? 'text-warning' : 'text-positive',
+        lowLabel: 'Smooth flow',
+        highLabel: 'Congested',
+        gradientClass: 'from-positive via-warning to-negative',
+        alertText:
+          trafficStats.overloadedStreetCount > 0
+            ? `${trafficStats.overloadedStreetCount} congested road segments.`
+            : null,
+      };
+    case 'pollution':
+      return {
+        title: 'Air quality legend',
+        statText: `${metrics.pollutedCount} exposed`,
+        statColor: metrics.pollutedCount > 0 ? 'text-warning' : 'text-positive',
+        lowLabel: 'Clean air',
+        highLabel: 'Heavy smog',
+        gradientClass: 'from-positive via-warning to-negative',
+        alertText:
+          metrics.pollutedCount > 0
+            ? 'Move coal plants or factories away from neighborhoods.'
+            : null,
+      };
+    case 'noise':
+      return {
+        title: 'Noise level legend',
+        statText: `${metrics.noisyCount} loud lots`,
+        statColor: metrics.noisyCount > 0 ? 'text-warning' : 'text-positive',
+        lowLabel: 'Quiet',
+        highLabel: 'Noisy',
+        gradientClass: 'from-positive via-warning to-negative',
+        alertText: null,
+      };
+    case 'happiness':
+      return {
+        title: 'Citizen happiness',
+        statText: `${metrics.happiness}% avg`,
+        statColor: metrics.happiness >= 65 ? 'text-positive' : metrics.happiness >= 45 ? 'text-warning' : 'text-negative',
+        lowLabel: 'Unhappy',
+        highLabel: 'Thriving',
+        gradientClass: 'from-negative via-warning to-positive',
+        alertText: null,
+      };
+    case 'land_value':
+      return {
+        title: 'Land value legend',
+        statText: `${metrics.avgLandValue}/100 avg`,
+        statColor: 'text-cat-landmarks',
+        lowLabel: 'Low value',
+        highLabel: 'Prime land',
+        gradientClass: 'from-panel-nested via-cat-parks to-cat-landmarks',
+        alertText: null,
+      };
+    case 'clinic':
+      return {
+        title: 'Healthcare coverage',
+        statText: `${categoryCoverage.healthcare} covered`,
+        statColor: 'text-cat-healthcare',
+        lowLabel: 'Uncovered',
+        highLabel: 'Full care',
+        gradientClass: 'from-negative via-warning to-cat-healthcare',
+        alertText: null,
+      };
+    case 'school':
+      return {
+        title: 'Education coverage',
+        statText: `${categoryCoverage.education} covered`,
+        statColor: 'text-cat-education',
+        lowLabel: 'Uncovered',
+        highLabel: 'Full access',
+        gradientClass: 'from-negative via-warning to-cat-education',
+        alertText: null,
+      };
+    case 'fire':
+      return {
+        title: 'Fire coverage',
+        statText: `${categoryCoverage.fire} covered`,
+        statColor: 'text-cat-fire',
+        lowLabel: 'At risk',
+        highLabel: 'Protected',
+        gradientClass: 'from-negative via-warning to-positive',
+        alertText: null,
+      };
+    case 'police':
+      return {
+        title: 'Police coverage',
+        statText: `${categoryCoverage.police} covered`,
+        statColor: 'text-cat-police',
+        lowLabel: 'Uncovered',
+        highLabel: 'Patrolled',
+        gradientClass: 'from-negative via-warning to-cat-police',
+        alertText: null,
+      };
+    case 'garbage':
+      return {
+        title: 'Sanitation coverage',
+        statText: `${categoryCoverage.garbage} covered`,
+        statColor: 'text-cat-garbage',
+        lowLabel: 'Uncollected',
+        highLabel: 'Clean',
+        gradientClass: 'from-negative via-warning to-cat-garbage',
+        alertText: null,
+      };
+    case 'parks':
+      return {
+        title: 'Parks & recreation',
+        statText: `${categoryCoverage.parks} covered`,
+        statColor: 'text-cat-parks',
+        lowLabel: 'No park aura',
+        highLabel: 'Lush',
+        gradientClass: 'from-panel-nested via-cat-parks to-positive',
+        alertText: null,
+      };
+    default:
+      return {
+        title: 'City overview',
+        statText: `${metrics.happiness}% happy`,
+        statColor: 'text-positive',
+        lowLabel: 'Low',
+        highLabel: 'High',
+        gradientClass: 'from-negative via-warning to-positive',
+        alertText: null,
+      };
+  }
 }
 
 export function CityUI(props: CityUIProps) {
@@ -475,6 +770,8 @@ export function CityUI(props: CityUIProps) {
     webglError,
     category,
     roadMode,
+    roadPathMode,
+    roadUpgradeMode,
     zoneType,
     zonePaintMode,
     brushSize,
@@ -492,18 +789,26 @@ export function CityUI(props: CityUIProps) {
     metrics,
     taxRates,
     serviceBudgetPct,
+    loanPrincipal,
     budgetHistory,
     unlockedMilestones,
     milestoneBanner,
     overlayMode,
     advisorTips,
-    advisorDismissed,
     seed,
+    hasSavedCity,
+    savedCityMeta,
     canUndo,
     canRedo,
     buildingCount,
     roadCount,
     zonedCount,
+    categoryCoverage,
+    camYawRad,
+    camFocusCell,
+    minimapGrid,
+    minimapVersion,
+    worldCallouts,
     livePreviewCost,
     livePreviewCount,
     livePreviewValid,
@@ -517,11 +822,16 @@ export function CityUI(props: CityUIProps) {
     trafficStats,
     devStats,
     loadingState,
-    assetIcons,
     assetFiles,
+    onContinue,
     onStart,
     onSelectCategory,
+    onToggleBulldoze,
+    onEnterInfoView,
+    onExitInfoView,
     onSelectRoadMode,
+    onSelectRoadPathMode,
+    onToggleRoadUpgradeMode,
     onSelectZoneType,
     onSelectZonePaintMode,
     onSelectBrushSize,
@@ -535,7 +845,9 @@ export function CityUI(props: CityUIProps) {
     onSetModeAndSandbox,
     onSetTaxRates,
     onSetServiceBudgetPct,
-    onDismissAdvisor,
+    onTakeLoan,
+    onRepayLoan,
+    onFocusMinimapCell,
     onDismissMilestoneBanner,
     onExportJson,
     onImportJson,
@@ -549,18 +861,19 @@ export function CityUI(props: CityUIProps) {
   const systemReducedMotion = useSystemReducedMotion();
   const effectiveReducedMotion = settings.reduceMotion || systemReducedMotion;
 
-  const [dockCollapsed, setDockCollapsed] = useState(false);
-  const [newMapOpen, setNewMapOpen] = useState(false);
-  const [budgetOpen, setBudgetOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(true);
+  const [townTalkOpen, setTownTalkOpen] = useState(true);
+  const [infoViewMenuOpen, setInfoViewMenuOpen] = useState(false);
+  const [economyOpen, setEconomyOpen] = useState(false);
+  const [economyTab, setEconomyTab] = useState<EconomyTab>('taxes');
   const [statsOpen, setStatsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [overlaysOpen, setOverlaysOpen] = useState(false);
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [hoveredTool, setHoveredTool] = useState<ToolHoverMeta | null>(null);
+  const [newMapOpen, setNewMapOpen] = useState(false);
+  const [hoveredFacility, setHoveredFacility] = useState<FacilityDef | null>(null);
 
   const [titleMode, setTitleMode] = useState<GameMode>(mode);
   const [titleSandbox, setTitleSandbox] = useState<boolean>(sandbox);
-
+  const [titleSeed, setTitleSeed] = useState<string>(() => (hasSavedCity ? generateRandomSeed() : seed));
   const [seedInput, setSeedInput] = useState(seed);
   const [newMapMode, setNewMapMode] = useState<GameMode>(mode);
   const [newMapSandbox, setNewMapSandbox] = useState<boolean>(sandbox);
@@ -570,49 +883,70 @@ export function CityUI(props: CityUIProps) {
     onPlayUiSound?.();
   }, [onPlayUiSound]);
 
+  const infoViewActive = infoViewMenuOpen || overlayMode !== 'none' || category === 'info';
+
   useEffect(() => {
-    setHoveredTool(null);
-  }, [category, dockCollapsed]);
+    setHoveredFacility(null);
+  }, [category, drawerOpen, infoViewActive]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
-      if (budgetOpen || statsOpen || settingsOpen || newMapOpen || overlaysOpen || mobileMenuOpen) {
-        setBudgetOpen(false);
+      if (economyOpen || statsOpen || settingsOpen || newMapOpen) {
+        setEconomyOpen(false);
         setStatsOpen(false);
         setSettingsOpen(false);
         setNewMapOpen(false);
-        setOverlaysOpen(false);
-        setMobileMenuOpen(false);
+        return;
+      }
+      if (infoViewActive) {
+        setInfoViewMenuOpen(false);
+        onExitInfoView();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [budgetOpen, statsOpen, settingsOpen, newMapOpen, overlaysOpen, mobileMenuOpen]);
+  }, [economyOpen, statsOpen, settingsOpen, newMapOpen, infoViewActive, onExitInfoView]);
 
   const cursorPillStyle = useMemo(() => {
     if (!previewCursorPos || typeof window === 'undefined') return null;
-    const left = Math.max(10, Math.min(window.innerWidth - 230, previewCursorPos.x + 18));
-    const top = Math.max(66, Math.min(window.innerHeight - 90, previewCursorPos.y - 38));
+    const left = Math.max(12, Math.min(window.innerWidth - 240, previewCursorPos.x + 18));
+    const top = Math.max(66, Math.min(window.innerHeight - 110, previewCursorPos.y - 38));
     return { left, top };
   }, [previewCursorPos]);
 
-  const speedButtons: Array<{ speed: SimSpeed; label: string; aria: string }> = [
-    { speed: 0, label: 'Pause', aria: 'Pause simulation' },
-    { speed: 1, label: '1x', aria: 'Simulation speed 1x' },
-    { speed: 2, label: '2x', aria: 'Simulation speed 2x' },
-    { speed: 3, label: '3x', aria: 'Simulation speed 3x' },
-  ];
-
-  const facilityItems = VALID_FACILITY_TYPES.filter(
-    (t) => FACILITY_DEFS[t].category === category
-  );
+  const facilityItems = useMemo(() => {
+    if (!isFacilityDockCategory(category)) return [];
+    return VALID_FACILITY_TYPES.filter((t) => FACILITY_DEFS[t].uiCategory === category);
+  }, [category]);
 
   const nextMilestone = MILESTONES.find((m) => !unlockedMilestones.includes(m.id)) ?? null;
   const currentMilestone =
     [...MILESTONES].reverse().find((m) => unlockedMilestones.includes(m.id)) ?? MILESTONES[0];
 
   const netCashflow = metrics.monthlyIncome - metrics.monthlyExpenses;
+  const highDensityUnlocked = isMilestoneUnlocked(unlockedMilestones, 'village');
+
+  const zoneFamily: 'res' | 'com' | 'ind' | 'none' =
+    zoneType === 'res_low' || zoneType === 'res_high'
+      ? 'res'
+      : zoneType === 'com_low' || zoneType === 'com_high'
+        ? 'com'
+        : zoneType === 'ind' || zoneType === 'ind_high'
+          ? 'ind'
+          : 'none';
+
+  const zoneDensity: 'low' | 'high' =
+    zoneType === 'res_high' || zoneType === 'com_high' || zoneType === 'ind_high' ? 'high' : 'low';
+
+  const handleZoneFamilyDensity = (fam: 'res' | 'com' | 'ind', density: 'low' | 'high') => {
+    if (density === 'high' && !highDensityUnlocked) {
+      // Allow selection with notice or keep? In engine it locks high density if < Village; still select so user sees req or block cleanly
+    }
+    if (fam === 'res') onSelectZoneType(density === 'high' ? 'res_high' : 'res_low');
+    else if (fam === 'com') onSelectZoneType(density === 'high' ? 'com_high' : 'com_low');
+    else onSelectZoneType(density === 'high' ? 'ind_high' : 'ind');
+  };
 
   const handleOpenNewMap = () => {
     playTick();
@@ -645,24 +979,91 @@ export function CityUI(props: CityUIProps) {
 
   const previewPillLabel = (() => {
     if (category === 'roads' && livePreviewCost !== null) {
-      return `${livePreviewCount} ${livePreviewCount === 1 ? 'cell' : 'cells'} · Cost $${sandbox ? 0 : livePreviewCost.toLocaleString()}${livePreviewHint ? ` (${livePreviewHint})` : livePreviewValid ? '' : ' (Blocked)'}`;
+      const lengthPart = `Length ${livePreviewCount} ${livePreviewCount === 1 ? 'cell' : 'cells'}, $${sandbox ? 0 : livePreviewCost.toLocaleString()}`;
+      return livePreviewHint ? `${lengthPart} (${livePreviewHint})` : livePreviewValid ? lengthPart : `${lengthPart} (Blocked)`;
     }
     if (category === 'bulldoze') {
       return `Bulldoze ${livePreviewCount} ${livePreviewCount === 1 ? 'cell' : 'cells'}`;
     }
-    if (category === 'utilities' || category === 'services' || category === 'parks') {
+    if (isFacilityDockCategory(category)) {
       return `${livePreviewHint ?? FACILITY_DEFS[facilityType].label} · $${sandbox ? 0 : (livePreviewCost ?? 0).toLocaleString()}`;
     }
-    return `${livePreviewCount} valid ${livePreviewCount === 1 ? 'cell' : 'cells'}${livePreviewHint ? ` (${livePreviewHint})` : ''}`;
+    return `${livePreviewCount} ${livePreviewCount === 1 ? 'cell' : 'cells'}${livePreviewHint ? ` (${livePreviewHint})` : ''}`;
   })();
+
+  const demandValues = [
+    {
+      key: 'R',
+      label: 'Residential',
+      raw: demand.residential,
+      pctDisplay: Math.max(0, Math.min(100, Math.round(demand.residential * 100))),
+      barPct: Math.max(6, Math.min(100, Math.round(Math.abs(demand.residential) * 100))),
+      barBg: demand.residential >= 0 ? 'bg-zone-r' : 'bg-negative',
+      textCls: 'text-zone-r',
+    },
+    {
+      key: 'C',
+      label: 'Commercial',
+      raw: demand.commercial,
+      pctDisplay: Math.max(0, Math.min(100, Math.round(demand.commercial * 100))),
+      barPct: Math.max(6, Math.min(100, Math.round(Math.abs(demand.commercial) * 100))),
+      barBg: demand.commercial >= 0 ? 'bg-zone-c' : 'bg-negative',
+      textCls: 'text-zone-c',
+    },
+    {
+      key: 'I',
+      label: 'Industrial',
+      raw: demand.industrial,
+      pctDisplay: Math.max(0, Math.min(100, Math.round(demand.industrial * 100))),
+      barPct: Math.max(6, Math.min(100, Math.round(Math.abs(demand.industrial) * 100))),
+      barBg: demand.industrial >= 0 ? 'bg-zone-i' : 'bg-negative',
+      textCls: 'text-zone-i',
+    },
+  ];
+
+  // Feed items for Town talk card
+  const townTalkItems = useMemo(() => {
+    const items: Array<{ id: string; initials: string; tone: 'positive' | 'selection' | 'warning'; text: string }> = [];
+    const initialsList = ['AL', 'MK', 'SR', 'JD'];
+    advisorTips.forEach((tip, i) => {
+      const lower = tip.toLowerCase();
+      const tone: 'positive' | 'selection' | 'warning' =
+        lower.includes('no ') || lower.includes('need') || lower.includes('debt') || lower.includes('overloaded') || lower.includes('heavy')
+          ? 'warning'
+          : lower.includes('great') || lower.includes('happy') || lower.includes('steady') || lower.includes('welcome')
+            ? 'positive'
+            : 'selection';
+      items.push({ id: `tip-${i}`, initials: initialsList[i % initialsList.length], tone, text: tip });
+    });
+    if (items.length === 0) {
+      if (metrics.happiness >= 70 && population > 0) {
+        items.push({ id: 'ok-1', initials: 'AL', tone: 'positive', text: 'Neighborhood parks and streets feel lively today!' });
+      } else {
+        items.push({ id: 'start-1', initials: 'MK', tone: 'selection', text: 'Lay a street grid and zone R/C/I lots to welcome citizens.' });
+      }
+    }
+    return items.slice(0, 4);
+  }, [advisorTips, metrics.happiness, population]);
+
+  const legendData = useMemo(
+    () => buildLegendData(overlayMode, metrics, trafficStats, categoryCoverage),
+    [overlayMode, metrics, trafficStats, categoryCoverage]
+  );
+
+  const cycleSpeedMobile = () => {
+    playTick();
+    const order: SimSpeed[] = [1, 2, 3, 0];
+    const idx = order.indexOf(simSpeed);
+    onSetSimSpeed(order[(idx + 1) % order.length]);
+  };
 
   if (webglError) {
     return (
       <MotionConfig reducedMotion={effectiveReducedMotion ? 'always' : 'user'}>
-        <div className="absolute inset-0 z-40 flex items-center justify-center bg-[#0b1426] p-6">
-          <div className="max-w-md rounded-[20px] tm-glass-elevated p-6 text-center">
-            <h1 className="text-2xl font-bold text-slate-50 mb-2">{GAME_NAME}</h1>
-            <p className="text-sm text-slate-300">
+        <div className="absolute inset-0 z-40 flex items-center justify-center bg-[#141B24] p-6">
+          <div className="max-w-md rounded-[12px] bg-panel-base border border-white/[0.08] shadow-[0_16px_48px_rgba(10,16,26,0.7)] p-6 text-center">
+            <h1 className="text-[18px] font-semibold text-text-title mb-2">{GAME_NAME}</h1>
+            <p className="text-[13px] text-text-body">
               WebGL 3D rendering is unavailable in this browser environment. Please enable hardware acceleration or use a modern WebGL-capable browser.
             </p>
           </div>
@@ -677,17 +1078,17 @@ export function CityUI(props: CityUIProps) {
       <MotionConfig reducedMotion={effectiveReducedMotion ? 'always' : 'user'}>
         <div
           data-testid="asset-loading-screen"
-          className="absolute inset-0 z-50 flex items-center justify-center bg-gradient-to-b from-[#0b1426] via-[#0f1d38] to-[#08101f] p-6"
+          className="absolute inset-0 z-50 flex items-center justify-center bg-[#141B24] p-6"
         >
           {loadingState.backgroundUrl && (
             <img
               src={loadingState.backgroundUrl}
               alt=""
               aria-hidden="true"
-              className="absolute inset-0 w-full h-full object-cover opacity-25"
+              className="absolute inset-0 w-full h-full object-cover opacity-20"
             />
           )}
-          <div className="relative w-full max-w-md rounded-[20px] tm-glass-elevated p-6 text-center space-y-4">
+          <div className="relative w-full max-w-md rounded-[12px] bg-panel-base border border-white/[0.08] shadow-[0_16px_48px_rgba(10,16,26,0.7)] p-6 text-center space-y-4">
             {assetFiles['brand-logo-mark'] && (
               <img
                 src={assetFiles['brand-logo-mark']}
@@ -697,25 +1098,25 @@ export function CityUI(props: CityUIProps) {
               />
             )}
             <div>
-              <p className="text-[11px] font-bold uppercase tracking-widest text-[#2dd4bf]">
+              <p className="text-[11px] font-medium uppercase tracking-widest text-selection">
                 Preparing Valley
               </p>
-              <h1 className="text-2xl font-extrabold text-slate-50 mt-0.5">{GAME_NAME}</h1>
+              <h1 className="text-[22px] font-semibold text-text-title mt-0.5">{GAME_NAME}</h1>
             </div>
             <div className="space-y-1.5">
-              <div className="w-full h-2.5 rounded-full bg-white/10 overflow-hidden">
+              <div className="w-full h-2 rounded-full bg-panel-nested overflow-hidden">
                 <div
-                  className="h-full rounded-full bg-[#2dd4bf] transition-all duration-150"
+                  className="h-full rounded-full bg-selection transition-all duration-150"
                   style={{ width: `${Math.max(4, pct)}%` }}
                 />
               </div>
-              <div className="flex justify-between text-[11px] font-semibold text-slate-300 tabular-nums">
-                <span>Loading textures</span>
+              <div className="flex justify-between text-[11px] font-medium text-text-muted tabular-nums">
+                <span>Loading assets</span>
                 <span>{pct}%</span>
               </div>
             </div>
             {loadingState.tip && (
-              <p className="text-xs text-slate-300 leading-relaxed">{loadingState.tip}</p>
+              <p className="text-[12px] text-text-body leading-relaxed">{loadingState.tip}</p>
             )}
           </div>
         </div>
@@ -724,111 +1125,172 @@ export function CityUI(props: CityUIProps) {
   }
 
   if (phase === 'title') {
-    const titleArt = assetFiles['screen-title-illustration'];
-    const logoMark = assetFiles['brand-logo-mark'];
     return (
       <MotionConfig reducedMotion={effectiveReducedMotion ? 'always' : 'user'}>
-        <div className="absolute inset-0 z-20 flex items-center justify-center p-4 pointer-events-none">
-          <motion.div
-            initial={{ opacity: 0, y: 14, scale: 0.98 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            transition={{ duration: 0.35, ease: 'easeOut' }}
-            className="pointer-events-auto w-full max-w-md rounded-[20px] tm-glass-elevated p-6 sm:p-7 text-center overflow-hidden max-h-[92dvh] overflow-y-auto"
+        <div className="absolute inset-0 z-20 flex flex-col justify-center items-center md:items-start p-4 sm:p-6 md:pl-10 lg:pl-14 pointer-events-none">
+          <motion.section
+            aria-label="Tiny Metropolis start menu"
+            initial={{ opacity: 0, x: -12 }}
+            animate={{ opacity: 1, x: 0 }}
+            transition={{ duration: 0.24, ease: 'easeOut' }}
+            className="pointer-events-auto w-full max-w-[392px] rounded-[12px] bg-panel-base/95 border border-white/[0.10] shadow-[0_20px_56px_rgba(10,16,26,0.72)] overflow-hidden max-h-[88dvh] overflow-y-auto"
           >
-            {titleArt && (
-              <div className="-mx-7 -mt-7 mb-5 h-32 w-[calc(100%+3.5rem)] overflow-hidden border-b border-white/15 bg-[#0f1d38]">
-                <img
-                  src={titleArt}
-                  alt="Tiny Metropolis panorama"
-                  className="w-full h-full object-cover"
-                />
-              </div>
-            )}
-            {logoMark && (
-              <img
-                src={logoMark}
-                alt=""
-                aria-hidden="true"
-                className="w-12 h-12 mx-auto mb-1.5 object-contain"
-              />
-            )}
-            <p className="text-xs font-semibold uppercase tracking-widest text-[#2dd4bf] mb-2">
-              Procedural 3D City Simulation
-            </p>
-            <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-slate-50 mb-2">
-              {GAME_NAME}
-            </h1>
-            <p className="text-sm leading-relaxed text-slate-300 mb-5">
-              Build roads, power grids, water networks, and neighborhoods across a seeded valley as your town evolves into a metropolis.
-            </p>
-
-            <div className="text-left space-y-3 mb-5">
-              <div>
-                <span className="block text-xs font-bold text-slate-200 mb-1.5">City Mode</span>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playTick();
-                      setTitleMode('relaxed');
-                    }}
-                    aria-pressed={titleMode === 'relaxed'}
-                    className={`min-h-[56px] rounded-[14px] border p-2.5 text-left transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2dd4bf] ${
-                      titleMode === 'relaxed'
-                        ? 'border-[#2dd4bf] bg-[#2dd4bf]/18 text-slate-50'
-                        : 'border-white/15 bg-white/5 text-slate-300 hover:bg-white/10'
-                    }`}
-                  >
-                    <div className="text-xs font-bold">Relaxed (Default)</div>
-                    <div className="text-[11px] text-slate-300">Debt allowed, no abandonment</div>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playTick();
-                      setTitleMode('classic');
-                    }}
-                    aria-pressed={titleMode === 'classic'}
-                    className={`min-h-[56px] rounded-[14px] border p-2.5 text-left transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2dd4bf] ${
-                      titleMode === 'classic'
-                        ? 'border-[#2dd4bf] bg-[#2dd4bf]/18 text-slate-50'
-                        : 'border-white/15 bg-white/5 text-slate-300 hover:bg-white/10'
-                    }`}
-                  >
-                    <div className="text-xs font-bold">Classic</div>
-                    <div className="text-[11px] text-slate-300">3-month debt cuts &amp; abandonment</div>
-                  </button>
+            <div className="p-5 sm:p-6 space-y-5">
+              {/* Brand lockup with custom SVG skyline & river bridge emblem */}
+              <div className="flex items-center gap-3.5">
+                <svg
+                  viewBox="0 0 48 48"
+                  className="w-11 h-11 shrink-0"
+                  aria-hidden="true"
+                >
+                  <rect width="48" height="48" rx="10" fill="#16202C" stroke="#344254" strokeWidth="1.5" />
+                  <rect x="9" y="21" width="8" height="16" rx="1" fill="#6DD16F" />
+                  <rect x="19" y="13" width="10" height="24" rx="1" fill="#4F9DFF" />
+                  <rect x="31" y="18" width="8" height="19" rx="1" fill="#E8C547" />
+                  <path d="M21 17h2v3h-2zm4 0h2v3h-2zm-4 5h2v3h-2zm4 0h2v3h-2z" fill="#E8F3FF" />
+                  <path d="M7 36c6-3 11-3 17 0s11 3 17 0" stroke="#93C5FD" strokeWidth="2.2" fill="none" strokeLinecap="round" />
+                </svg>
+                <div className="min-w-0">
+                  <h1 className="text-[26px] font-semibold tracking-tight text-text-title leading-tight">
+                    {GAME_NAME}
+                  </h1>
+                  <p className="text-[12px] text-text-muted mt-0.5 truncate">
+                    Living valley · Bridges · Skyline · Traffic
+                  </p>
                 </div>
               </div>
 
-              <label className="flex items-center justify-between min-h-[48px] rounded-[14px] border border-white/15 bg-white/5 px-3 py-2 cursor-pointer hover:bg-white/10 transition">
+              {/* Resume Saved City CTA when a player save exists */}
+              {hasSavedCity && savedCityMeta && (
+                <div className="space-y-2 pb-4 border-b border-white/[0.08]">
+                  <button
+                    type="button"
+                    data-start="true"
+                    onClick={() => {
+                      playTick();
+                      onContinue();
+                    }}
+                    className="w-full min-h-[50px] rounded-[8px] bg-selection px-4 py-2.5 text-left text-on-selection hover:brightness-110 active:scale-[0.99] transition cursor-pointer flex items-center justify-between gap-3"
+                  >
+                    <div>
+                      <div className="text-[14px] font-semibold leading-tight">Continue Saved City</div>
+                      <div className="text-[11px] opacity-85 tabular-nums mt-0.5">
+                        {savedCityMeta.seed} · {savedCityMeta.population.toLocaleString()} pop · {savedCityMeta.dateText}
+                      </div>
+                    </div>
+                    <span className="text-[15px] font-semibold shrink-0" aria-hidden="true">→</span>
+                  </button>
+                </div>
+              )}
+
+              {/* New City Configuration */}
+              <div className="space-y-3.5 text-left">
                 <div>
-                  <div className="text-xs font-bold text-slate-100">Sandbox Mode</div>
-                  <div className="text-[11px] text-slate-300">Unlimited treasury funds</div>
+                  <label htmlFor="title-seed-input" className="block text-[12px] font-medium text-text-body mb-1.5">
+                    Valley Seed
+                  </label>
+                  <div className="flex gap-2">
+                    <input
+                      id="title-seed-input"
+                      type="text"
+                      value={titleSeed}
+                      onChange={(e) => setTitleSeed(e.target.value)}
+                      placeholder="cedar-101"
+                      maxLength={40}
+                      className="flex-1 min-w-0 h-10 rounded-[6px] border border-white/[0.10] bg-panel-nested px-3 text-[13px] text-text-title placeholder:text-text-muted focus:outline-none focus:border-selection"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playTick();
+                        setTitleSeed(generateRandomSeed());
+                      }}
+                      title="Random valley seed"
+                      aria-label="Random valley seed"
+                      className="w-10 h-10 shrink-0 rounded-[6px] border border-white/[0.10] bg-panel-nested text-text-body hover:bg-white/[0.08] flex items-center justify-center transition cursor-pointer"
+                    >
+                      <DiceIcon className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
-                <input
-                  type="checkbox"
-                  checked={titleSandbox}
-                  onChange={(e) => {
-                    playTick();
-                    setTitleSandbox(e.target.checked);
-                  }}
-                  className="w-5 h-5 accent-[#2dd4bf] cursor-pointer"
-                />
-              </label>
-            </div>
 
-            <button
-              type="button"
-              onClick={() => onStart(titleMode, titleSandbox)}
-              className="w-full min-h-[48px] rounded-[14px] bg-[#2dd4bf] px-6 py-3 text-base font-extrabold text-slate-950 shadow-lg hover:bg-[#5eead4] active:scale-[0.99] transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-[#0b1426] cursor-pointer"
-            >
-              Start Building
-            </button>
-            <p className="mt-4 text-xs text-slate-300">
-              Right-drag to orbit · Shift-drag or WASD to pan · Scroll to zoom
-            </p>
-          </motion.div>
+                <div>
+                  <span className="block text-[12px] font-medium text-text-body mb-1.5">City Rules</span>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playTick();
+                        setTitleMode('relaxed');
+                      }}
+                      aria-pressed={titleMode === 'relaxed'}
+                      className={`min-h-[50px] rounded-[6px] border px-3 py-2 text-left transition cursor-pointer ${
+                        titleMode === 'relaxed'
+                          ? 'border-selection bg-selection/15 text-text-title'
+                          : 'border-white/[0.08] bg-panel-nested text-text-body hover:bg-white/[0.06]'
+                      }`}
+                    >
+                      <div className="text-[13px] font-semibold whitespace-nowrap">Relaxed</div>
+                      <div className="text-[11px] text-text-muted">Debt allowed</div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playTick();
+                        setTitleMode('classic');
+                      }}
+                      aria-pressed={titleMode === 'classic'}
+                      className={`min-h-[50px] rounded-[6px] border px-3 py-2 text-left transition cursor-pointer ${
+                        titleMode === 'classic'
+                          ? 'border-selection bg-selection/15 text-text-title'
+                          : 'border-white/[0.08] bg-panel-nested text-text-body hover:bg-white/[0.06]'
+                      }`}
+                    >
+                      <div className="text-[13px] font-semibold whitespace-nowrap">Classic</div>
+                      <div className="text-[11px] text-text-muted">Strict budget</div>
+                    </button>
+                  </div>
+                </div>
+
+                <label className="flex items-center justify-between min-h-[44px] rounded-[6px] border border-white/[0.08] bg-panel-nested px-3 py-2 cursor-pointer hover:bg-white/[0.06] transition">
+                  <div>
+                    <div className="text-[13px] font-semibold text-text-title">Sandbox Mode</div>
+                    <div className="text-[11px] text-text-muted">Unlimited municipal treasury</div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={titleSandbox}
+                    onChange={(e) => {
+                      playTick();
+                      setTitleSandbox(e.target.checked);
+                    }}
+                    className="w-4 h-4 accent-selection cursor-pointer"
+                  />
+                </label>
+              </div>
+
+              <button
+                type="button"
+                data-start={hasSavedCity ? undefined : 'true'}
+                onClick={() => {
+                  playTick();
+                  const cleanSeed = titleSeed.trim() || generateRandomSeed();
+                  onStart(cleanSeed, titleMode, titleSandbox);
+                }}
+                className={`w-full min-h-[46px] rounded-[8px] px-5 py-2.5 text-[14px] font-semibold transition cursor-pointer whitespace-nowrap ${
+                  hasSavedCity
+                    ? 'border border-white/[0.14] bg-panel-nested text-text-title hover:bg-white/[0.10]'
+                    : 'bg-selection text-on-selection hover:brightness-110 active:scale-[0.99]'
+                }`}
+              >
+                {hasSavedCity ? 'Start New City' : 'Start Building'}
+              </button>
+            </div>
+          </motion.section>
+
+          <p className="mt-3 md:mt-0 md:fixed md:bottom-4 md:left-10 lg:left-14 px-4 md:px-0 text-center md:text-left text-[12px] font-medium text-white [text-shadow:0_1px_3px_rgba(10,16,26,0.98),0_0_12px_rgba(10,16,26,0.92)]">
+            Right-drag to orbit · Shift-drag or WASD to pan · Scroll to zoom
+          </p>
         </div>
       </MotionConfig>
     );
@@ -836,7 +1298,7 @@ export function CityUI(props: CityUIProps) {
 
   return (
     <MotionConfig reducedMotion={effectiveReducedMotion ? 'always' : 'user'}>
-      <div className="absolute inset-0 z-20 pointer-events-none flex flex-col justify-between tm-safe-shell">
+      <div className="absolute inset-0 z-20 pointer-events-none select-none">
         <input
           ref={fileInputRef}
           type="file"
@@ -846,543 +1308,172 @@ export function CityUI(props: CityUIProps) {
           aria-label="Import city JSON file"
         />
 
-        {/* TOP BAR */}
-        <header className="w-full max-w-[1400px] mx-auto pointer-events-auto relative">
-          <div className="relative z-30 flex flex-wrap items-center justify-between gap-1 sm:gap-1.5 rounded-[20px] tm-glass px-2 sm:px-3 py-1.5">
-            {/* Left Stats Cluster */}
-            <div className="flex flex-wrap items-center gap-1 sm:gap-1.5">
-              <button
-                type="button"
-                onClick={() => {
-                  playTick();
-                  setBudgetOpen(true);
-                }}
-                data-testid="hud-treasury"
-                title="Open City Budget"
-                aria-label="Open City Budget"
-                className={`min-h-[40px] rounded-[12px] px-2.5 py-1 text-xs sm:text-sm font-extrabold border tabular-nums cursor-pointer transition inline-flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2dd4bf] ${
-                  sandbox
-                    ? 'bg-[#2dd4bf]/18 text-[#5eead4] border-[#2dd4bf]/45 hover:bg-[#2dd4bf]/28'
-                    : treasury < 0
-                      ? 'bg-rose-500/20 text-rose-300 border-rose-400/45 hover:bg-rose-500/30'
-                      : 'bg-amber-400/14 text-amber-300 border-amber-300/35 hover:bg-amber-400/22'
-                }`}
-              >
-                <AssetIcon name="money" assetIcons={assetIcons} className="w-3.5 h-3.5 shrink-0" fallback={null} />
-                <span>
-                  {sandbox ? (
-                    'Sandbox ∞'
-                  ) : (
-                    <AnimatedCounter value={treasury} prefix="$" reducedMotion={effectiveReducedMotion} />
-                  )}
-                </span>
-              </button>
-
-              <div className="flex items-center gap-1 sm:gap-1.5 text-[11px] sm:text-xs font-semibold text-slate-200">
-                <button
-                  type="button"
-                  data-testid="toggle-day-night-btn"
-                  onClick={() => {
-                    playTick();
-                    onToggleDayNight();
-                  }}
-                  title="Toggle Day / Night"
-                  aria-label={`Date ${dateText}, toggle day or night`}
-                  className="min-h-[38px] px-2 rounded-[10px] hover:bg-white/10 inline-flex items-center gap-1.5 cursor-pointer transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2dd4bf]"
-                >
-                  <AssetIcon
-                    name={nightFactor > 0.4 ? 'time-night' : 'time-day'}
-                    assetIcons={assetIcons}
-                    className="w-3.5 h-3.5 shrink-0"
-                    fallback={
-                      <span
-                        aria-hidden="true"
-                        className={`w-2 h-2 rounded-full ${nightFactor > 0.4 ? 'bg-sky-300' : 'bg-amber-300'}`}
-                      />
-                    }
-                  />
-                  <span data-testid="hud-date" className="tabular-nums text-slate-100">
-                    {dateText}
-                  </span>
-                </button>
-
-                <span className="text-white/20" aria-hidden="true">|</span>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    playTick();
-                    setStatsOpen(true);
-                  }}
-                  data-testid="hud-population"
-                  title="Open City Stats & Milestones"
-                  className="min-h-[38px] px-2 rounded-[10px] hover:bg-white/10 tabular-nums font-bold text-slate-50 cursor-pointer inline-flex items-center gap-1 transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2dd4bf]"
-                >
-                  <AssetIcon name="population" assetIcons={assetIcons} className="w-3.5 h-3.5 shrink-0" fallback={null} />
-                  <span>
-                    Pop{' '}
-                    <AnimatedCounter value={population} reducedMotion={effectiveReducedMotion} />
-                  </span>
-                  <TrendArrowIcon trend={populationTrend} className="w-3.5 h-3.5 shrink-0" />
-                </button>
-
-                <span className="text-white/20 hidden sm:inline" aria-hidden="true">|</span>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    playTick();
-                    setStatsOpen(true);
-                  }}
-                  title="City Happiness"
-                  data-testid="hud-happiness"
-                  className="min-h-[38px] px-2 rounded-[10px] hover:bg-white/10 flex items-center gap-1 font-bold text-slate-50 cursor-pointer tabular-nums transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2dd4bf]"
-                >
-                  <HappinessFaceIcon score={metrics.happiness} assetIcons={assetIcons} className="w-4 h-4" />
-                  <span>{metrics.happiness}%</span>
-                </button>
-              </div>
-
-              {/* 3 Vertical Centered (-1..+1) R/C/I Demand Bars with Color-Blind Patterns */}
+        {/* FLOATING WORLD CALLOUT BUBBLES (No power / No water / Abandoned) */}
+        <div className="absolute inset-0 pointer-events-none z-10 overflow-hidden">
+          {worldCallouts.map((c) => {
+            const borderCls =
+              c.kind === 'power'
+                ? 'border-warning/70'
+                : c.kind === 'water'
+                  ? 'border-selection/70'
+                  : 'border-negative/70';
+            const dotCls =
+              c.kind === 'power' ? 'bg-warning' : c.kind === 'water' ? 'bg-selection' : 'bg-negative';
+            return (
               <div
-                className="flex items-center gap-1.5 rounded-[12px] bg-white/8 px-2 py-1 border border-white/12"
-                aria-label={`Demand: Residential ${Math.round(demand.residential * 100)}%, Commercial ${Math.round(demand.commercial * 100)}%, Industrial ${Math.round(demand.industrial * 100)}%`}
-                title="R / C / I Demand (-100% to +100%)"
+                key={c.id}
+                style={{ left: c.x, top: c.y, transform: 'translate(-50%, -100%)' }}
+                className="absolute flex flex-col items-center"
               >
-                {[
-                  { key: 'R', val: demand.residential, cbClass: 'cb-res' },
-                  { key: 'C', val: demand.commercial, cbClass: 'cb-com' },
-                  { key: 'I', val: demand.industrial, cbClass: 'cb-ind' },
-                ].map((bar) => {
-                  const clamped = Math.max(-1, Math.min(1, bar.val));
-                  const magPct = Math.round(Math.abs(clamped) * 50);
-                  const isPos = clamped >= 0;
-                  return (
-                    <div key={bar.key} className="flex flex-col items-center gap-0.5">
-                      <div className="relative w-2.5 h-6 rounded-[4px] bg-slate-900/80 border border-white/10 overflow-hidden">
-                        <div className="absolute left-0 right-0 top-1/2 h-[1px] bg-white/30" />
-                        <div
-                          className={`absolute left-0 right-0 transition-all duration-300 ${isPos ? bar.cbClass : 'bg-rose-500'}`}
-                          style={{
-                            height: `${Math.max(3, magPct)}%`,
-                            bottom: isPos ? '50%' : undefined,
-                            top: isPos ? undefined : '50%',
-                          }}
-                        />
-                      </div>
-                      <span className="text-[9px] font-extrabold leading-none text-slate-300">
-                        {bar.key}
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Right Controls Cluster */}
-            <div className="flex items-center gap-1 sm:gap-1.5">
-              {/* Overlays Segmented Palette */}
-              <div className="relative">
-                <button
-                  type="button"
-                  onClick={() => {
-                    playTick();
-                    setOverlaysOpen((v) => !v);
-                  }}
-                  aria-expanded={overlaysOpen}
-                  aria-label="Data Overlays"
-                  className={`min-h-[40px] px-2.5 rounded-[12px] border text-xs font-bold flex items-center gap-1.5 cursor-pointer transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2dd4bf] ${
-                    overlayMode !== 'none'
-                      ? 'border-[#2dd4bf] bg-[#2dd4bf] text-slate-950'
-                      : 'border-white/15 bg-white/8 text-slate-100 hover:bg-white/15'
-                  }`}
+                <div
+                  className={`px-2 py-1 rounded-full bg-panel-base/90 border ${borderCls} shadow-[0_8px_20px_rgba(10,16,26,0.45)] flex items-center gap-1`}
                 >
-                  <AssetIcon
-                    name="overlays"
-                    assetIcons={assetIcons}
-                    className="w-4 h-4 shrink-0"
-                    fallback={<OverlayIcon className="w-3.5 h-3.5" />}
-                  />
-                  <span className="hidden sm:inline">
-                    {overlayMode === 'none'
-                      ? 'Overlays'
-                      : OVERLAY_OPTIONS.find((o) => o.id === overlayMode)?.label}
-                  </span>
-                </button>
-
-                <AnimatePresence>
-                  {overlaysOpen && (
-                    <motion.div
-                      initial={{ opacity: 0, y: -6, scale: 0.97 }}
-                      animate={{ opacity: 1, y: 0, scale: 1 }}
-                      exit={{ opacity: 0, y: -6, scale: 0.97 }}
-                      transition={{ duration: 0.16 }}
-                      role="radiogroup"
-                      aria-label="Map Overlays"
-                      className="fixed inset-x-3 top-24 mx-auto sm:inset-x-auto sm:top-full sm:mx-0 sm:absolute sm:left-0 mt-1 sm:mt-2 w-[min(94vw,372px)] rounded-[16px] tm-glass-elevated p-2.5 grid grid-cols-2 sm:grid-cols-3 gap-1.5 z-40"
-                    >
-                      {OVERLAY_OPTIONS.map((opt) => {
-                        const active = overlayMode === opt.id;
-                        return (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            role="radio"
-                            aria-checked={active}
-                            onClick={() => {
-                              playTick();
-                              onSelectOverlayMode(opt.id);
-                              setOverlaysOpen(false);
-                            }}
-                            className={`min-h-[38px] px-2.5 rounded-[11px] text-left text-[11px] sm:text-xs font-bold flex items-center gap-1.5 cursor-pointer transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2dd4bf] ${
-                              active
-                                ? 'bg-[#2dd4bf] text-slate-950 shadow-sm'
-                                : 'bg-white/6 text-slate-200 hover:bg-white/14'
-                            }`}
-                          >
-                            <span
-                              aria-hidden="true"
-                              className="w-2.5 h-2.5 rounded-full shrink-0 border border-black/25"
-                              style={{ backgroundColor: OVERLAY_SWATCHES[opt.id] }}
-                            />
-                            <span className="whitespace-nowrap">{opt.label}</span>
-                          </button>
-                        );
-                      })}
-                    </motion.div>
+                  {c.kind === 'power' ? (
+                    <PowerBoltIcon className="w-3.5 h-3.5 text-warning" />
+                  ) : c.kind === 'water' ? (
+                    <WaterDropIcon className="w-3.5 h-3.5 text-selection" />
+                  ) : (
+                    <span className="w-2 h-2 rounded-full bg-negative" />
                   )}
-                </AnimatePresence>
+                  <span className="text-[11px] font-medium text-text-title whitespace-nowrap">{c.label}</span>
+                </div>
+                <div className={`w-0.5 h-2.5 opacity-70 ${dotCls}`} />
+                <div className={`w-2 h-2 rounded-full ${dotCls}`} />
+              </div>
+            );
+          })}
+        </div>
+
+        {/* CURSOR MEASUREMENT PILL */}
+        {livePreviewCount > 0 && cursorPillStyle && (
+          <div
+            data-testid="cursor-cost-pill"
+            style={{ left: cursorPillStyle.left, top: cursorPillStyle.top }}
+            className={`fixed z-30 pointer-events-none px-3 py-1 rounded-[6px] bg-panel-base/95 shadow-[0_8px_24px_rgba(10,16,26,0.5)] border ${
+              livePreviewValid ? 'border-selection/70 text-text-title' : 'border-negative/70 text-negative'
+            }`}
+          >
+            <span className="text-[12px] font-semibold tabular-nums whitespace-nowrap">{previewPillLabel}</span>
+          </div>
+        )}
+
+        {/* ================== DESKTOP HUD (>=768px) ================== */}
+        <div className="hidden md:block">
+          {/* TOP LEFT: Vertical R/C/I Bars OR Info View Menu */}
+          {!infoViewActive ? (
+            <aside className="pointer-events-auto absolute top-4 left-4 z-20 flex flex-col gap-2">
+              <div
+                aria-label="Zone demand"
+                className="px-3 py-2 rounded-[8px] bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] flex items-end gap-3"
+              >
+                {demandValues.map((bar) => (
+                  <div key={bar.key} className="flex flex-col items-center gap-1">
+                    <div className="w-3.5 h-16 rounded-[4px] bg-panel-nested border border-white/[0.08] flex items-end p-0.5">
+                      <div
+                        className={`w-full rounded-[2px] transition-all duration-200 ${bar.barBg}`}
+                        style={{ height: `${bar.barPct}%` }}
+                      />
+                    </div>
+                    <span className={`text-[11px] font-medium leading-none ${bar.textCls}`}>{bar.key}</span>
+                    <span className="text-[12px] font-semibold text-text-body tabular-nums leading-none">
+                      {bar.pctDisplay}
+                    </span>
+                  </div>
+                ))}
               </div>
 
-              <button
-                type="button"
-                onClick={() => {
-                  playTick();
-                  setBudgetOpen(true);
-                }}
-                className="hidden sm:inline-flex min-h-[40px] px-2.5 rounded-[12px] border border-white/15 bg-white/8 text-xs font-bold text-slate-100 hover:bg-white/15 items-center gap-1 cursor-pointer transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2dd4bf]"
-              >
-                <AssetIcon name="budget" assetIcons={assetIcons} className="w-3.5 h-3.5 shrink-0" fallback={null} />
-                <span>Budget</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  playTick();
-                  setStatsOpen(true);
-                }}
-                className="hidden sm:inline-flex min-h-[40px] px-2.5 rounded-[12px] border border-white/15 bg-white/8 text-xs font-bold text-slate-100 hover:bg-white/15 items-center cursor-pointer transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2dd4bf]"
-              >
-                Stats
-              </button>
-
-              <div className="flex items-center gap-0.5 rounded-[12px] bg-white/8 p-0.5 border border-white/15">
-                {speedButtons.map((btn) => {
-                  const active = simSpeed === btn.speed;
-                  const speedIcon =
-                    btn.speed === 0
-                      ? 'pause'
-                      : btn.speed === 1
-                        ? 'play'
-                        : btn.speed === 2
-                          ? 'fast'
-                          : 'faster';
+              {devStats && (
+                <div
+                  data-testid="dev-overlay"
+                  className="max-w-[260px] rounded-[8px] bg-panel-base/95 border border-white/[0.08] px-2.5 py-2 text-[10px] font-mono text-selection space-y-0.5 shadow-[0_8px_24px_rgba(10,16,26,0.42)]"
+                >
+                  <div>FPS {devStats.fps} ({devStats.frameMs}ms) · {devStats.qualityLabel}</div>
+                  <div>Draws {devStats.drawCalls} · Tris {devStats.triangles.toLocaleString()}</div>
+                  <div>Veh {devStats.activeVehicles} · Ped {devStats.activePedestrians} · Sim {devStats.simTickMs}ms</div>
+                  <div>Tex {devStats.textureCount} ({devStats.textureMb}MB) · B {buildingCount} R {roadCount} Z {zonedCount}</div>
+                </div>
+              )}
+            </aside>
+          ) : (
+            <aside
+              aria-label="Info view overlays"
+              className="pointer-events-auto absolute top-4 left-4 z-20 w-52 rounded-[8px] bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] overflow-hidden"
+            >
+              <header className="px-3 py-2 bg-panel-header border-b border-white/[0.08] flex items-center justify-between">
+                <h2 className="text-[13px] font-semibold text-text-title">Info views</h2>
+              </header>
+              <nav className="p-2 flex flex-col gap-1 max-h-[calc(100vh-180px)] overflow-y-auto">
+                {INFO_VIEW_ITEMS.map((item) => {
+                  const active = overlayMode === item.id;
                   return (
                     <button
-                      key={btn.speed}
+                      key={item.id}
                       type="button"
-                      aria-label={btn.aria}
                       aria-pressed={active}
                       onClick={() => {
                         playTick();
-                        onSetSimSpeed(btn.speed);
+                        onSelectOverlayMode(item.id);
                       }}
-                      className={`min-h-[38px] px-2 rounded-[10px] text-[11px] sm:text-xs font-extrabold transition cursor-pointer inline-flex items-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2dd4bf] ${
+                      className={`w-full px-3 py-1.5 rounded-[6px] flex items-center gap-2 text-left transition cursor-pointer ${
                         active
-                          ? 'bg-[#2dd4bf] text-slate-950 shadow-sm'
-                          : 'text-slate-200 hover:bg-white/12'
+                          ? 'bg-selection/20 border border-selection text-text-title shadow-[0_0_10px_rgba(79,157,255,0.3)]'
+                          : 'border border-transparent hover:bg-white/[0.06] text-text-body'
                       }`}
                     >
-                      <AssetIcon name={speedIcon} assetIcons={assetIcons} className="w-3.5 h-3.5 shrink-0" fallback={null} />
-                      <span>{btn.label}</span>
+                      <OverlayMenuIcon mode={item.id} className="w-4 h-4 shrink-0" />
+                      <span className="text-[12px] font-medium">{item.label}</span>
                     </button>
                   );
                 })}
-              </div>
+              </nav>
+            </aside>
+          )}
 
+          {/* TOP CENTER: Exit info view pill (when Info View active) OR Milestone/Notice Banner */}
+          <div
+            className={`absolute top-4 z-20 flex flex-col items-center gap-2 pointer-events-none ${
+              infoViewActive
+                ? 'left-[236px] xl:left-[38%] xl:-translate-x-1/2'
+                : 'left-1/2 -translate-x-1/2 md:top-16 xl:top-4 xl:left-[38%]'
+            }`}
+          >
+            {infoViewActive && (
               <button
                 type="button"
+                data-testid="exit-info-view-btn"
                 onClick={() => {
                   playTick();
-                  onUndo();
+                  setInfoViewMenuOpen(false);
+                  onExitInfoView();
                 }}
-                disabled={!canUndo}
-                aria-label="Undo"
-                title="Undo (Ctrl+Z)"
-                className="hidden md:inline-flex min-h-[40px] min-w-[44px] px-2 rounded-[12px] border border-white/15 bg-white/8 text-xs font-semibold text-slate-100 hover:bg-white/15 disabled:opacity-40 items-center justify-center gap-1 cursor-pointer transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2dd4bf]"
+                className="pointer-events-auto inline-flex items-center gap-2 px-4 py-2 rounded-full bg-panel-base/95 border border-selection/70 text-text-title shadow-[0_8px_24px_rgba(10,16,26,0.5)] hover:bg-panel-header cursor-pointer transition"
               >
-                <AssetIcon name="undo" assetIcons={assetIcons} className="w-3.5 h-3.5 shrink-0" fallback={null} />
-                <span>Undo</span>
+                <CloseIcon className="w-4 h-4 text-selection" />
+                <span className="text-[12px] font-medium">Exit info view</span>
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  playTick();
-                  onRedo();
-                }}
-                disabled={!canRedo}
-                aria-label="Redo"
-                title="Redo (Ctrl+Y)"
-                className="hidden md:inline-flex min-h-[40px] min-w-[44px] px-2 rounded-[12px] border border-white/15 bg-white/8 text-xs font-semibold text-slate-100 hover:bg-white/15 disabled:opacity-40 items-center justify-center gap-1 cursor-pointer transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2dd4bf]"
-              >
-                <AssetIcon name="redo" assetIcons={assetIcons} className="w-3.5 h-3.5 shrink-0" fallback={null} />
-                <span>Redo</span>
-              </button>
-
-              <div className="hidden lg:flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    playTick();
-                    onToggleDayNight();
-                  }}
-                  className="min-h-[40px] px-2.5 rounded-[12px] border border-white/15 bg-white/8 text-xs font-semibold text-slate-100 hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2dd4bf] inline-flex items-center gap-1 cursor-pointer transition"
-                >
-                  <AssetIcon
-                    name={nightFactor > 0.4 ? 'time-night' : 'time-day'}
-                    assetIcons={assetIcons}
-                    className="w-3.5 h-3.5 shrink-0"
-                    fallback={null}
-                  />
-                  <span>{nightFactor > 0.4 ? 'Night' : 'Day'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleOpenNewMap}
-                  className="min-h-[40px] px-2.5 rounded-[12px] border border-white/15 bg-white/8 text-xs font-semibold text-slate-100 hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2dd4bf] cursor-pointer transition"
-                >
-                  New Map
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    playTick();
-                    onExportJson();
-                  }}
-                  className="min-h-[40px] px-2 rounded-[12px] border border-white/15 bg-white/8 text-xs font-semibold text-slate-100 hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2dd4bf] cursor-pointer transition"
-                >
-                  Export
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    playTick();
-                    fileInputRef.current?.click();
-                  }}
-                  className="min-h-[40px] px-2 rounded-[12px] border border-white/15 bg-white/8 text-xs font-semibold text-slate-100 hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2dd4bf] cursor-pointer transition"
-                >
-                  Import
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    playTick();
-                    onToggleMute();
-                  }}
-                  aria-pressed={muted}
-                  className="min-h-[40px] px-2.5 rounded-[12px] border border-white/15 bg-white/8 text-xs font-semibold text-slate-100 hover:bg-white/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2dd4bf] cursor-pointer transition"
-                >
-                  {muted ? 'Muted' : 'Sound'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    playTick();
-                    setSettingsOpen(true);
-                  }}
-                  aria-label="Open Settings and Shortcuts"
-                  data-testid="open-settings-btn"
-                  className="min-h-[40px] px-2.5 rounded-[12px] border border-white/15 bg-white/10 text-xs font-bold text-slate-50 hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2dd4bf] flex items-center gap-1 cursor-pointer transition"
-                >
-                  <SettingsIcon className="w-3.5 h-3.5" />
-                  <span>Settings</span>
-                </button>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => {
-                  playTick();
-                  setMobileMenuOpen((v) => !v);
-                }}
-                aria-expanded={mobileMenuOpen}
-                aria-label="City menu"
-                className="lg:hidden min-h-[40px] min-w-[44px] px-2.5 rounded-[12px] border border-white/15 bg-white/10 text-xs font-bold text-slate-50 hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2dd4bf] cursor-pointer transition"
-              >
-                Menu
-              </button>
-            </div>
-          </div>
-
-          {/* Mobile / Tablet City Menu Popover */}
-          <AnimatePresence>
-            {mobileMenuOpen && (
-              <motion.div
-                initial={{ opacity: 0, y: -6, scale: 0.97 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: -6, scale: 0.97 }}
-                transition={{ duration: 0.16 }}
-                className="lg:hidden absolute right-0 mt-2 w-60 rounded-[16px] tm-glass-elevated p-2 flex flex-col gap-1 z-40"
-              >
-                <button
-                  type="button"
-                  onClick={() => {
-                    playTick();
-                    setBudgetOpen(true);
-                    setMobileMenuOpen(false);
-                  }}
-                  className="sm:hidden min-h-[44px] px-3 rounded-[12px] text-left text-xs font-semibold text-slate-100 hover:bg-white/10 cursor-pointer"
-                >
-                  City Budget &amp; Taxes
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    playTick();
-                    setStatsOpen(true);
-                    setMobileMenuOpen(false);
-                  }}
-                  className="sm:hidden min-h-[44px] px-3 rounded-[12px] text-left text-xs font-semibold text-slate-100 hover:bg-white/10 cursor-pointer"
-                >
-                  City Stats &amp; Milestones
-                </button>
-                <div className="md:hidden grid grid-cols-2 gap-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playTick();
-                      onUndo();
-                      setMobileMenuOpen(false);
-                    }}
-                    disabled={!canUndo}
-                    className="min-h-[44px] px-3 rounded-[12px] text-xs font-semibold bg-white/8 text-slate-100 disabled:opacity-40 cursor-pointer"
-                  >
-                    Undo
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playTick();
-                      onRedo();
-                      setMobileMenuOpen(false);
-                    }}
-                    disabled={!canRedo}
-                    className="min-h-[44px] px-3 rounded-[12px] text-xs font-semibold bg-white/8 text-slate-100 disabled:opacity-40 cursor-pointer"
-                  >
-                    Redo
-                  </button>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    playTick();
-                    onToggleDayNight();
-                    setMobileMenuOpen(false);
-                  }}
-                  className="min-h-[44px] px-3 rounded-[12px] text-left text-xs font-semibold text-slate-100 hover:bg-white/10 cursor-pointer"
-                >
-                  Time: {nightFactor > 0.4 ? 'Night (Switch to Day)' : 'Day (Switch to Night)'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    handleOpenNewMap();
-                  }}
-                  className="min-h-[44px] px-3 rounded-[12px] text-left text-xs font-semibold text-slate-100 hover:bg-white/10 cursor-pointer"
-                >
-                  New Map (Seed &amp; Mode)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    playTick();
-                    onExportJson();
-                    setMobileMenuOpen(false);
-                  }}
-                  className="min-h-[44px] px-3 rounded-[12px] text-left text-xs font-semibold text-slate-100 hover:bg-white/10 cursor-pointer"
-                >
-                  Export City JSON
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    playTick();
-                    setMobileMenuOpen(false);
-                    fileInputRef.current?.click();
-                  }}
-                  className="min-h-[44px] px-3 rounded-[12px] text-left text-xs font-semibold text-slate-100 hover:bg-white/10 cursor-pointer"
-                >
-                  Import City JSON
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    playTick();
-                    onToggleMute();
-                    setMobileMenuOpen(false);
-                  }}
-                  className="min-h-[44px] px-3 rounded-[12px] text-left text-xs font-semibold text-slate-100 hover:bg-white/10 cursor-pointer"
-                >
-                  Audio: {muted ? 'Muted (Unmute)' : 'Sound On (Mute)'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    playTick();
-                    setMobileMenuOpen(false);
-                    setSettingsOpen(true);
-                  }}
-                  className="min-h-[44px] px-3 rounded-[12px] text-left text-xs font-extrabold text-slate-950 bg-[#2dd4bf] hover:bg-[#5eead4] cursor-pointer"
-                >
-                  Settings &amp; Shortcuts
-                </button>
-              </motion.div>
             )}
-          </AnimatePresence>
 
-          {/* Milestone Unlock Banner */}
-          <AnimatePresence>
-            {milestoneBanner && (
-              <motion.div
-                initial={{ opacity: 0, y: -12 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -12 }}
-                transition={{ duration: 0.25 }}
-                className="mt-2 flex justify-center"
-              >
-                <div
+            <AnimatePresence>
+              {milestoneBanner && (
+                <motion.div
+                  initial={{ opacity: 0, y: -10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -10 }}
                   role="status"
-                  className="pointer-events-auto flex items-center gap-3 rounded-[16px] tm-glass-elevated border border-[#2dd4bf]/50 px-3.5 py-2 text-slate-50 max-w-xl"
+                  className="pointer-events-auto flex items-center gap-3 rounded-[8px] bg-panel-base/95 border border-selection/70 px-3.5 py-2 shadow-[0_8px_24px_rgba(10,16,26,0.5)] max-w-md"
                 >
                   {assetFiles[getMilestoneBannerFileId(milestoneBanner.id)] && (
                     <img
                       src={assetFiles[getMilestoneBannerFileId(milestoneBanner.id)]}
                       alt={milestoneBanner.name}
-                      className="w-20 h-10 rounded-xl object-cover shrink-0 border border-white/20"
+                      className="w-16 h-9 rounded-[4px] object-cover shrink-0 border border-white/10"
                     />
                   )}
-                  <AssetIcon
-                    name={`milestone-${milestoneBanner.id}`}
-                    assetIcons={assetIcons}
-                    className="w-7 h-7 shrink-0"
-                    fallback={null}
-                  />
-                  <div>
-                    <div className="text-xs font-extrabold uppercase tracking-wider text-[#2dd4bf]">
-                      Milestone Reached: {milestoneBanner.name}
+                  <div className="min-w-0">
+                    <div className="text-[12px] font-semibold text-selection">
+                      Milestone: {milestoneBanner.name}
                     </div>
-                    <div className="text-xs text-slate-200">{milestoneBanner.unlockSummary}</div>
+                    <div className="text-[11px] text-text-body truncate">{milestoneBanner.unlockSummary}</div>
                   </div>
                   <button
                     type="button"
@@ -1391,797 +1482,1674 @@ export function CityUI(props: CityUIProps) {
                       onDismissMilestoneBanner();
                     }}
                     aria-label="Dismiss milestone banner"
-                    className="min-h-[36px] min-w-[36px] rounded-[10px] bg-white/10 hover:bg-white/20 text-slate-200 flex items-center justify-center cursor-pointer shrink-0"
-                  >
-                    <CloseIcon className="w-4 h-4" />
-                  </button>
-                </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
-
-          {/* Optional ?dev=1 Telemetry Strip */}
-          {devStats && (
-            <div
-              data-testid="dev-overlay"
-              className="relative z-10 mt-2 inline-flex flex-wrap items-center gap-x-3 gap-y-1 rounded-[12px] tm-glass-elevated px-3 py-1.5 text-[11px] font-mono text-[#2dd4bf]"
-            >
-              <span>FPS: {devStats.fps} ({devStats.frameMs}ms)</span>
-              <span>Tier: {devStats.qualityLabel}</span>
-              <span>Post: {devStats.postMs}ms ({devStats.activePasses})</span>
-              <span>Draws: {devStats.drawCalls}</span>
-              <span>Tris: {devStats.triangles.toLocaleString()}</span>
-              <span>Vehicles: {devStats.activeVehicles}</span>
-              <span>Peds: {devStats.activePedestrians}</span>
-              <span>PathReq/f: {devStats.pathRequestsPerFrame}</span>
-              <span>SimTick: {devStats.simTickMs}ms</span>
-              <span>Geo/Tex: {devStats.memGeometries}/{devStats.memTextures}</span>
-              <span>
-                Tex: {devStats.textureCount} ({devStats.textureMb}MB · {devStats.textureVariantLabel})
-              </span>
-              <span>Bldgs: {buildingCount}</span>
-              <span>Roads: {roadCount}</span>
-              <span>Zoned: {zonedCount}</span>
-            </div>
-          )}
-
-          {/* Transient Notice Toast */}
-          <AnimatePresence>
-            {noticeMessage && (
-              <motion.div
-                initial={{ opacity: 0, y: -8 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -8 }}
-                transition={{ duration: 0.2 }}
-                className="mt-2 flex justify-center"
-              >
-                <div className="rounded-[12px] tm-glass-elevated px-4 py-2 text-xs font-medium text-slate-50">
-                  {noticeMessage}
-                </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
-        </header>
-
-        {/* Cursor-Following Cost & Validity Pill */}
-        {livePreviewCount > 0 && cursorPillStyle && (
-          <div
-            data-testid="cursor-cost-pill"
-            style={{ left: cursorPillStyle.left, top: cursorPillStyle.top }}
-            className={`fixed z-30 pointer-events-none rounded-[12px] px-3 py-1.5 text-xs font-bold shadow-xl border backdrop-blur-md ${
-              livePreviewValid
-                ? 'bg-[#0b1426]/90 text-slate-50 border-[#2dd4bf]/45'
-                : 'bg-rose-950/92 text-rose-100 border-rose-400/60'
-            }`}
-          >
-            {previewPillLabel}
-          </div>
-        )}
-
-        {/* MIDDLE FLOATING CARDS: Advisor (Left) + Inspector (Right / Mobile Sheet) */}
-        <div className="w-full max-w-7xl mx-auto flex flex-col sm:flex-row sm:items-end sm:justify-between gap-2 my-1">
-          <AnimatePresence>
-            {!advisorDismissed && advisorTips.length > 0 ? (
-              <motion.aside
-                key="advisor-card"
-                initial={{ opacity: 0, x: -12 }}
-                animate={{ opacity: 1, x: 0 }}
-                exit={{ opacity: 0, x: -12 }}
-                transition={{ duration: 0.22 }}
-                aria-label="City Advisor"
-                className="pointer-events-auto w-64 sm:w-72 rounded-[18px] tm-glass p-3 hidden sm:block"
-              >
-                <div className="flex items-center justify-between gap-2 mb-1.5">
-                  <div className="flex items-center gap-2">
-                    {assetFiles['brand-advisor-portrait'] && (
-                      <img
-                        src={assetFiles['brand-advisor-portrait']}
-                        alt="City Advisor"
-                        className="w-7 h-7 rounded-full object-cover border border-amber-300/50 bg-amber-500/20 shrink-0"
-                      />
-                    )}
-                    <span className="text-[11px] font-extrabold uppercase tracking-wider text-amber-300">
-                      City Advisor
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playTick();
-                      onDismissAdvisor();
-                    }}
-                    aria-label="Dismiss advisor"
-                    className="min-h-[32px] min-w-[32px] rounded-[10px] bg-white/8 text-slate-300 hover:bg-white/18 flex items-center justify-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2dd4bf]"
+                    className="w-7 h-7 rounded-[4px] bg-panel-nested hover:bg-white/10 text-text-body flex items-center justify-center cursor-pointer shrink-0"
                   >
                     <CloseIcon className="w-3.5 h-3.5" />
                   </button>
-                </div>
-                <ul className="space-y-1 text-xs text-slate-200">
-                  {advisorTips.map((tip, idx) => (
-                    <li key={idx} className="leading-snug">
-                      • {tip}
-                    </li>
-                  ))}
-                </ul>
-              </motion.aside>
-            ) : (
-              <div className="hidden sm:block" />
-            )}
-          </AnimatePresence>
+                </motion.div>
+              )}
+            </AnimatePresence>
 
-          <AnimatePresence>
-            {inspectedInfo && (
-              <motion.aside
-                key="inspector-card"
-                initial={{ opacity: 0, y: 12 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: 12 }}
-                transition={{ duration: 0.22 }}
-                aria-label="Tile inspection details"
-                className="pointer-events-auto w-full sm:w-80 rounded-[18px] tm-glass-elevated p-3.5"
+            <AnimatePresence>
+              {noticeMessage && (
+                <motion.div
+                  initial={{ opacity: 0, y: -6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -6 }}
+                  className="rounded-[6px] bg-panel-base/95 border border-white/[0.08] px-3.5 py-1.5 text-[12px] font-medium text-text-title shadow-[0_8px_24px_rgba(10,16,26,0.45)]"
+                >
+                  {noticeMessage}
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+
+          {/* TOP RIGHT: Single-Row Stat Cluster + Town Talk / Legend Card */}
+          <div className="pointer-events-auto absolute top-4 right-4 z-20 flex flex-col items-end gap-2">
+            <header className="flex items-center gap-2">
+              {/* Treasury */}
+              <button
+                type="button"
+                onClick={() => {
+                  playTick();
+                  setEconomyOpen(true);
+                }}
+                data-testid="hud-treasury"
+                title="Open Economy & Budget"
+                className="h-10 px-3 rounded-[8px] bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] flex items-center gap-2 hover:bg-panel-header cursor-pointer transition"
               >
-                <div className="flex items-start justify-between gap-2 mb-2.5">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <AssetThumb
-                      id={inspectedInfo.thumbId}
-                      assetFiles={assetFiles}
-                      alt={inspectedInfo.title}
-                      className="w-11 h-11 rounded-[12px] bg-white/10 p-0.5 border border-white/15 shrink-0"
-                    />
-                    <div className="min-w-0">
-                      <p className="text-[11px] font-bold uppercase tracking-wider text-[#2dd4bf] truncate">
-                        {inspectedInfo.subtitle}
-                      </p>
-                      <h2 className="text-sm font-extrabold text-slate-50 flex items-center gap-1.5 flex-wrap">
-                        <span>{inspectedInfo.title}</span>
-                        {inspectedInfo.abandoned && (
-                          <span className="rounded bg-rose-500/25 border border-rose-400/50 px-1.5 py-0.5 text-[10px] font-bold text-rose-200">
-                            Abandoned
-                          </span>
-                        )}
-                      </h2>
+                <span className={`text-[16px] font-semibold tabular-nums ${treasury < 0 && !sandbox ? 'text-negative' : 'text-text-title'}`}>
+                  {sandbox ? 'Sandbox ∞' : <AnimatedCounter value={treasury} prefix="$" reducedMotion={effectiveReducedMotion} />}
+                </span>
+                <span className={`text-[12px] font-semibold tabular-nums ${netCashflow >= 0 ? 'text-positive' : 'text-negative'}`}>
+                  {netCashflow >= 0 ? `+$${netCashflow.toLocaleString()}` : `-$${Math.abs(netCashflow).toLocaleString()}`}
+                </span>
+              </button>
+
+              {/* Date + Day/Night */}
+              <button
+                type="button"
+                data-testid="toggle-day-night-btn"
+                onClick={() => {
+                  playTick();
+                  onToggleDayNight();
+                }}
+                title="Toggle Day / Night"
+                className="h-10 px-3 rounded-[8px] bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] flex items-center gap-2 hover:bg-panel-header cursor-pointer transition"
+              >
+                <svg className="w-4 h-4 text-warning" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <circle cx="9" cy="9" r="3.5" />
+                  <path d="M9 3v1M9 14v1M3 9h1M14 9h1" />
+                  <path d="M18.5 14.5a4 4 0 0 1-4.5 4.5 4 4 0 0 0 4.5-4.5z" className={nightFactor > 0.4 ? 'text-selection' : 'text-text-body'} stroke="currentColor" />
+                </svg>
+                <span data-testid="hud-date" className="text-[12px] font-medium text-text-body tabular-nums whitespace-nowrap">
+                  {dateText}
+                </span>
+              </button>
+
+              {/* Speed Control */}
+              <div className="h-10 px-1 rounded-[8px] bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] flex items-center gap-1">
+                {(
+                  [
+                    { speed: 0 as SimSpeed, label: 'Pause' },
+                    { speed: 1 as SimSpeed, label: 'Play' },
+                    { speed: 2 as SimSpeed, label: 'Fast' },
+                    { speed: 3 as SimSpeed, label: 'Faster' },
+                  ]
+                ).map((btn) => {
+                  const active = simSpeed === btn.speed;
+                  return (
+                    <button
+                      key={btn.speed}
+                      type="button"
+                      aria-label={btn.label}
+                      aria-pressed={active}
+                      onClick={() => {
+                        playTick();
+                        onSetSimSpeed(btn.speed);
+                      }}
+                      className={`w-7 h-7 rounded-[4px] inline-flex items-center justify-center cursor-pointer transition ${
+                        active
+                          ? 'bg-selection/20 border border-selection text-selection shadow-[0_0_8px_rgba(79,157,255,0.35)]'
+                          : 'text-text-body hover:bg-white/10'
+                      }`}
+                    >
+                      {btn.speed === 0 && (
+                        <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                          <rect x="6" y="5" width="4" height="14" rx="1" />
+                          <rect x="14" y="5" width="4" height="14" rx="1" />
+                        </svg>
+                      )}
+                      {btn.speed === 1 && (
+                        <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                          <polygon points="7,5 19,12 7,19" />
+                        </svg>
+                      )}
+                      {btn.speed === 2 && (
+                        <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                          <polygon points="4,6 12,12 4,18" />
+                          <polygon points="12,6 20,12 12,18" />
+                        </svg>
+                      )}
+                      {btn.speed === 3 && (
+                        <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                          <polygon points="3,6 9,12 3,18" />
+                          <polygon points="9,6 15,12 9,18" />
+                          <polygon points="15,6 21,12 15,18" />
+                        </svg>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Population */}
+              <button
+                type="button"
+                onClick={() => {
+                  playTick();
+                  setStatsOpen(true);
+                }}
+                data-testid="hud-population"
+                title="City Stats & Progression"
+                className="h-10 px-3 rounded-[8px] bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] flex items-center gap-1.5 hover:bg-panel-header cursor-pointer transition"
+              >
+                <svg className="w-4 h-4 text-text-body" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <circle cx="9" cy="8" r="3" />
+                  <path d="M3 19c0-3 2.5-5 6-5s6 2 6 5" />
+                  <path d="M16 11a2.5 2.5 0 1 0 0-5" />
+                  <path d="M21 19c0-2.2-1.5-3.8-3.5-4.4" />
+                </svg>
+                <span className="text-[16px] font-semibold text-text-title tabular-nums">
+                  <AnimatedCounter value={population} reducedMotion={effectiveReducedMotion} />
+                </span>
+                <TrendArrowIcon trend={populationTrend} className="w-3.5 h-3.5" />
+              </button>
+
+              {/* Happiness */}
+              <button
+                type="button"
+                onClick={() => {
+                  playTick();
+                  setStatsOpen(true);
+                }}
+                data-testid="hud-happiness"
+                title="City Happiness & Milestones"
+                className="h-10 px-3 rounded-[8px] bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] flex items-center gap-1.5 hover:bg-panel-header cursor-pointer transition"
+              >
+                <HappinessFaceIcon score={metrics.happiness} className="w-4 h-4" />
+                <span className="text-[16px] font-semibold text-text-title tabular-nums">{metrics.happiness}%</span>
+              </button>
+
+              {/* Settings Gear */}
+              <button
+                type="button"
+                onClick={() => {
+                  playTick();
+                  setSettingsOpen(true);
+                }}
+                aria-label="Settings and Map"
+                data-testid="open-settings-btn"
+                title="Settings, Map & Save"
+                className="h-10 w-10 rounded-[8px] bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] inline-flex items-center justify-center text-text-body hover:text-text-title hover:bg-panel-header cursor-pointer transition"
+              >
+                <SettingsIcon className="w-4 h-4" />
+              </button>
+            </header>
+
+            {/* Legend Card (Info View) OR Town talk feed card */}
+            {infoViewActive ? (
+              <article className="w-72 rounded-[8px] bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] overflow-hidden">
+                <header className="px-3 py-2 bg-panel-header border-b border-white/[0.08] flex items-center justify-between">
+                  <h3 className="text-[13px] font-semibold text-text-title">{legendData.title}</h3>
+                  <span className={`text-[12px] font-semibold tabular-nums ${legendData.statColor}`}>
+                    {legendData.statText}
+                  </span>
+                </header>
+                <div className="p-3 flex flex-col gap-2">
+                  <div className="flex flex-col gap-1">
+                    <div className={`h-2.5 w-full rounded-full bg-gradient-to-r ${legendData.gradientClass}`} />
+                    <div className="flex justify-between text-[11px] font-medium">
+                      <span className="text-text-body">{legendData.lowLabel}</span>
+                      <span className="text-text-title">{legendData.highLabel}</span>
                     </div>
                   </div>
+                  {legendData.alertText && (
+                    <div className="p-2 rounded-[6px] bg-panel-nested border border-negative/40 flex items-center gap-2">
+                      <PowerBoltIcon className="w-4 h-4 text-negative shrink-0" />
+                      <span className="text-[12px] text-text-title leading-snug">{legendData.alertText}</span>
+                    </div>
+                  )}
+                </div>
+              </article>
+            ) : (
+              <article
+                data-testid="town-talk-card"
+                className="w-80 rounded-[8px] bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] overflow-hidden"
+              >
+                <header className="px-3 py-2 bg-panel-header border-b border-white/[0.08] flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <svg className="w-4 h-4 text-selection" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9l-5 3V6z" />
+                      <path d="M8 9h8M8 12h5" />
+                    </svg>
+                    <h3 className="text-[13px] font-semibold text-text-title">Town talk</h3>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label={townTalkOpen ? 'Collapse Town talk' : 'Expand Town talk'}
+                    aria-expanded={townTalkOpen}
+                    onClick={() => {
+                      playTick();
+                      setTownTalkOpen((v) => !v);
+                    }}
+                    className="w-6 h-6 rounded-[4px] text-text-muted hover:text-text-title hover:bg-white/10 inline-flex items-center justify-center cursor-pointer"
+                  >
+                    <svg
+                      className={`w-4 h-4 transition-transform ${townTalkOpen ? '' : 'rotate-180'}`}
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    >
+                      <path d="M18 15l-6-6-6 6" />
+                    </svg>
+                  </button>
+                </header>
+                {townTalkOpen && (
+                  <div className="p-2 flex flex-col gap-1.5 max-h-48 overflow-y-auto">
+                    {townTalkItems.map((item) => (
+                      <div
+                        key={item.id}
+                        className="p-2 rounded-[6px] bg-panel-nested border border-white/[0.06] flex items-start gap-2"
+                      >
+                        <div
+                          className={`w-7 h-7 rounded-full flex-shrink-0 flex items-center justify-center border ${
+                            item.tone === 'positive'
+                              ? 'bg-positive/20 border-positive/50 text-text-title'
+                              : item.tone === 'warning'
+                                ? 'bg-warning/20 border-warning/50 text-warning'
+                                : 'bg-selection/20 border-selection/50 text-text-title'
+                          }`}
+                        >
+                          <span className="text-[11px] font-medium">{item.initials}</span>
+                        </div>
+                        <p className="text-[12px] leading-snug text-text-body">{item.text}</p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </article>
+            )}
+
+            {/* Inspected Building/Tile Card */}
+            <AnimatePresence>
+              {inspectedInfo && (
+                <motion.aside
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: 8 }}
+                  aria-label="Tile inspection details"
+                  className="w-80 rounded-[8px] bg-panel-base/95 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.5)] overflow-hidden"
+                >
+                  <header className="px-3 py-2 bg-panel-header border-b border-white/[0.08] flex items-center justify-between">
+                    <div className="min-w-0">
+                      <span className="text-[11px] font-medium text-selection block truncate">
+                        {inspectedInfo.subtitle}
+                      </span>
+                      <h3 className="text-[13px] font-semibold text-text-title truncate">
+                        {inspectedInfo.title}
+                      </h3>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playTick();
+                        onClearInspected();
+                      }}
+                      aria-label="Close inspection card"
+                      className="w-7 h-7 rounded-[4px] bg-panel-nested text-text-muted hover:text-text-title flex items-center justify-center cursor-pointer"
+                    >
+                      <CloseIcon className="w-3.5 h-3.5" />
+                    </button>
+                  </header>
+                  <div className="p-3 space-y-2 text-[12px]">
+                    <div className="flex justify-between">
+                      <span className="text-text-muted">Zone / Type</span>
+                      <span className="text-text-title font-medium">{inspectedInfo.zoneLabel}</span>
+                    </div>
+                    {inspectedInfo.residents !== undefined && inspectedInfo.residents > 0 && (
+                      <div className="flex justify-between">
+                        <span className="text-text-muted">Residents</span>
+                        <span className="text-text-title font-semibold tabular-nums">{inspectedInfo.residents}</span>
+                      </div>
+                    )}
+                    {inspectedInfo.jobs !== undefined && inspectedInfo.jobs > 0 && (
+                      <div className="flex justify-between">
+                        <span className="text-text-muted">Jobs</span>
+                        <span className="text-text-title font-semibold tabular-nums">{inspectedInfo.jobs}</span>
+                      </div>
+                    )}
+                    {inspectedInfo.hasPower !== undefined && (
+                      <div className="flex justify-between items-center">
+                        <span className="text-text-muted">Utilities</span>
+                        <div className="flex gap-1.5">
+                          <span
+                            className={`px-1.5 py-0.5 rounded-[4px] text-[11px] font-medium border ${
+                              inspectedInfo.hasPower
+                                ? 'bg-positive/20 text-positive border-positive/40'
+                                : 'bg-negative/20 text-negative border-negative/40'
+                            }`}
+                          >
+                            {inspectedInfo.hasPower ? 'Power OK' : 'No Power'}
+                          </span>
+                          <span
+                            className={`px-1.5 py-0.5 rounded-[4px] text-[11px] font-medium border ${
+                              inspectedInfo.hasWater
+                                ? 'bg-cat-water/20 text-cat-water border-cat-water/40'
+                                : 'bg-negative/20 text-negative border-negative/40'
+                            }`}
+                          >
+                            {inspectedInfo.hasWater ? 'Water OK' : 'No Water'}
+                          </span>
+                        </div>
+                      </div>
+                    )}
+                    {inspectedInfo.happiness !== undefined && (
+                      <div className="flex justify-between">
+                        <span className="text-text-muted">Happiness</span>
+                        <span className="text-text-title font-semibold tabular-nums">{inspectedInfo.happiness}%</span>
+                      </div>
+                    )}
+                    {inspectedInfo.fixHint && (
+                      <p className="p-2 rounded-[6px] bg-panel-nested border border-white/[0.06] text-[11px] text-text-body leading-snug">
+                        {inspectedInfo.fixHint}
+                      </p>
+                    )}
+                  </div>
+                </motion.aside>
+              )}
+            </AnimatePresence>
+          </div>
+
+          {/* BOTTOM LEFT: Info views + Economy Round Buttons */}
+          <div className="pointer-events-auto absolute bottom-4 left-4 z-20 flex items-center gap-4">
+            <div className="flex flex-col items-center gap-1">
+              <button
+                type="button"
+                aria-label="Info views"
+                aria-pressed={infoViewActive}
+                onClick={() => {
+                  playTick();
+                  if (infoViewActive) {
+                    setInfoViewMenuOpen(false);
+                    onExitInfoView();
+                  } else {
+                    setInfoViewMenuOpen(true);
+                    onEnterInfoView('power');
+                  }
+                }}
+                className={`w-11 h-11 rounded-full inline-flex items-center justify-center shadow-[0_8px_24px_rgba(10,16,26,0.42)] cursor-pointer transition ${
+                  infoViewActive
+                    ? 'bg-selection/20 border border-selection text-selection shadow-[0_0_12px_rgba(79,157,255,0.35)]'
+                    : 'bg-panel-base/90 border border-white/[0.08] text-text-title hover:bg-panel-header'
+                }`}
+              >
+                <InfoIcon className="w-5 h-5" />
+              </button>
+              <span
+                className={`text-[11px] font-medium text-text-title bg-panel-base/90 px-2 py-0.5 rounded-[4px] border ${
+                  infoViewActive ? 'border-selection/60' : 'border-white/[0.08]'
+                }`}
+              >
+                Info views
+              </span>
+            </div>
+
+            <div className="flex flex-col items-center gap-1">
+              <button
+                type="button"
+                aria-label="Economy"
+                aria-pressed={economyOpen}
+                onClick={() => {
+                  playTick();
+                  setEconomyOpen(true);
+                }}
+                className={`w-11 h-11 rounded-full inline-flex items-center justify-center shadow-[0_8px_24px_rgba(10,16,26,0.42)] cursor-pointer transition ${
+                  economyOpen
+                    ? 'bg-selection/20 border border-selection text-selection'
+                    : 'bg-panel-base/90 border border-white/[0.08] text-text-title hover:bg-panel-header'
+                }`}
+              >
+                <EconomyIcon className="w-5 h-5" />
+              </button>
+              <span className="text-[11px] font-medium text-text-title bg-panel-base/90 px-2 py-0.5 rounded-[4px] border border-white/[0.08]">
+                Economy
+              </span>
+            </div>
+          </div>
+
+          {/* BOTTOM CENTER: Hover Coverage Tooltip + Contextual Tool Drawer + 11-Category Main Toolbar (Hidden in Info View) */}
+          {!infoViewActive && (
+            <>
+              {/* Hover Tooltip over Facility Card */}
+              <AnimatePresence>
+                {drawerOpen && hoveredFacility && isFacilityDockCategory(category) && (
+                  <motion.div
+                    initial={{ opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: 6 }}
+                    transition={{ duration: 0.12 }}
+                    role="tooltip"
+                    className="pointer-events-none absolute bottom-[272px] left-1/2 -translate-x-1/2 z-30 w-72 rounded-[8px] bg-panel-base/95 border border-selection/70 shadow-[0_12px_32px_rgba(10,16,26,0.65)] overflow-hidden"
+                  >
+                    {(() => {
+                      const meta = FACILITY_CATEGORY_META[hoveredFacility.uiCategory];
+                      const capInfo = getFacilityCapacityInfo(hoveredFacility);
+                      return (
+                        <>
+                          <div className="px-3 py-2 bg-panel-header border-b border-white/[0.08] flex items-center justify-between">
+                            <span className="text-[13px] font-semibold text-text-title">{hoveredFacility.label}</span>
+                            <div className="flex items-center gap-1.5">
+                              <span className={`w-2 h-2 rounded-full ${meta.dotClass}`} />
+                              <span className="text-[11px] font-medium text-text-body">
+                                {TOOLBAR_CATEGORIES.find((c) => c.id === hoveredFacility.uiCategory)?.label}
+                              </span>
+                            </div>
+                          </div>
+                          <div className="p-3 flex flex-col gap-2">
+                            <div className="flex items-center gap-3">
+                              <svg className="w-14 h-14 flex-shrink-0 rounded-[4px] bg-panel-nested p-1" viewBox="0 0 48 48" fill="none" aria-hidden="true">
+                                <circle cx="24" cy="24" r="19" fill={meta.hex} fillOpacity="0.16" stroke={meta.hex} strokeWidth="1.5" strokeDasharray="3 2" />
+                                <circle cx="24" cy="24" r="10" fill={meta.hex} fillOpacity="0.28" />
+                                <rect x="20" y="20" width="8" height="8" rx="1.5" fill="#FFFFFF" />
+                              </svg>
+                              <div className="flex flex-col gap-1 flex-1 text-[12px]">
+                                <div className="flex justify-between">
+                                  <span className="text-text-muted">{capInfo.metricLabel}</span>
+                                  <span className="font-semibold text-text-title tabular-nums">{capInfo.metricVal}</span>
+                                </div>
+                                <div className="flex justify-between">
+                                  <span className="text-text-muted">Upkeep</span>
+                                  <span className="font-semibold text-text-title tabular-nums">${hoveredFacility.upkeep}/mo</span>
+                                </div>
+                                <div className="flex justify-between">
+                                  <span className="text-text-muted">Radius</span>
+                                  <span className="font-semibold text-text-title tabular-nums">
+                                    {hoveredFacility.serviceRadius > 0 ? `${hoveredFacility.serviceRadius} cells` : 'Citywide'}
+                                  </span>
+                                </div>
+                              </div>
+                            </div>
+                            <div className="px-2 py-1 rounded-[4px] bg-panel-nested border border-white/[0.06] text-center">
+                              <span className="text-[12px] font-medium text-positive tabular-nums">{capInfo.footerText}</span>
+                            </div>
+                          </div>
+                        </>
+                      );
+                    })()}
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
+              {/* Contextual Drawer above Toolbar */}
+              <AnimatePresence>
+                {drawerOpen && category !== 'bulldoze' && (
+                  <motion.section
+                    initial={{ opacity: 0, y: 10 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: 10 }}
+                    transition={{ duration: 0.16 }}
+                    aria-label="Tool drawer"
+                    className={`pointer-events-auto absolute bottom-28 left-1/2 -translate-x-1/2 z-20 rounded-[8px] bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] overflow-hidden ${
+                      category === 'roads' ? 'w-[min(860px,calc(100vw-280px))]' : 'w-[min(740px,calc(100vw-320px))]'
+                    }`}
+                  >
+                    {/* ROADS DRAWER */}
+                    {category === 'roads' && (
+                      <>
+                        <header className="px-4 py-2 bg-panel-header border-b border-white/[0.08] flex items-center justify-between gap-2 flex-wrap">
+                          <h2 className="text-[13px] font-semibold text-text-title">Road network</h2>
+                          <div className="flex items-center gap-2">
+                            <div className="p-0.5 rounded-[6px] bg-panel-nested border border-white/[0.08] flex items-center gap-0.5">
+                              <button
+                                type="button"
+                                aria-pressed={roadPathMode === 'straight'}
+                                onClick={() => {
+                                  playTick();
+                                  onSelectRoadPathMode('straight');
+                                }}
+                                className={`px-2 py-1 rounded-[4px] flex items-center gap-1 text-[11px] font-medium cursor-pointer transition ${
+                                  roadPathMode === 'straight'
+                                    ? 'bg-selection text-on-selection'
+                                    : 'text-text-muted hover:text-text-title'
+                                }`}
+                              >
+                                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                                  <path d="M4 18L20 6" />
+                                </svg>
+                                <span>Straight</span>
+                              </button>
+                              <button
+                                type="button"
+                                aria-pressed={roadPathMode === 'l_shaped'}
+                                onClick={() => {
+                                  playTick();
+                                  onSelectRoadPathMode('l_shaped');
+                                }}
+                                className={`px-2 py-1 rounded-[4px] flex items-center gap-1 text-[11px] font-medium cursor-pointer transition ${
+                                  roadPathMode === 'l_shaped'
+                                    ? 'bg-selection text-on-selection'
+                                    : 'text-text-muted hover:text-text-title'
+                                }`}
+                              >
+                                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                  <path d="M5 18V7h14" />
+                                </svg>
+                                <span>L-shaped</span>
+                              </button>
+                            </div>
+                            <button
+                              type="button"
+                              aria-pressed={roadUpgradeMode}
+                              onClick={() => {
+                                playTick();
+                                onToggleRoadUpgradeMode();
+                              }}
+                              className={`px-3 py-1 rounded-[6px] border flex items-center gap-1 text-[11px] font-medium cursor-pointer transition ${
+                                roadUpgradeMode
+                                  ? 'bg-selection/20 border-selection text-text-title'
+                                  : 'bg-panel-nested border-white/[0.08] text-text-body hover:text-text-title'
+                              }`}
+                            >
+                              <svg className="w-3.5 h-3.5 text-selection" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                <path d="M12 19V5M6 11l6-6 6 6" />
+                              </svg>
+                              <span>Upgrade</span>
+                            </button>
+                          </div>
+                        </header>
+                        <div className="p-2.5 grid grid-cols-4 gap-2.5">
+                          {ROAD_OPTIONS.map((opt) => {
+                            const active = roadMode === opt.id;
+                            const unlocked = isMilestoneUnlocked(unlockedMilestones, opt.milestone);
+                            return (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                onClick={() => {
+                                  playTick();
+                                  onSelectRoadMode(opt.id);
+                                }}
+                                aria-pressed={active}
+                                title={unlocked ? `${opt.specLeft} · ${opt.specRight}` : `Unlocks at ${getMilestoneRequirementLabel(opt.milestone)}`}
+                                className={`p-2.5 rounded-[6px] bg-panel-nested border text-left flex flex-col gap-2 cursor-pointer transition ${
+                                  !unlocked
+                                    ? 'border-white/[0.06] opacity-65 hover:opacity-85'
+                                    : active
+                                      ? 'border-selection shadow-[0_0_12px_rgba(79,157,255,0.3)]'
+                                      : 'border-white/[0.08] hover:bg-white/[0.06]'
+                                }`}
+                              >
+                                <div className="flex items-center justify-between gap-1">
+                                  <h3 className="text-[13px] font-semibold text-text-title">{opt.label}</h3>
+                                  <span className={`text-[12px] font-semibold tabular-nums ${active ? 'text-on-selection-tint' : 'text-text-title'}`}>
+                                    ${opt.cost}/cell
+                                  </span>
+                                </div>
+                                <RoadCrossSectionSvg mode={opt.id} />
+                                <div className={`flex items-center justify-between gap-1 text-[10.5px] ${active ? 'text-text-body' : 'text-text-muted'}`}>
+                                  <span className="truncate">{unlocked ? opt.specLeft : `Req: ${getMilestoneRequirementLabel(opt.milestone)}`}</span>
+                                  <span className="font-semibold tabular-nums shrink-0">{opt.specRight}</span>
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </>
+                    )}
+
+                    {/* ZONES DRAWER */}
+                    {category === 'zones' && (
+                      <>
+                        <header className="px-4 py-2 bg-panel-header border-b border-white/[0.08] flex items-center justify-between gap-2 flex-wrap">
+                          <h2 className="text-[13px] font-semibold text-text-title">District zoning</h2>
+                          <div className="flex items-center gap-3">
+                            <div className="p-0.5 rounded-[6px] bg-panel-nested border border-white/[0.08] flex items-center gap-0.5">
+                              <button
+                                type="button"
+                                aria-pressed={zonePaintMode === 'brush'}
+                                onClick={() => {
+                                  playTick();
+                                  onSelectZonePaintMode('brush');
+                                }}
+                                className={`px-2 py-1 rounded-[4px] flex items-center gap-1 text-[11px] font-medium cursor-pointer ${
+                                  zonePaintMode === 'brush'
+                                    ? 'bg-selection text-on-selection'
+                                    : 'text-text-muted hover:text-text-title'
+                                }`}
+                              >
+                                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                  <circle cx="12" cy="12" r="5" />
+                                </svg>
+                                <span>Brush</span>
+                              </button>
+                              <button
+                                type="button"
+                                aria-pressed={zonePaintMode === 'rectangle'}
+                                onClick={() => {
+                                  playTick();
+                                  onSelectZonePaintMode('rectangle');
+                                }}
+                                className={`px-2 py-1 rounded-[4px] flex items-center gap-1 text-[11px] font-medium cursor-pointer ${
+                                  zonePaintMode === 'rectangle'
+                                    ? 'bg-selection text-on-selection'
+                                    : 'text-text-muted hover:text-text-title'
+                                }`}
+                              >
+                                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                  <rect x="4" y="6" width="16" height="12" rx="1" />
+                                </svg>
+                                <span>Rectangle</span>
+                              </button>
+                            </div>
+                            {zonePaintMode === 'brush' && (
+                              <div className="flex items-center gap-2">
+                                <label htmlFor="desktop-brush-size" className="text-[11px] font-medium text-text-body">
+                                  Size
+                                </label>
+                                <input
+                                  id="desktop-brush-size"
+                                  type="range"
+                                  min={1}
+                                  max={3}
+                                  step={1}
+                                  value={brushSize}
+                                  onChange={(e) => onSelectBrushSize(Number(e.target.value))}
+                                  className="w-20 city-slider cursor-pointer"
+                                />
+                                <span className="text-[12px] font-semibold text-text-title tabular-nums w-7">
+                                  {brushSize === 1 ? '1x1' : brushSize === 2 ? '3x3' : '5x5'}
+                                </span>
+                              </div>
+                            )}
+                            <button
+                              type="button"
+                              aria-pressed={zoneType === 'none'}
+                              onClick={() => {
+                                playTick();
+                                onSelectZoneType('none');
+                              }}
+                              className={`px-3 py-1 rounded-[6px] border text-[11px] font-medium cursor-pointer transition ${
+                                zoneType === 'none'
+                                  ? 'bg-negative/20 border-negative text-negative'
+                                  : 'bg-panel-nested border-negative/40 text-negative hover:bg-negative/15'
+                              }`}
+                            >
+                              Dezone
+                            </button>
+                          </div>
+                        </header>
+                        <div className="p-3 grid grid-cols-3 gap-3">
+                          {(
+                            [
+                              { fam: 'res' as const, badge: 'R', label: 'Residential', badgeCls: 'bg-zone-r text-on-zone-r', activeCls: 'bg-zone-r/20 border-zone-r text-text-title' },
+                              { fam: 'com' as const, badge: 'C', label: 'Commercial', badgeCls: 'bg-zone-c text-on-zone-c', activeCls: 'bg-zone-c/20 border-zone-c text-text-title' },
+                              { fam: 'ind' as const, badge: 'I', label: 'Industrial', badgeCls: 'bg-zone-i text-on-zone-i', activeCls: 'bg-zone-i/20 border-zone-i text-text-title' },
+                            ]
+                          ).map((item) => {
+                            const selected = zoneFamily === item.fam;
+                            return (
+                              <div
+                                key={item.fam}
+                                className={`p-3 rounded-[6px] bg-panel-nested border flex flex-col gap-2 ${
+                                  selected
+                                    ? 'border-selection shadow-[0_0_12px_rgba(79,157,255,0.3)]'
+                                    : 'border-white/[0.08]'
+                                }`}
+                              >
+                                <div className="flex items-center gap-2">
+                                  <span className={`w-7 h-7 rounded-[4px] font-semibold text-[12px] inline-flex items-center justify-center ${item.badgeCls}`}>
+                                    {item.badge}
+                                  </span>
+                                  <span className="text-[13px] font-semibold text-text-title">{item.label}</span>
+                                </div>
+                                <div className="grid grid-cols-2 gap-1.5">
+                                  <button
+                                    type="button"
+                                    aria-pressed={selected && zoneDensity === 'low'}
+                                    onClick={() => {
+                                      playTick();
+                                      handleZoneFamilyDensity(item.fam, 'low');
+                                    }}
+                                    className={`py-1 rounded-[4px] border text-[11px] font-medium cursor-pointer transition ${
+                                      selected && zoneDensity === 'low'
+                                        ? item.activeCls
+                                        : 'bg-panel-base/70 border-white/[0.08] text-text-body hover:text-text-title'
+                                    }`}
+                                  >
+                                    Low
+                                  </button>
+                                  <button
+                                    type="button"
+                                    aria-pressed={selected && zoneDensity === 'high'}
+                                    title={highDensityUnlocked ? `High density ${item.label}` : 'Unlocks at Village (500 pop)'}
+                                    onClick={() => {
+                                      playTick();
+                                      handleZoneFamilyDensity(item.fam, 'high');
+                                    }}
+                                    className={`py-1 rounded-[4px] border text-[11px] font-medium cursor-pointer transition ${
+                                      selected && zoneDensity === 'high'
+                                        ? item.activeCls
+                                        : !highDensityUnlocked
+                                          ? 'bg-panel-base/50 border-white/[0.06] text-text-muted'
+                                          : 'bg-panel-base/70 border-white/[0.08] text-text-body hover:text-text-title'
+                                    }`}
+                                  >
+                                    {highDensityUnlocked ? 'High' : 'High (500)'}
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </>
+                    )}
+
+                    {/* FACILITY SERVICE / UTILITY DRAWERS */}
+                    {isFacilityDockCategory(category) && (
+                      <>
+                        {(() => {
+                          const catMeta = FACILITY_CATEGORY_META[category as FacilityUiCategory];
+                          return (
+                            <>
+                              <header className="px-4 py-2 bg-panel-header border-b border-white/[0.08] flex items-center justify-between">
+                                <div className="flex items-center gap-2">
+                                  <span className={`w-2.5 h-2.5 rounded-full ${catMeta.dotClass}`} />
+                                  <h2 className="text-[13px] font-semibold text-text-title">{catMeta.title}</h2>
+                                </div>
+                                <span className="text-[11px] font-medium text-text-muted tabular-nums">
+                                  {categoryCoverage[category as FacilityUiCategory] ?? ''}
+                                </span>
+                              </header>
+                              <div className={`p-3 grid gap-3 ${facilityItems.length <= 2 ? 'grid-cols-2' : 'grid-cols-3'}`}>
+                                {facilityItems.map((id) => {
+                                  const def = FACILITY_DEFS[id];
+                                  const unlocked = isMilestoneUnlocked(unlockedMilestones, def.milestone);
+                                  const active = facilityType === id;
+                                  return (
+                                    <button
+                                      key={id}
+                                      type="button"
+                                      aria-pressed={active}
+                                      onClick={() => {
+                                        playTick();
+                                        onSelectFacilityType(id);
+                                      }}
+                                      onMouseEnter={() => setHoveredFacility(def)}
+                                      onMouseLeave={() => setHoveredFacility(null)}
+                                      onFocus={() => setHoveredFacility(def)}
+                                      onBlur={() => setHoveredFacility(null)}
+                                      className={`p-3 rounded-[6px] bg-panel-nested border flex items-center gap-3 text-left cursor-pointer transition ${
+                                        !unlocked
+                                          ? 'border-white/[0.06] opacity-65 hover:opacity-85'
+                                          : active
+                                            ? 'border-selection shadow-[0_0_12px_rgba(79,157,255,0.35)]'
+                                            : 'border-white/[0.08] hover:bg-white/[0.06]'
+                                      }`}
+                                    >
+                                      <AssetThumb
+                                        id={getFacilityThumbId(id)}
+                                        assetFiles={assetFiles}
+                                        alt={def.label}
+                                        className="w-11 h-11 rounded-[6px]"
+                                        swatch={undefined}
+                                      />
+                                      {!assetFiles[getFacilityThumbId(id)] && (
+                                        <FacilityIsoSvg type={id} accentColor={catMeta.hex} />
+                                      )}
+                                      <div className="flex flex-col gap-0.5 min-w-0">
+                                        <h3 className="text-[13px] font-semibold text-text-title truncate">{def.label}</h3>
+                                        <span className={`text-[12px] font-semibold tabular-nums ${active ? 'text-on-selection-tint' : 'text-text-title'}`}>
+                                          ${def.cost.toLocaleString()}
+                                        </span>
+                                        <span className={`text-[11px] tabular-nums truncate ${active ? 'text-text-body' : 'text-text-muted'}`}>
+                                          {unlocked
+                                            ? `$${def.upkeep}/mo · ${def.serviceRadius > 0 ? `${def.serviceRadius} cells` : def.powerOutput > 0 ? `${def.powerOutput} MW` : `${def.waterOutput} kL`}`
+                                            : `Req: ${getMilestoneRequirementLabel(def.milestone)}`}
+                                        </span>
+                                      </div>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </>
+                          );
+                        })()}
+                      </>
+                    )}
+                  </motion.section>
+                )}
+              </AnimatePresence>
+
+              {/* Main 11-Category Build Toolbar */}
+              <nav
+                aria-label="Build categories"
+                className="pointer-events-auto absolute bottom-4 left-1/2 -translate-x-1/2 z-20"
+              >
+                <div className="p-2 rounded-[8px] bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] flex items-center gap-1">
+                  {TOOLBAR_CATEGORIES.map((cat) => {
+                    const active = category === cat.id;
+                    return (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => {
+                          playTick();
+                          if (category === cat.id) {
+                            setDrawerOpen((o) => !o);
+                          } else {
+                            onSelectCategory(cat.id);
+                            setDrawerOpen(true);
+                          }
+                        }}
+                        className={`w-16 py-1 rounded-[6px] border flex flex-col items-center gap-1 cursor-pointer transition ${
+                          active
+                            ? 'bg-selection/20 border-selection shadow-[0_0_12px_rgba(79,157,255,0.35)] text-text-title'
+                            : 'border-transparent hover:bg-white/[0.06] text-text-body'
+                        }`}
+                      >
+                        <DockCategorySvg category={cat.id} className="w-6 h-6" />
+                        <span className={`text-[11px] font-medium leading-none ${active ? 'text-text-title' : 'text-text-body'}`}>
+                          {cat.label}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </nav>
+            </>
+          )}
+
+          {/* BOTTOM RIGHT: Undo, Redo, Bulldoze + Live Minimap with Compass */}
+          <div className="pointer-events-auto absolute bottom-4 right-4 z-20 flex items-end gap-3">
+            {!infoViewActive && (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  aria-label="Undo"
+                  title="Undo (Ctrl+Z)"
+                  disabled={!canUndo}
+                  onClick={() => {
+                    playTick();
+                    onUndo();
+                  }}
+                  className="w-10 h-10 rounded-full bg-panel-base/90 border border-white/[0.08] text-text-title shadow-[0_8px_24px_rgba(10,16,26,0.42)] inline-flex items-center justify-center hover:bg-panel-header disabled:opacity-40 cursor-pointer transition"
+                >
+                  <UndoIcon className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Redo"
+                  title="Redo (Ctrl+Y)"
+                  disabled={!canRedo}
+                  onClick={() => {
+                    playTick();
+                    onRedo();
+                  }}
+                  className="w-10 h-10 rounded-full bg-panel-base/90 border border-white/[0.08] text-text-title shadow-[0_8px_24px_rgba(10,16,26,0.42)] inline-flex items-center justify-center hover:bg-panel-header disabled:opacity-40 cursor-pointer transition"
+                >
+                  <RedoIcon className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Bulldoze"
+                  aria-pressed={category === 'bulldoze'}
+                  title="Bulldoze (50% refund)"
+                  onClick={() => {
+                    playTick();
+                    onToggleBulldoze();
+                  }}
+                  className={`w-10 h-10 rounded-full inline-flex items-center justify-center shadow-[0_8px_24px_rgba(10,16,26,0.42)] cursor-pointer transition ${
+                    category === 'bulldoze'
+                      ? 'bg-negative text-on-negative border border-negative shadow-[0_0_12px_rgba(244,122,110,0.45)]'
+                      : 'bg-panel-base/90 border border-negative/40 text-negative hover:bg-negative/15'
+                  }`}
+                >
+                  <BulldozeIcon className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+
+            <MinimapCanvas
+              grid={minimapGrid}
+              version={minimapVersion}
+              focusCell={camFocusCell}
+              yawRad={camYawRad}
+              onFocusCell={onFocusMinimapCell}
+            />
+          </div>
+        </div>
+
+        {/* ================== MOBILE PORTRAIT HUD (<768px) ================== */}
+        <div className="md:hidden">
+          {/* Compact Top Bar + Thin Horizontal R/C/I Bars */}
+          <header className="pointer-events-auto absolute top-0 inset-x-0 z-20 px-3 pt-[max(10px,env(safe-area-inset-top))] flex flex-col gap-1">
+            <div className="h-10 px-2.5 rounded-[8px] bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  playTick();
+                  setEconomyOpen(true);
+                }}
+                className="text-[12px] font-semibold text-text-title tabular-nums cursor-pointer"
+              >
+                {sandbox ? 'Sandbox ∞' : `$${treasury.toLocaleString()}`}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  playTick();
+                  setStatsOpen(true);
+                }}
+                className="flex items-center gap-1 text-[12px] font-semibold text-text-title tabular-nums cursor-pointer"
+              >
+                <svg className="w-3.5 h-3.5 text-text-body" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <circle cx="12" cy="8" r="3" />
+                  <path d="M5 19c0-3 3-5 7-5s7 2 7 5" />
+                </svg>
+                <span>{population.toLocaleString()}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  playTick();
+                  setStatsOpen(true);
+                }}
+                className="flex items-center gap-1 text-[12px] font-semibold text-text-title tabular-nums cursor-pointer"
+              >
+                <HappinessFaceIcon score={metrics.happiness} className="w-3.5 h-3.5" />
+                <span>{metrics.happiness}%</span>
+              </button>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={cycleSpeedMobile}
+                  aria-label={`Playback speed ${simSpeed === 0 ? 'Paused' : `${simSpeed}x`}`}
+                  className="px-2 py-0.5 rounded-[4px] bg-selection/20 border border-selection text-text-title flex items-center gap-1 cursor-pointer"
+                >
+                  <span className="text-[11px] font-medium tabular-nums">
+                    {simSpeed === 0 ? 'Pause' : `${simSpeed}x`}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playTick();
+                    setSettingsOpen(true);
+                  }}
+                  aria-label="Settings"
+                  className="w-7 h-7 rounded-[4px] bg-panel-nested text-text-body inline-flex items-center justify-center cursor-pointer"
+                >
+                  <SettingsIcon className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="px-3 py-1.5 rounded-[8px] bg-panel-base/90 border border-white/[0.08] shadow-[0_4px_12px_rgba(10,16,26,0.35)] grid grid-cols-3 gap-2">
+              {demandValues.map((bar) => (
+                <div key={bar.key} className="flex items-center gap-1">
+                  <span className={`text-[11px] font-medium ${bar.textCls}`}>{bar.key}</span>
+                  <div className="flex-1 h-1.5 rounded-full bg-panel-nested overflow-hidden">
+                    <div className={`h-full ${bar.barBg}`} style={{ width: `${bar.barPct}%` }} />
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {noticeMessage && (
+              <div className="mx-auto rounded-[6px] bg-panel-base/95 border border-white/[0.08] px-3 py-1 text-[11px] font-medium text-text-title">
+                {noticeMessage}
+              </div>
+            )}
+          </header>
+
+          {/* Floating Right-Edge Round Buttons */}
+          <div className="pointer-events-auto absolute right-3 top-32 z-20 flex flex-col gap-2">
+            <button
+              type="button"
+              aria-label="Info views"
+              aria-pressed={infoViewActive}
+              onClick={() => {
+                playTick();
+                if (infoViewActive) {
+                  setInfoViewMenuOpen(false);
+                  onExitInfoView();
+                } else {
+                  setInfoViewMenuOpen(true);
+                  onEnterInfoView('power');
+                }
+              }}
+              className={`w-10 h-10 rounded-full inline-flex items-center justify-center shadow-[0_8px_24px_rgba(10,16,26,0.42)] cursor-pointer ${
+                infoViewActive
+                  ? 'bg-selection/20 border border-selection text-selection'
+                  : 'bg-panel-base/90 border border-white/[0.08] text-text-title'
+              }`}
+            >
+              <InfoIcon className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              aria-label="Undo"
+              disabled={!canUndo}
+              onClick={() => {
+                playTick();
+                onUndo();
+              }}
+              className="w-10 h-10 rounded-full bg-panel-base/90 border border-white/[0.08] text-text-title shadow-[0_8px_24px_rgba(10,16,26,0.42)] inline-flex items-center justify-center disabled:opacity-40 cursor-pointer"
+            >
+              <UndoIcon className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              aria-label="Bulldoze"
+              aria-pressed={category === 'bulldoze'}
+              onClick={() => {
+                playTick();
+                onToggleBulldoze();
+              }}
+              className={`w-10 h-10 rounded-full inline-flex items-center justify-center shadow-[0_8px_24px_rgba(10,16,26,0.42)] cursor-pointer ${
+                category === 'bulldoze'
+                  ? 'bg-negative text-on-negative border border-negative'
+                  : 'bg-panel-base/90 border border-negative/40 text-negative'
+              }`}
+            >
+              <BulldozeIcon className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              aria-label="Economy"
+              onClick={() => {
+                playTick();
+                setEconomyOpen(true);
+              }}
+              className="w-10 h-10 rounded-full bg-panel-base/90 border border-white/[0.08] text-text-title shadow-[0_8px_24px_rgba(10,16,26,0.42)] inline-flex items-center justify-center cursor-pointer"
+            >
+              <EconomyIcon className="w-4 h-4" />
+            </button>
+          </div>
+
+          {/* Mobile Bottom Sheet + Scrollable Category Toolbar */}
+          <div className="pointer-events-auto absolute bottom-0 inset-x-0 z-20 px-3 pb-[max(10px,env(safe-area-inset-bottom))] flex flex-col gap-2">
+            {infoViewActive ? (
+              <section aria-label="Info views sheet" className="rounded-[8px] bg-panel-base/95 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.5)] overflow-hidden">
+                <header className="px-3 py-2 bg-panel-header border-b border-white/[0.08] flex items-center justify-between">
+                  <span className="text-[13px] font-semibold text-text-title">{legendData.title}</span>
                   <button
                     type="button"
                     onClick={() => {
                       playTick();
-                      onClearInspected();
+                      setInfoViewMenuOpen(false);
+                      onExitInfoView();
                     }}
-                    aria-label="Close inspection card"
-                    className="min-h-[36px] min-w-[36px] rounded-[10px] bg-white/10 text-slate-200 hover:bg-white/20 flex items-center justify-center cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2dd4bf]"
+                    className="px-2 py-0.5 rounded-[4px] bg-selection/20 border border-selection text-[11px] font-medium text-text-title cursor-pointer"
                   >
-                    <CloseIcon className="w-4 h-4" />
+                    Exit info view
                   </button>
+                </header>
+                <div className="p-2.5 flex gap-1.5 overflow-x-auto no-scrollbar">
+                  {INFO_VIEW_ITEMS.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        playTick();
+                        onSelectOverlayMode(item.id);
+                      }}
+                      className={`px-2.5 py-1.5 rounded-[6px] text-[11px] font-medium shrink-0 flex items-center gap-1.5 cursor-pointer ${
+                        overlayMode === item.id
+                          ? 'bg-selection text-on-selection'
+                          : 'bg-panel-nested text-text-body border border-white/[0.08]'
+                      }`}
+                    >
+                      <OverlayMenuIcon mode={item.id} className="w-3.5 h-3.5" />
+                      <span>{item.label}</span>
+                    </button>
+                  ))}
                 </div>
-
-                <dl className="space-y-1.5 text-xs text-slate-300">
-                  <div className="flex justify-between">
-                    <dt>Category</dt>
-                    <dd className="font-semibold text-slate-50 text-right">{inspectedInfo.zoneLabel}</dd>
-                  </div>
-                  {inspectedInfo.residents !== undefined && inspectedInfo.residents > 0 && (
-                    <div className="flex justify-between">
-                      <dt>Residents</dt>
-                      <dd className="font-semibold text-slate-50 tabular-nums">{inspectedInfo.residents}</dd>
-                    </div>
-                  )}
-                  {inspectedInfo.jobs !== undefined && inspectedInfo.jobs > 0 && (
-                    <div className="flex justify-between">
-                      <dt>Jobs</dt>
-                      <dd className="font-semibold text-slate-50 tabular-nums">{inspectedInfo.jobs}</dd>
-                    </div>
-                  )}
-                  {inspectedInfo.hasPower !== undefined && (
-                    <div className="flex justify-between items-center gap-2 pt-0.5">
-                      <dt>Utilities</dt>
-                      <dd className="flex items-center gap-1.5 font-bold">
-                        <span
-                          className={`inline-flex items-center gap-1 rounded-[8px] px-1.5 py-0.5 text-[11px] border ${
-                            inspectedInfo.hasPower
-                              ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40'
-                              : 'bg-rose-500/20 text-rose-300 border-rose-400/40'
-                          }`}
-                        >
-                          <PowerBoltIcon className="w-3 h-3" />
-                          <span>{inspectedInfo.hasPower ? 'Power OK' : 'No Power'}</span>
-                        </span>
-                        <span
-                          className={`inline-flex items-center gap-1 rounded-[8px] px-1.5 py-0.5 text-[11px] border ${
-                            inspectedInfo.hasWater
-                              ? 'bg-sky-500/20 text-sky-300 border-sky-400/40'
-                              : 'bg-rose-500/20 text-rose-300 border-rose-400/40'
-                          }`}
-                        >
-                          <WaterDropIcon className="w-3 h-3" />
-                          <span>{inspectedInfo.hasWater ? 'Water OK' : 'No Water'}</span>
-                        </span>
-                      </dd>
-                    </div>
-                  )}
-                  {inspectedInfo.happiness !== undefined && (
-                    <div className="space-y-1 pt-0.5">
-                      <div className="flex justify-between">
-                        <dt>Happiness</dt>
-                        <dd className="font-bold text-slate-50 tabular-nums">{inspectedInfo.happiness}%</dd>
-                      </div>
-                      <div className="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
-                        <div
-                          className={`h-full rounded-full ${
-                            inspectedInfo.happiness >= 65
-                              ? 'bg-emerald-400'
-                              : inspectedInfo.happiness >= 42
-                                ? 'bg-amber-400'
-                                : 'bg-rose-400'
-                          }`}
-                          style={{ width: `${Math.max(4, Math.min(100, inspectedInfo.happiness))}%` }}
-                        />
-                      </div>
-                    </div>
-                  )}
-                  {inspectedInfo.landValue !== undefined && (
-                    <div className="flex justify-between">
-                      <dt>Land Value</dt>
-                      <dd className="font-semibold text-slate-50 tabular-nums">{inspectedInfo.landValue}/100</dd>
-                    </div>
-                  )}
-                  {inspectedInfo.level !== null && (
-                    <div className="flex justify-between">
-                      <dt>Level</dt>
-                      <dd className="font-semibold text-slate-50">Level {inspectedInfo.level}</dd>
-                    </div>
-                  )}
-                  <div className="flex justify-between">
-                    <dt>Elevation</dt>
-                    <dd className="font-semibold text-slate-50 tabular-nums">{inspectedInfo.elevation}m</dd>
-                  </div>
-                </dl>
-
-                {inspectedInfo.fixHint && (
-                  <p className="mt-2.5 rounded-[12px] bg-white/8 border border-white/10 px-2.5 py-2 text-[11px] text-slate-200 leading-snug">
-                    {inspectedInfo.fixHint}
-                  </p>
-                )}
-              </motion.aside>
-            )}
-          </AnimatePresence>
-        </div>
-
-        {/* BOTTOM DOCK */}
-        <footer className="w-full max-w-[980px] mx-auto flex flex-col items-center gap-1.5 relative">
-          {/* Touch/non-cursor fallback pill */}
-          {livePreviewCount > 0 && !cursorPillStyle && (
-            <div
-              className={`pointer-events-none rounded-[12px] px-3 py-1 text-xs font-bold shadow border ${
-                livePreviewValid
-                  ? 'bg-[#0b1426]/90 text-slate-50 border-[#2dd4bf]/45'
-                  : 'bg-rose-950/92 text-rose-100 border-rose-400/60'
-              }`}
-            >
-              {previewPillLabel}
-            </div>
-          )}
-
-          {/* Hover/Focus Tool Tooltip Preview */}
-          <AnimatePresence>
-            {hoveredTool && !dockCollapsed && (
-              <motion.div
-                initial={{ opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: 6 }}
-                transition={{ duration: 0.14 }}
-                className="pointer-events-none rounded-[14px] tm-glass-elevated px-3.5 py-2 text-xs flex flex-wrap items-center gap-x-3 gap-y-0.5 max-w-lg"
-              >
-                <span className="font-extrabold text-slate-50">{hoveredTool.title}</span>
-                <span className="font-bold text-amber-300 tabular-nums">{hoveredTool.costText}</span>
-                {hoveredTool.upkeepText && (
-                  <span className="font-semibold text-slate-300 tabular-nums">{hoveredTool.upkeepText}</span>
-                )}
-                <span className="text-slate-300">{hoveredTool.summary}</span>
-              </motion.div>
-            )}
-          </AnimatePresence>
-
-          <button
-            type="button"
-            onClick={() => {
-              playTick();
-              setDockCollapsed((c) => !c);
-            }}
-            aria-expanded={!dockCollapsed}
-            className="pointer-events-auto min-h-[34px] px-3.5 rounded-full tm-glass text-[11px] font-bold text-slate-200 hover:bg-white/14 cursor-pointer transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2dd4bf]"
-          >
-            {dockCollapsed ? '▲ Show Tools' : '▼ Hide Tools'}
-          </button>
-
-          <AnimatePresence initial={false}>
-            {!dockCollapsed && (
-              <motion.div
-                initial={{ opacity: 0, y: 16 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: 16 }}
-                transition={{ type: 'spring', stiffness: 360, damping: 32 }}
-                className="pointer-events-auto w-full rounded-[20px] tm-glass p-2.5 space-y-2"
-              >
-                {/* Contextual Sub-row */}
-                <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-white/12 overflow-x-auto no-scrollbar">
-                  {category === 'roads' && (
-                    <div className="flex flex-nowrap sm:flex-wrap items-center gap-1.5">
-                      {ROAD_OPTIONS.map((opt) => {
-                        const active = roadMode === opt.id;
-                        const unlocked = isMilestoneUnlocked(unlockedMilestones, opt.milestone);
-                        const hoverMeta: ToolHoverMeta = {
-                          title: opt.label,
-                          costText: `$${opt.cost}/cell`,
-                          upkeepText: `$${opt.upkeep.toFixed(1)}/mo upkeep`,
-                          summary: unlocked
-                            ? opt.hint
-                            : `Unlocks at ${getMilestoneRequirementLabel(opt.milestone)}`,
-                        };
-                        return (
+              </section>
+            ) : (
+              <>
+                {drawerOpen && category !== 'bulldoze' && (
+                  <section aria-label="Tool options sheet" className="rounded-[8px] bg-panel-base/95 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.5)] overflow-hidden">
+                    {category === 'zones' && (
+                      <>
+                        <header className="px-3 py-2 bg-panel-header border-b border-white/[0.08] flex items-center justify-between">
+                          <h2 className="text-[13px] font-semibold text-text-title">Zones</h2>
                           <button
-                            key={opt.id}
                             type="button"
                             onClick={() => {
                               playTick();
-                              onSelectRoadMode(opt.id);
+                              onSelectZoneType('none');
                             }}
-                            onMouseEnter={() => setHoveredTool(hoverMeta)}
-                            onMouseLeave={() => setHoveredTool(null)}
-                            onFocus={() => setHoveredTool(hoverMeta)}
-                            onBlur={() => setHoveredTool(null)}
-                            aria-pressed={active}
-                            className={`min-h-[44px] px-3 rounded-[12px] text-xs font-bold transition cursor-pointer flex items-center gap-1.5 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2dd4bf] ${
-                              !unlocked
-                                ? 'bg-white/5 text-slate-400 border border-dashed border-white/25'
-                                : active
-                                  ? 'bg-[#2dd4bf] text-slate-950 shadow-sm'
-                                  : 'bg-white/8 text-slate-100 hover:bg-white/16'
+                            className={`px-2 py-0.5 rounded-[4px] border text-[11px] font-medium cursor-pointer ${
+                              zoneType === 'none' ? 'bg-negative/25 border-negative text-negative' : 'border-negative/40 text-negative'
                             }`}
                           >
-                            <AssetIcon
-                              name={opt.id === 'highway' ? 'avenue' : opt.id}
-                              assetIcons={assetIcons}
-                              className="w-4 h-4 shrink-0"
-                              fallback={null}
-                            />
-                            <span>
-                              {opt.label} (${opt.cost})
-                            </span>
-                            {!unlocked && (
-                              <span className="text-[10px] font-semibold">
-                                Req: {getMilestoneRequirementLabel(opt.milestone)}
-                              </span>
-                            )}
+                            Dezone
                           </button>
-                        );
-                      })}
-                      <button
-                        type="button"
-                        disabled
-                        aria-disabled="true"
-                        data-testid="bus-stop-stub-btn"
-                        title="Bus Stop — Coming soon"
-                        className="min-h-[44px] px-3 rounded-[12px] text-xs font-bold border border-dashed border-white/20 bg-white/5 text-slate-400 cursor-not-allowed flex items-center gap-1.5 shrink-0"
-                      >
-                        <span>Bus Stop (${COST_BUS_STOP_STUB})</span>
-                        <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-semibold text-slate-300">
-                          Coming soon
-                        </span>
-                      </button>
-                    </div>
-                  )}
+                        </header>
+                        <div className="p-3 flex flex-col gap-2">
+                          <div className="grid grid-cols-3 gap-2">
+                            {(
+                              [
+                                { fam: 'res' as const, letter: 'R', label: 'Residential', badge: 'bg-zone-r text-on-zone-r', sel: 'bg-zone-r/20 border-zone-r' },
+                                { fam: 'com' as const, letter: 'C', label: 'Commercial', badge: 'bg-zone-c text-on-zone-c', sel: 'bg-zone-c/20 border-zone-c' },
+                                { fam: 'ind' as const, letter: 'I', label: 'Industrial', badge: 'bg-zone-i text-on-zone-i', sel: 'bg-zone-i/20 border-zone-i' },
+                              ]
+                            ).map((z) => {
+                              const active = zoneFamily === z.fam;
+                              return (
+                                <button
+                                  key={z.fam}
+                                  type="button"
+                                  aria-pressed={active}
+                                  onClick={() => {
+                                    playTick();
+                                    handleZoneFamilyDensity(z.fam, zoneDensity);
+                                  }}
+                                  className={`py-2 rounded-[6px] border flex flex-col items-center gap-0.5 cursor-pointer ${
+                                    active ? z.sel : 'bg-panel-nested border-white/[0.08]'
+                                  }`}
+                                >
+                                  <span className={`w-6 h-6 rounded-[4px] text-[12px] font-semibold inline-flex items-center justify-center ${z.badge}`}>
+                                    {z.letter}
+                                  </span>
+                                  <span className="text-[11px] font-medium text-text-title">{z.label}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                          <div className="grid grid-cols-2 gap-2">
+                            <div className="p-0.5 rounded-[6px] bg-panel-nested border border-white/[0.08] grid grid-cols-2 gap-0.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  playTick();
+                                  if (zoneFamily !== 'none') handleZoneFamilyDensity(zoneFamily, 'low');
+                                  else onSelectZoneType('res_low');
+                                }}
+                                className={`py-1 rounded-[4px] text-[11px] font-medium cursor-pointer ${
+                                  zoneDensity === 'low' ? 'bg-selection text-on-selection' : 'text-text-body'
+                                }`}
+                              >
+                                Low
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  playTick();
+                                  if (zoneFamily !== 'none') handleZoneFamilyDensity(zoneFamily, 'high');
+                                  else onSelectZoneType('res_high');
+                                }}
+                                className={`py-1 rounded-[4px] text-[11px] font-medium cursor-pointer ${
+                                  zoneDensity === 'high' ? 'bg-selection text-on-selection' : 'text-text-body'
+                                }`}
+                              >
+                                High
+                              </button>
+                            </div>
+                            <div className="p-0.5 rounded-[6px] bg-panel-nested border border-white/[0.08] grid grid-cols-2 gap-0.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  playTick();
+                                  onSelectZonePaintMode('brush');
+                                }}
+                                className={`py-1 rounded-[4px] text-[11px] font-medium cursor-pointer ${
+                                  zonePaintMode === 'brush' ? 'bg-selection text-on-selection' : 'text-text-body'
+                                }`}
+                              >
+                                Brush
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  playTick();
+                                  onSelectZonePaintMode('rectangle');
+                                }}
+                                className={`py-1 rounded-[4px] text-[11px] font-medium cursor-pointer ${
+                                  zonePaintMode === 'rectangle' ? 'bg-selection text-on-selection' : 'text-text-body'
+                                }`}
+                              >
+                                Rect
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      </>
+                    )}
 
-                  {category === 'zones' && (
-                    <div className="flex flex-wrap items-center justify-between gap-2 w-full">
-                      <div className="flex flex-nowrap sm:flex-wrap items-center gap-1.5 overflow-x-auto no-scrollbar">
-                        {ZONE_OPTIONS.map((opt) => {
-                          const active = zoneType === opt.id;
-                          const unlocked = isMilestoneUnlocked(unlockedMilestones, opt.milestone);
-                          const hoverMeta: ToolHoverMeta = {
-                            title: opt.label,
-                            costText: 'Free zoning',
-                            summary: unlocked
-                              ? opt.hint
-                              : `Unlocks at ${getMilestoneRequirementLabel(opt.milestone)}`,
-                          };
-                          return (
+                    {category === 'roads' && (
+                      <>
+                        <header className="px-3 py-2 bg-panel-header border-b border-white/[0.08] flex items-center justify-between">
+                          <h2 className="text-[13px] font-semibold text-text-title">Roads</h2>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                playTick();
+                                onSelectRoadPathMode(roadPathMode === 'straight' ? 'l_shaped' : 'straight');
+                              }}
+                              className="px-2 py-0.5 rounded-[4px] bg-panel-nested border border-white/[0.08] text-[11px] text-text-title cursor-pointer"
+                            >
+                              {roadPathMode === 'straight' ? 'Straight' : 'L-shaped'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                playTick();
+                                onToggleRoadUpgradeMode();
+                              }}
+                              className={`px-2 py-0.5 rounded-[4px] border text-[11px] cursor-pointer ${
+                                roadUpgradeMode ? 'bg-selection/20 border-selection text-text-title' : 'bg-panel-nested border-white/[0.08] text-text-body'
+                              }`}
+                            >
+                              Upgrade
+                            </button>
+                          </div>
+                        </header>
+                        <div className="p-2.5 flex gap-2 overflow-x-auto no-scrollbar">
+                          {ROAD_OPTIONS.map((opt) => (
                             <button
                               key={opt.id}
                               type="button"
                               onClick={() => {
                                 playTick();
-                                onSelectZoneType(opt.id);
+                                onSelectRoadMode(opt.id);
                               }}
-                              onMouseEnter={() => setHoveredTool(hoverMeta)}
-                              onMouseLeave={() => setHoveredTool(null)}
-                              onFocus={() => setHoveredTool(hoverMeta)}
-                              onBlur={() => setHoveredTool(null)}
-                              aria-pressed={active}
-                              className={`min-h-[44px] px-2.5 rounded-[12px] text-xs font-bold flex items-center gap-1.5 transition cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2dd4bf] ${
-                                !unlocked
-                                  ? 'bg-white/5 text-slate-400 border border-dashed border-white/25'
-                                  : active
-                                    ? 'bg-[#2dd4bf] text-slate-950 shadow-sm'
-                                    : 'bg-white/8 text-slate-100 hover:bg-white/16'
+                              className={`px-3 py-2 rounded-[6px] border text-left shrink-0 cursor-pointer ${
+                                roadMode === opt.id
+                                  ? 'bg-selection/20 border-selection text-text-title'
+                                  : 'bg-panel-nested border-white/[0.08] text-text-body'
                               }`}
                             >
-                              <AssetThumb
-                                id={getZoneThumbId(opt.id)}
-                                assetFiles={assetFiles}
-                                alt={opt.label}
-                                className="w-6 h-6 rounded"
-                                swatch={opt.swatch}
-                              />
-                              <ZonePatternBadge zoneType={opt.id} />
-                              <span>{opt.label}</span>
-                              {!unlocked && (
-                                <span className="text-[10px] font-semibold">
-                                  ({getMilestoneRequirementLabel(opt.milestone)})
-                                </span>
-                              )}
+                              <div className="text-[12px] font-semibold">{opt.label}</div>
+                              <div className="text-[11px] text-text-muted tabular-nums">${opt.cost}/cell</div>
                             </button>
-                          );
-                        })}
-                      </div>
+                          ))}
+                        </div>
+                      </>
+                    )}
 
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            playTick();
-                            onSelectZonePaintMode('brush');
-                          }}
-                          aria-pressed={zonePaintMode === 'brush'}
-                          className={`min-h-[40px] px-2.5 rounded-[11px] text-xs font-bold cursor-pointer transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2dd4bf] ${
-                            zonePaintMode === 'brush'
-                              ? 'bg-[#2dd4bf] text-slate-950'
-                              : 'bg-white/8 text-slate-200 hover:bg-white/16'
-                          }`}
-                        >
-                          Brush
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            playTick();
-                            onSelectZonePaintMode('rectangle');
-                          }}
-                          aria-pressed={zonePaintMode === 'rectangle'}
-                          className={`min-h-[40px] px-2.5 rounded-[11px] text-xs font-bold cursor-pointer transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2dd4bf] ${
-                            zonePaintMode === 'rectangle'
-                              ? 'bg-[#2dd4bf] text-slate-950'
-                              : 'bg-white/8 text-slate-200 hover:bg-white/16'
-                          }`}
-                        >
-                          Rect
-                        </button>
-                        {zonePaintMode === 'brush' && (
-                          <div className="flex items-center gap-1 ml-1">
-                            {[1, 2, 3].map((sz) => (
+                    {isFacilityDockCategory(category) && (
+                      <>
+                        <header className="px-3 py-2 bg-panel-header border-b border-white/[0.08] flex items-center justify-between">
+                          <h2 className="text-[13px] font-semibold text-text-title">
+                            {FACILITY_CATEGORY_META[category as FacilityUiCategory].title}
+                          </h2>
+                          <span className="text-[11px] text-text-muted">
+                            {categoryCoverage[category as FacilityUiCategory]}
+                          </span>
+                        </header>
+                        <div className="p-2.5 flex gap-2 overflow-x-auto no-scrollbar">
+                          {facilityItems.map((id) => {
+                            const def = FACILITY_DEFS[id];
+                            return (
                               <button
-                                key={sz}
+                                key={id}
                                 type="button"
                                 onClick={() => {
                                   playTick();
-                                  onSelectBrushSize(sz);
+                                  onSelectFacilityType(id);
                                 }}
-                                aria-pressed={brushSize === sz}
-                                className={`min-h-[40px] min-w-[38px] rounded-[11px] text-xs font-bold cursor-pointer transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2dd4bf] ${
-                                  brushSize === sz
-                                    ? 'bg-[#2dd4bf] text-slate-950'
-                                    : 'bg-white/8 text-slate-200 hover:bg-white/16'
+                                className={`px-3 py-2 rounded-[6px] border text-left shrink-0 cursor-pointer ${
+                                  facilityType === id
+                                    ? 'bg-selection/20 border-selection text-text-title'
+                                    : 'bg-panel-nested border-white/[0.08] text-text-body'
                                 }`}
                               >
-                                {sz === 1 ? '1x1' : sz === 2 ? '3x3' : '5x5'}
+                                <div className="text-[12px] font-semibold">{def.label}</div>
+                                <div className="text-[11px] text-text-muted tabular-nums">${def.cost.toLocaleString()}</div>
                               </button>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  )}
+                            );
+                          })}
+                        </div>
+                      </>
+                    )}
+                  </section>
+                )}
 
-                  {(category === 'utilities' || category === 'services' || category === 'parks') && (
-                    <div className="flex flex-nowrap sm:flex-wrap items-center gap-1.5 w-full overflow-x-auto no-scrollbar">
-                      {facilityItems.map((id) => {
-                        const def = FACILITY_DEFS[id];
-                        const unlocked = isMilestoneUnlocked(unlockedMilestones, def.milestone);
-                        const active = facilityType === id;
-                        const hoverMeta: ToolHoverMeta = {
-                          title: def.label,
-                          costText: `$${def.cost}`,
-                          upkeepText: def.upkeep > 0 ? `$${def.upkeep}/mo upkeep` : 'No upkeep',
-                          summary: unlocked
-                            ? def.summary
-                            : `Unlocks at ${getMilestoneRequirementLabel(def.milestone)}`,
-                        };
-                        return (
-                          <button
-                            key={id}
-                            type="button"
-                            onClick={() => {
-                              playTick();
-                              onSelectFacilityType(id);
-                            }}
-                            onMouseEnter={() => setHoveredTool(hoverMeta)}
-                            onMouseLeave={() => setHoveredTool(null)}
-                            onFocus={() => setHoveredTool(hoverMeta)}
-                            onBlur={() => setHoveredTool(null)}
-                            aria-pressed={active}
-                            title={def.summary}
-                            className={`min-h-[46px] px-2.5 py-1 rounded-[12px] text-left transition cursor-pointer flex items-center gap-2 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2dd4bf] ${
-                              !unlocked
-                                ? 'bg-white/5 text-slate-400 border border-dashed border-white/25'
-                                : active
-                                  ? 'bg-[#2dd4bf] text-slate-950 shadow-sm'
-                                  : 'bg-white/8 text-slate-100 hover:bg-white/16'
-                            }`}
-                          >
-                            <AssetThumb
-                              id={getFacilityThumbId(id)}
-                              assetFiles={assetFiles}
-                              alt={def.label}
-                              className="w-7 h-7 rounded-lg"
-                            />
-                            <div>
-                              <div className="text-xs font-extrabold">
-                                {def.label} (${def.cost})
-                              </div>
-                              <div className={`text-[10px] ${active && unlocked ? 'text-slate-900 font-semibold' : 'text-slate-300'}`}>
-                                {unlocked ? def.summary : `Req: ${getMilestoneRequirementLabel(def.milestone)}`}
-                              </div>
-                            </div>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-
-                  {category === 'bulldoze' && (
-                    <div className="flex flex-wrap items-center justify-between gap-2 w-full">
-                      <span className="text-xs font-medium text-slate-200">
-                        Drag or click to clear buildings, facilities, zones &amp; roads (50% refund).
-                      </span>
-                      <div className="flex items-center gap-1">
-                        {[1, 2, 3].map((sz) => (
-                          <button
-                            key={sz}
-                            type="button"
-                            onClick={() => {
-                              playTick();
-                              onSelectBrushSize(sz);
-                            }}
-                            aria-pressed={brushSize === sz}
-                            className={`min-h-[40px] min-w-[38px] rounded-[11px] text-xs font-bold cursor-pointer transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2dd4bf] ${
-                              brushSize === sz
-                                ? 'bg-rose-500 text-white'
-                                : 'bg-white/8 text-slate-200 hover:bg-white/16'
-                            }`}
-                          >
-                            {sz === 1 ? '1x1' : sz === 2 ? '3x3' : '5x5'}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-
-                  {category === 'info' && (
-                    <div className="w-full py-1 px-2 text-xs text-slate-200">
-                      Tap any building, facility, road, or tile on the map to inspect utilities, happiness, land value, and upgrade hints.
-                    </div>
-                  )}
-                </div>
-
-                {/* Primary Dock Category Tabs (horizontal scroll on narrow screens, 7-col grid on sm+) */}
                 <nav
                   aria-label="Build categories"
-                  className="flex sm:grid sm:grid-cols-7 gap-1.5 overflow-x-auto no-scrollbar"
+                  className="p-1 rounded-[8px] bg-panel-base/95 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] flex items-center gap-1 overflow-x-auto no-scrollbar"
                 >
-                  {CATEGORIES.map(({ id, label, assetIcon, Icon }) => {
-                    const active = category === id;
-                    const isBulldoze = id === 'bulldoze';
+                  {TOOLBAR_CATEGORIES.map((cat) => {
+                    const active = category === cat.id;
                     return (
                       <button
-                        key={id}
+                        key={cat.id}
                         type="button"
+                        aria-pressed={active}
                         onClick={() => {
                           playTick();
-                          onSelectCategory(id);
+                          if (category === cat.id) {
+                            setDrawerOpen((o) => !o);
+                          } else {
+                            onSelectCategory(cat.id);
+                            setDrawerOpen(true);
+                          }
                         }}
-                        aria-pressed={active}
-                        className={`relative min-h-[46px] min-w-[82px] sm:min-w-0 px-2.5 py-1.5 rounded-[13px] flex flex-col sm:flex-row items-center justify-center gap-1 sm:gap-1.5 text-[11px] sm:text-xs font-extrabold transition cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2dd4bf] ${
+                        className={`flex-shrink-0 w-14 py-1.5 rounded-[6px] flex flex-col items-center gap-0.5 cursor-pointer ${
                           active
-                            ? isBulldoze
-                              ? 'text-white'
-                              : 'text-slate-950'
-                            : 'bg-white/6 text-slate-200 hover:bg-white/14'
+                            ? 'bg-selection/20 border border-selection text-text-title'
+                            : 'border border-transparent text-text-body'
                         }`}
                       >
-                        {active && (
-                          <motion.div
-                            layoutId="dock-active-pill"
-                            transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-                            className={`absolute inset-0 rounded-[13px] ${
-                              isBulldoze ? 'bg-rose-600' : 'bg-[#2dd4bf]'
-                            }`}
-                          />
-                        )}
-                        <span className="relative z-10 inline-flex items-center gap-1 sm:gap-1.5">
-                          <AssetIcon
-                            name={assetIcon}
-                            assetIcons={assetIcons}
-                            className="w-4 h-4 shrink-0"
-                            fallback={<Icon className="w-4 h-4 shrink-0" />}
-                          />
-                          <span>{label}</span>
-                        </span>
+                        <DockCategorySvg category={cat.id} className="w-5 h-5" />
+                        <span className="text-[11px] font-medium leading-none">{cat.mobileLabel}</span>
                       </button>
                     );
                   })}
                 </nav>
-              </motion.div>
+              </>
             )}
-          </AnimatePresence>
-        </footer>
+          </div>
+        </div>
 
-        {/* BUDGET MODAL */}
+        {/* ================== ECONOMY MODAL ================== */}
         <AnimatePresence>
-          {budgetOpen && (
+          {economyOpen && (
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-sm p-2 sm:p-4 pointer-events-auto"
+              className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-3 pointer-events-auto"
               role="dialog"
               aria-modal="true"
-              aria-labelledby="budget-dialog-title"
+              aria-labelledby="economy-title"
               onClick={(e) => {
-                if (e.target === e.currentTarget) setBudgetOpen(false);
+                if (e.target === e.currentTarget) setEconomyOpen(false);
               }}
             >
-              <motion.div
-                initial={{ opacity: 0, y: 18, scale: 0.98 }}
+              <motion.main
+                initial={{ opacity: 0, y: 12, scale: 0.98 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: 18, scale: 0.98 }}
-                transition={{ duration: 0.2 }}
-                className="w-full max-w-md rounded-t-[20px] sm:rounded-[20px] tm-glass-elevated p-5 space-y-4 max-h-[85dvh] overflow-y-auto"
+                exit={{ opacity: 0, y: 12, scale: 0.98 }}
+                transition={{ duration: 0.18 }}
+                className="w-[min(94vw,860px)] rounded-[8px] bg-panel-base/95 border border-white/[0.08] shadow-[0_16px_48px_rgba(10,16,26,0.7)] overflow-hidden max-h-[88dvh] flex flex-col"
               >
-                <div className="flex items-center justify-between">
-                  <div>
-                    <h2 id="budget-dialog-title" className="text-lg font-extrabold text-slate-50">
-                      City Budget &amp; Taxes
-                    </h2>
-                    <p className="text-xs text-slate-300">
-                      Mode: {mode === 'classic' ? 'Classic' : 'Relaxed'}
-                      {sandbox ? ' · Sandbox Unlimited' : ''}
-                      {mode === 'classic' && negativeMonths > 0 ? ` · ${negativeMonths}/3 mo debt` : ''}
-                    </p>
+                <header className="px-4 py-3 bg-panel-header border-b border-white/[0.08] flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <EconomyIcon className="w-5 h-5 text-selection" />
+                    <h1 id="economy-title" className="text-[18px] font-semibold text-text-title">Economy</h1>
                   </div>
                   <button
                     type="button"
                     onClick={() => {
                       playTick();
-                      setBudgetOpen(false);
+                      setEconomyOpen(false);
                     }}
-                    aria-label="Close budget panel"
-                    className="min-h-[40px] min-w-[40px] rounded-[12px] bg-white/10 text-slate-200 hover:bg-white/20 flex items-center justify-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2dd4bf]"
+                    className="px-3 py-1 rounded-[6px] bg-panel-nested text-text-title border border-white/[0.08] text-[12px] font-medium hover:bg-white/10 cursor-pointer"
                   >
-                    <CloseIcon className="w-4 h-4" />
+                    Close
                   </button>
-                </div>
+                </header>
 
-                <div className="grid grid-cols-3 gap-2 text-center">
-                  <div className="rounded-[12px] bg-emerald-500/15 p-2.5 border border-emerald-400/30">
-                    <div className="text-[11px] font-semibold text-emerald-300">Income/mo</div>
-                    <div className="text-sm font-extrabold text-emerald-200 tabular-nums">
-                      +${metrics.monthlyIncome.toLocaleString()}
-                    </div>
-                  </div>
-                  <div className="rounded-[12px] bg-rose-500/15 p-2.5 border border-rose-400/30">
-                    <div className="text-[11px] font-semibold text-rose-300">Expenses/mo</div>
-                    <div className="text-sm font-extrabold text-rose-200 tabular-nums">
-                      -${metrics.monthlyExpenses.toLocaleString()}
-                    </div>
-                  </div>
-                  <div className="rounded-[12px] bg-white/8 p-2.5 border border-white/15">
-                    <div className="text-[11px] font-semibold text-slate-300">Net/mo</div>
-                    <div
-                      className={`text-sm font-extrabold tabular-nums ${
-                        netCashflow >= 0 ? 'text-emerald-300' : 'text-rose-300'
+                <div role="tablist" aria-label="Economy sections" className="flex items-center gap-1 px-4 pt-2 bg-panel-header/60 border-b border-white/[0.08]">
+                  {(
+                    [
+                      { id: 'overview' as EconomyTab, label: 'Overview' },
+                      { id: 'taxes' as EconomyTab, label: 'Taxes' },
+                      { id: 'services' as EconomyTab, label: 'Services' },
+                      { id: 'loans' as EconomyTab, label: 'Loans' },
+                    ]
+                  ).map((t) => (
+                    <button
+                      key={t.id}
+                      role="tab"
+                      type="button"
+                      aria-selected={economyTab === t.id}
+                      onClick={() => {
+                        playTick();
+                        setEconomyTab(t.id);
+                      }}
+                      className={`px-3 py-2 text-[12px] font-medium border-b-2 cursor-pointer transition ${
+                        economyTab === t.id
+                          ? 'text-text-title border-selection bg-selection/10 rounded-t-[4px]'
+                          : 'text-text-muted border-transparent hover:text-text-title'
                       }`}
                     >
-                      {netCashflow >= 0 ? `+$${netCashflow}` : `-$${Math.abs(netCashflow)}`}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="space-y-2.5">
-                  {[
-                    { key: 'residential' as const, label: 'Residential Tax', val: taxRates.residential },
-                    { key: 'commercial' as const, label: 'Commercial Tax', val: taxRates.commercial },
-                    { key: 'industrial' as const, label: 'Industrial Tax', val: taxRates.industrial },
-                  ].map((t) => (
-                    <div key={t.key} className="space-y-1">
-                      <div className="flex justify-between text-xs font-semibold text-slate-200">
-                        <label htmlFor={`tax-${t.key}`}>{t.label}</label>
-                        <span className="tabular-nums font-bold text-[#2dd4bf]">{t.val}%</span>
-                      </div>
-                      <input
-                        id={`tax-${t.key}`}
-                        type="range"
-                        min={0}
-                        max={20}
-                        step={1}
-                        value={t.val}
-                        onChange={(e) =>
-                          onSetTaxRates({
-                            ...taxRates,
-                            [t.key]: Number(e.target.value),
-                          })
-                        }
-                        className="w-full city-slider"
-                      />
-                    </div>
+                      {t.label}
+                    </button>
                   ))}
+                </div>
 
-                  <div className="space-y-1 pt-2 border-t border-white/12">
-                    <div className="flex justify-between text-xs font-semibold text-slate-200">
-                      <label htmlFor="service-budget-slider">Service Funding</label>
-                      <span className="tabular-nums font-bold text-[#2dd4bf]">{serviceBudgetPct}%</span>
+                <div className="p-4 overflow-y-auto">
+                  {economyTab === 'taxes' && (
+                    <div role="tabpanel" className="grid grid-cols-1 md:grid-cols-12 gap-4">
+                      <section className="md:col-span-5 flex flex-col gap-3">
+                        <div className="p-3 rounded-[6px] bg-panel-nested border border-white/[0.08] flex flex-col gap-3">
+                          <h2 className="text-[13px] font-semibold text-text-title">Tax rates</h2>
+                          {[
+                            { key: 'residential' as const, badge: 'R', badgeCls: 'bg-zone-r text-on-zone-r', label: 'Residential', val: taxRates.residential },
+                            { key: 'commercial' as const, badge: 'C', badgeCls: 'bg-zone-c text-on-zone-c', label: 'Commercial', val: taxRates.commercial },
+                            { key: 'industrial' as const, badge: 'I', badgeCls: 'bg-zone-i text-on-zone-i', label: 'Industrial', val: taxRates.industrial },
+                          ].map((row) => (
+                            <div key={row.key} className="flex flex-col gap-1">
+                              <div className="flex items-center justify-between">
+                                <div className="flex items-center gap-1.5">
+                                  <span className={`w-5 h-5 rounded-[4px] text-[11px] font-semibold inline-flex items-center justify-center ${row.badgeCls}`}>
+                                    {row.badge}
+                                  </span>
+                                  <label htmlFor={`econ-tax-${row.key}`} className="text-[13px] text-text-body">
+                                    {row.label}
+                                  </label>
+                                </div>
+                                <span className="text-[12px] font-semibold text-text-title tabular-nums">{row.val}%</span>
+                              </div>
+                              <input
+                                id={`econ-tax-${row.key}`}
+                                type="range"
+                                min={0}
+                                max={20}
+                                step={1}
+                                value={row.val}
+                                onChange={(e) => onSetTaxRates({ ...taxRates, [row.key]: Number(e.target.value) })}
+                                className="w-full city-slider cursor-pointer"
+                              />
+                            </div>
+                          ))}
+                        </div>
+
+                        <div className="p-3 rounded-[6px] bg-panel-nested border border-white/[0.08] flex flex-col gap-1.5">
+                          <div className="flex items-center justify-between">
+                            <label htmlFor="econ-service-budget" className="text-[13px] font-semibold text-text-title">
+                              Service budget
+                            </label>
+                            <span className="text-[12px] font-semibold text-on-selection-tint tabular-nums">{serviceBudgetPct}%</span>
+                          </div>
+                          <input
+                            id="econ-service-budget"
+                            type="range"
+                            min={50}
+                            max={150}
+                            step={5}
+                            value={serviceBudgetPct}
+                            onChange={(e) => onSetServiceBudgetPct(Number(e.target.value))}
+                            className="w-full city-slider cursor-pointer"
+                          />
+                          <span className="text-[12px] text-text-muted">
+                            {serviceBudgetPct >= 100 ? 'Full funding for municipal services' : 'Reduced funding lowers civic coverage'}
+                          </span>
+                        </div>
+                      </section>
+
+                      <section className="md:col-span-7 flex flex-col gap-3">
+                        <div className="p-3 rounded-[6px] bg-panel-nested border border-white/[0.08] flex flex-col gap-2">
+                          <div className="flex items-center justify-between">
+                            <h2 className="text-[13px] font-semibold text-text-title">Income and expense (12 months)</h2>
+                            <div className="flex items-center gap-3 text-[11px]">
+                              <div className="flex items-center gap-1">
+                                <span className="w-2.5 h-2.5 rounded-full bg-positive" />
+                                <span className="text-text-body">Income</span>
+                              </div>
+                              <div className="flex items-center gap-1">
+                                <span className="w-2.5 h-2.5 rounded-full bg-negative" />
+                                <span className="text-text-body">Expenses</span>
+                              </div>
+                            </div>
+                          </div>
+                          <EconomyLineChartSvg history={budgetHistory} />
+                        </div>
+
+                        <div className="rounded-[6px] bg-panel-nested border border-white/[0.08] overflow-hidden">
+                          <table className="w-full text-left border-collapse text-[12px]">
+                            <thead>
+                              <tr className="bg-panel-header border-b border-white/[0.08] text-text-muted font-medium">
+                                <th scope="col" className="px-3 py-1.5">Category</th>
+                                <th scope="col" className="px-3 py-1.5 text-right">Monthly</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-white/[0.06]">
+                              <tr>
+                                <td className="px-3 py-1.5 text-text-body">Residential tax</td>
+                                <td className="px-3 py-1.5 text-right font-semibold text-positive tabular-nums">+${metrics.incomeRes.toLocaleString()}</td>
+                              </tr>
+                              <tr>
+                                <td className="px-3 py-1.5 text-text-body">Commercial tax</td>
+                                <td className="px-3 py-1.5 text-right font-semibold text-positive tabular-nums">+${metrics.incomeCom.toLocaleString()}</td>
+                              </tr>
+                              <tr>
+                                <td className="px-3 py-1.5 text-text-body">Industrial tax</td>
+                                <td className="px-3 py-1.5 text-right font-semibold text-positive tabular-nums">+${metrics.incomeInd.toLocaleString()}</td>
+                              </tr>
+                              <tr>
+                                <td className="px-3 py-1.5 text-text-body">Utilities &amp; Roads</td>
+                                <td className="px-3 py-1.5 text-right font-semibold text-negative tabular-nums">
+                                  -${(metrics.expenseUtilities + metrics.expenseRoads).toLocaleString()}
+                                </td>
+                              </tr>
+                              <tr>
+                                <td className="px-3 py-1.5 text-text-body">Services &amp; Parks</td>
+                                <td className="px-3 py-1.5 text-right font-semibold text-negative tabular-nums">
+                                  -${metrics.expenseServices.toLocaleString()}
+                                </td>
+                              </tr>
+                              {metrics.expenseLoanInterest > 0 && (
+                                <tr>
+                                  <td className="px-3 py-1.5 text-text-body">Loan interest (1%/mo)</td>
+                                  <td className="px-3 py-1.5 text-right font-semibold text-negative tabular-nums">
+                                    -${metrics.expenseLoanInterest.toLocaleString()}
+                                  </td>
+                                </tr>
+                              )}
+                            </tbody>
+                          </table>
+                        </div>
+                      </section>
                     </div>
-                    <input
-                      id="service-budget-slider"
-                      type="range"
-                      min={50}
-                      max={150}
-                      step={5}
-                      value={serviceBudgetPct}
-                      onChange={(e) => onSetServiceBudgetPct(Number(e.target.value))}
-                      className="w-full city-slider"
-                    />
-                  </div>
-                </div>
+                  )}
 
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-xs font-semibold text-slate-200">
-                    <span>12-Month Cashflow</span>
-                    <span className="text-[11px]">
-                      <span className="text-emerald-300 font-bold">Income</span> vs{' '}
-                      <span className="text-rose-300 font-bold">Expenses</span>
-                    </span>
-                  </div>
-                  <BudgetChartCanvas history={budgetHistory} />
-                </div>
+                  {economyTab === 'overview' && (
+                    <div role="tabpanel" className="space-y-4">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div className="p-3 rounded-[6px] bg-panel-nested border border-white/[0.08]">
+                          <div className="text-[11px] text-text-muted">Treasury</div>
+                          <div className="text-[18px] font-semibold text-text-title tabular-nums mt-0.5">
+                            {sandbox ? 'Sandbox ∞' : `$${treasury.toLocaleString()}`}
+                          </div>
+                        </div>
+                        <div className="p-3 rounded-[6px] bg-panel-nested border border-white/[0.08]">
+                          <div className="text-[11px] text-text-muted">Monthly Income</div>
+                          <div className="text-[18px] font-semibold text-positive tabular-nums mt-0.5">
+                            +${metrics.monthlyIncome.toLocaleString()}
+                          </div>
+                        </div>
+                        <div className="p-3 rounded-[6px] bg-panel-nested border border-white/[0.08]">
+                          <div className="text-[11px] text-text-muted">Monthly Net</div>
+                          <div className={`text-[18px] font-semibold tabular-nums mt-0.5 ${netCashflow >= 0 ? 'text-positive' : 'text-negative'}`}>
+                            {netCashflow >= 0 ? `+$${netCashflow.toLocaleString()}` : `-$${Math.abs(netCashflow).toLocaleString()}`}
+                          </div>
+                        </div>
+                      </div>
+                      <label className="flex items-center justify-between rounded-[6px] bg-panel-nested border border-white/[0.08] px-3 py-2.5 cursor-pointer">
+                        <div>
+                          <div className="text-[13px] font-semibold text-text-title">Sandbox Unlimited Money</div>
+                          <div className="text-[11px] text-text-muted">
+                            Mode: {mode === 'classic' ? 'Classic' : 'Relaxed'}
+                            {mode === 'classic' && negativeMonths > 0 ? ` · ${negativeMonths}/3 mo debt` : ''}
+                          </div>
+                        </div>
+                        <input
+                          type="checkbox"
+                          checked={sandbox}
+                          onChange={(e) => {
+                            playTick();
+                            onSetModeAndSandbox(mode, e.target.checked);
+                          }}
+                          className="w-4 h-4 accent-selection cursor-pointer"
+                        />
+                      </label>
+                    </div>
+                  )}
 
-                <label className="flex items-center justify-between min-h-[48px] rounded-[12px] border border-white/15 bg-white/6 px-3 py-2 cursor-pointer">
-                  <div>
-                    <div className="text-xs font-bold text-slate-100">Sandbox Unlimited Money</div>
-                    <div className="text-[11px] text-slate-300">Toggle anytime during play</div>
-                  </div>
-                  <input
-                    type="checkbox"
-                    checked={sandbox}
-                    onChange={(e) => {
-                      playTick();
-                      onSetModeAndSandbox(mode, e.target.checked);
-                    }}
-                    className="w-5 h-5 accent-[#2dd4bf] cursor-pointer"
-                  />
-                </label>
-              </motion.div>
+                  {economyTab === 'services' && (
+                    <div role="tabpanel" className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[12px]">
+                      {[
+                        { label: 'Utilities upkeep', cost: metrics.expenseUtilities, detail: `Power ${metrics.powerCapacity}/${metrics.powerDemand} MW · Water ${metrics.waterCapacity}/${metrics.waterDemand} kL` },
+                        { label: 'Road maintenance', cost: metrics.expenseRoads, detail: `${roadCount} road tiles` },
+                        { label: 'Services & parks', cost: metrics.expenseServices, detail: `Fire ${categoryCoverage.fire} · Police ${categoryCoverage.police} · Health ${categoryCoverage.healthcare} · Parks ${categoryCoverage.parks}` },
+                        { label: 'Municipal loan interest', cost: metrics.expenseLoanInterest, detail: loanPrincipal > 0 ? `$${loanPrincipal.toLocaleString()} principal at 1%/mo` : 'No active municipal loans' },
+                      ].map((row) => (
+                        <div key={row.label} className="p-3 rounded-[6px] bg-panel-nested border border-white/[0.08] flex flex-col gap-1">
+                          <div className="flex justify-between font-semibold">
+                            <span className="text-text-title">{row.label}</span>
+                            <span className="text-negative tabular-nums">-${row.cost.toLocaleString()}/mo</span>
+                          </div>
+                          <div className="text-[11px] text-text-muted">{row.detail}</div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {economyTab === 'loans' && (
+                    <div role="tabpanel" className="space-y-4">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div className="p-3 rounded-[6px] bg-panel-nested border border-white/[0.08]">
+                          <div className="text-[11px] text-text-muted">Current Debt</div>
+                          <div className="text-[18px] font-semibold text-text-title tabular-nums mt-0.5">
+                            ${loanPrincipal.toLocaleString()}
+                          </div>
+                        </div>
+                        <div className="p-3 rounded-[6px] bg-panel-nested border border-white/[0.08]">
+                          <div className="text-[11px] text-text-muted">Credit Limit</div>
+                          <div className="text-[18px] font-semibold text-text-title tabular-nums mt-0.5">$100,000</div>
+                        </div>
+                        <div className="p-3 rounded-[6px] bg-panel-nested border border-white/[0.08]">
+                          <div className="text-[11px] text-text-muted">Monthly Interest (1%)</div>
+                          <div className="text-[18px] font-semibold text-negative tabular-nums mt-0.5">
+                            -${Math.round(loanPrincipal * 0.01).toLocaleString()}/mo
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {[5000, 15000, 25000].map((amt) => (
+                          <button
+                            key={amt}
+                            type="button"
+                            disabled={loanPrincipal >= 100000}
+                            onClick={() => {
+                              playTick();
+                              onTakeLoan(amt);
+                            }}
+                            className="px-3 py-2 rounded-[6px] bg-selection text-on-selection text-[12px] font-semibold disabled:opacity-40 cursor-pointer"
+                          >
+                            Borrow +${amt.toLocaleString()}
+                          </button>
+                        ))}
+                        <button
+                          type="button"
+                          disabled={loanPrincipal <= 0}
+                          onClick={() => {
+                            playTick();
+                            onRepayLoan(5000);
+                          }}
+                          className="px-3 py-2 rounded-[6px] bg-panel-nested border border-white/[0.08] text-text-title text-[12px] font-semibold disabled:opacity-40 cursor-pointer"
+                        >
+                          Repay $5,000
+                        </button>
+                        <button
+                          type="button"
+                          disabled={loanPrincipal <= 0}
+                          onClick={() => {
+                            playTick();
+                            onRepayLoan(loanPrincipal);
+                          }}
+                          className="px-3 py-2 rounded-[6px] bg-positive/20 border border-positive/50 text-positive text-[12px] font-semibold disabled:opacity-40 cursor-pointer"
+                        >
+                          Repay All
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </motion.main>
             </motion.div>
           )}
         </AnimatePresence>
 
-        {/* CITY STATS & MILESTONES MODAL */}
+        {/* ================== CITY STATS & MILESTONES MODAL ================== */}
         <AnimatePresence>
           {statsOpen && (
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-sm p-2 sm:p-4 pointer-events-auto"
+              className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-3 pointer-events-auto"
               role="dialog"
               aria-modal="true"
               aria-labelledby="stats-dialog-title"
@@ -2190,22 +3158,20 @@ export function CityUI(props: CityUIProps) {
               }}
             >
               <motion.div
-                initial={{ opacity: 0, y: 18, scale: 0.98 }}
+                initial={{ opacity: 0, y: 12, scale: 0.98 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: 18, scale: 0.98 }}
-                transition={{ duration: 0.2 }}
-                className="w-full max-w-md rounded-t-[20px] sm:rounded-[20px] tm-glass-elevated p-5 space-y-4 max-h-[85dvh] overflow-y-auto"
+                exit={{ opacity: 0, y: 12, scale: 0.98 }}
+                transition={{ duration: 0.18 }}
+                className="w-full max-w-md rounded-[8px] bg-panel-base/95 border border-white/[0.08] shadow-[0_16px_48px_rgba(10,16,26,0.7)] overflow-hidden max-h-[86dvh] flex flex-col"
               >
-                <div className="flex items-center justify-between">
+                <header className="px-4 py-3 bg-panel-header border-b border-white/[0.08] flex items-center justify-between">
                   <div>
-                    <h2 id="stats-dialog-title" className="text-lg font-extrabold text-slate-50">
-                      City Stats &amp; Progression
+                    <h2 id="stats-dialog-title" className="text-[15px] font-semibold text-text-title">
+                      City Progression
                     </h2>
-                    <p className="text-xs text-slate-300">
-                      Tier: <span className="font-bold text-[#2dd4bf]">{currentMilestone.name}</span>
-                      {nextMilestone
-                        ? ` · Next: ${nextMilestone.name} (${nextMilestone.population.toLocaleString()} pop)`
-                        : ' · Max Tier Reached'}
+                    <p className="text-[11px] text-text-muted">
+                      Tier: <span className="text-selection font-semibold">{currentMilestone.name}</span>
+                      {nextMilestone ? ` · Next: ${nextMilestone.name} (${nextMilestone.population.toLocaleString()})` : ' · Max Tier'}
                     </p>
                   </div>
                   <button
@@ -2214,98 +3180,69 @@ export function CityUI(props: CityUIProps) {
                       playTick();
                       setStatsOpen(false);
                     }}
-                    aria-label="Close city stats"
-                    className="min-h-[40px] min-w-[40px] rounded-[12px] bg-white/10 text-slate-200 hover:bg-white/20 flex items-center justify-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2dd4bf]"
+                    className="px-2.5 py-1 rounded-[6px] bg-panel-nested border border-white/[0.08] text-[12px] text-text-title cursor-pointer"
                   >
-                    <CloseIcon className="w-4 h-4" />
+                    Close
                   </button>
-                </div>
-
-                <dl className="grid grid-cols-2 gap-2 text-xs">
-                  <div className="rounded-[12px] bg-white/6 p-2.5 border border-white/12">
-                    <dt className="text-slate-300">Population / Capacity</dt>
-                    <dd className="text-sm font-bold text-slate-50 tabular-nums">
-                      {metrics.population.toLocaleString()} / {metrics.housingCapacity.toLocaleString()}
-                    </dd>
-                  </div>
-                  <div className="rounded-[12px] bg-white/6 p-2.5 border border-white/12">
-                    <dt className="text-slate-300">Unemployment</dt>
-                    <dd className="text-sm font-bold text-slate-50 tabular-nums">
-                      {metrics.unemploymentPct}%
-                    </dd>
-                  </div>
-                  <div className="rounded-[12px] bg-white/6 p-2.5 border border-white/12">
-                    <dt className="text-slate-300">Reachable / Total Jobs</dt>
-                    <dd className="text-sm font-bold text-slate-50 tabular-nums">
-                      {metrics.reachableJobs.toLocaleString()} / {metrics.jobs.toLocaleString()}
-                    </dd>
-                  </div>
-                  <div className="rounded-[12px] bg-white/6 p-2.5 border border-white/12">
-                    <dt className="text-slate-300">Happiness</dt>
-                    <dd className="text-sm font-bold text-slate-50 tabular-nums">
-                      {metrics.happiness}%
-                    </dd>
-                  </div>
-                  <div className="rounded-[12px] bg-amber-500/15 p-2.5 border border-amber-400/35">
-                    <dt className="text-amber-300">Power Cap / Demand</dt>
-                    <dd className="text-sm font-bold text-amber-200 tabular-nums">
-                      {metrics.powerCapacity} / {metrics.powerDemand}
-                    </dd>
-                  </div>
-                  <div className="rounded-[12px] bg-sky-500/15 p-2.5 border border-sky-400/35">
-                    <dt className="text-sky-300">Water Cap / Demand</dt>
-                    <dd className="text-sm font-bold text-sky-200 tabular-nums">
-                      {metrics.waterCapacity} / {metrics.waterDemand}
-                    </dd>
-                  </div>
-                </dl>
-
-                <div className="space-y-1.5">
-                  <div className="text-xs font-bold text-slate-200">Milestones</div>
-                  {MILESTONES.map((m) => {
-                    const done = unlockedMilestones.includes(m.id);
-                    return (
-                      <div
-                        key={m.id}
-                        className={`rounded-[12px] border px-3 py-2 text-xs ${
-                          done
-                            ? 'border-[#2dd4bf]/45 bg-[#2dd4bf]/14 text-slate-50'
-                            : 'border-white/12 bg-white/5 text-slate-300'
-                        }`}
-                      >
-                        <div className="flex justify-between items-center font-bold">
-                          <span className="inline-flex items-center gap-1.5">
-                            <AssetIcon
-                              name={`milestone-${m.id}`}
-                              assetIcons={assetIcons}
-                              className="w-4 h-4 shrink-0"
-                              fallback={null}
-                            />
-                            <span>
-                              {done ? '✓ ' : ''}
-                              {m.name}
-                            </span>
-                          </span>
-                          <span className="tabular-nums">{m.population.toLocaleString()} pop</span>
+                </header>
+                <div className="p-4 space-y-3 overflow-y-auto text-[12px]">
+                  <dl className="grid grid-cols-2 gap-2">
+                    <div className="rounded-[6px] bg-panel-nested border border-white/[0.08] p-2.5">
+                      <dt className="text-text-muted">Population / Capacity</dt>
+                      <dd className="text-[14px] font-semibold text-text-title tabular-nums">
+                        {metrics.population.toLocaleString()} / {metrics.housingCapacity.toLocaleString()}
+                      </dd>
+                    </div>
+                    <div className="rounded-[6px] bg-panel-nested border border-white/[0.08] p-2.5">
+                      <dt className="text-text-muted">Unemployment</dt>
+                      <dd className="text-[14px] font-semibold text-text-title tabular-nums">{metrics.unemploymentPct}%</dd>
+                    </div>
+                    <div className="rounded-[6px] bg-panel-nested border border-white/[0.08] p-2.5">
+                      <dt className="text-text-muted">Power Cap / Demand</dt>
+                      <dd className="text-[14px] font-semibold text-cat-electricity tabular-nums">
+                        {metrics.powerCapacity} / {metrics.powerDemand}
+                      </dd>
+                    </div>
+                    <div className="rounded-[6px] bg-panel-nested border border-white/[0.08] p-2.5">
+                      <dt className="text-text-muted">Water Cap / Demand</dt>
+                      <dd className="text-[14px] font-semibold text-cat-water tabular-nums">
+                        {metrics.waterCapacity} / {metrics.waterDemand}
+                      </dd>
+                    </div>
+                  </dl>
+                  <div className="space-y-1.5">
+                    {MILESTONES.map((m) => {
+                      const done = unlockedMilestones.includes(m.id);
+                      return (
+                        <div
+                          key={m.id}
+                          className={`rounded-[6px] border px-3 py-2 ${
+                            done ? 'border-selection/50 bg-selection/10 text-text-title' : 'border-white/[0.08] bg-panel-nested text-text-body'
+                          }`}
+                        >
+                          <div className="flex justify-between font-semibold">
+                            <span>{done ? '✓ ' : ''}{m.name}</span>
+                            <span className="tabular-nums">{m.population.toLocaleString()} pop</span>
+                          </div>
+                          <div className="text-[11px] text-text-muted mt-0.5">{m.unlockSummary}</div>
                         </div>
-                        <div className="text-[11px] text-slate-300 mt-0.5">{m.unlockSummary}</div>
-                      </div>
-                    );
-                  })}
+                      );
+                    })}
+                  </div>
                 </div>
               </motion.div>
             </motion.div>
           )}
         </AnimatePresence>
 
-        {/* NEW MAP DIALOG */}
+        {/* ================== NEW MAP MODAL ================== */}
         <AnimatePresence>
           {newMapOpen && (
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-sm p-2 sm:p-4 pointer-events-auto"
+              className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-3 pointer-events-auto"
               role="dialog"
               aria-modal="true"
               aria-labelledby="new-map-title"
@@ -2314,131 +3251,97 @@ export function CityUI(props: CityUIProps) {
               }}
             >
               <motion.form
-                initial={{ opacity: 0, y: 18, scale: 0.98 }}
+                initial={{ opacity: 0, y: 12, scale: 0.98 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: 18, scale: 0.98 }}
-                transition={{ duration: 0.2 }}
+                exit={{ opacity: 0, y: 12, scale: 0.98 }}
                 onSubmit={handleConfirmNewMap}
-                className="w-full max-w-sm rounded-t-[20px] sm:rounded-[20px] tm-glass-elevated p-6 space-y-4 max-h-[85dvh] overflow-y-auto"
+                className="w-full max-w-sm rounded-[8px] bg-panel-base/95 border border-white/[0.08] shadow-[0_16px_48px_rgba(10,16,26,0.7)] overflow-hidden"
               >
-                <div>
-                  <h2 id="new-map-title" className="text-lg font-extrabold text-slate-50">
-                    New Valley Map
-                  </h2>
-                  <p className="text-xs text-slate-300 mt-1">
-                    Choose a map seed, simulation mode, and optional sandbox budget.
-                  </p>
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="map-seed-input"
-                    className="block text-xs font-semibold text-slate-200 mb-1.5"
-                  >
-                    Map Seed
-                  </label>
-                  <div className="flex items-center gap-2">
+                <header className="px-4 py-3 bg-panel-header border-b border-white/[0.08]">
+                  <h2 id="new-map-title" className="text-[15px] font-semibold text-text-title">New Valley Map</h2>
+                </header>
+                <div className="p-4 space-y-3">
+                  <div>
+                    <label htmlFor="map-seed-input" className="block text-[12px] font-medium text-text-body mb-1">
+                      Map Seed
+                    </label>
+                    <div className="flex gap-2">
+                      <input
+                        id="map-seed-input"
+                        type="text"
+                        maxLength={48}
+                        value={seedInput}
+                        onChange={(e) => setSeedInput(e.target.value)}
+                        className="flex-1 h-10 rounded-[6px] border border-white/[0.08] bg-panel-nested px-3 text-[13px] text-text-title focus:outline-none focus:ring-2 focus:ring-selection"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playTick();
+                          setSeedInput(generateRandomSeed());
+                        }}
+                        aria-label="Randomize seed"
+                        className="w-10 h-10 rounded-[6px] border border-white/[0.08] bg-panel-nested flex items-center justify-center text-text-title hover:bg-white/10 cursor-pointer"
+                      >
+                        <DiceIcon className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    {(['relaxed', 'classic'] as GameMode[]).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => {
+                          playTick();
+                          setNewMapMode(m);
+                        }}
+                        className={`h-10 rounded-[6px] border text-[12px] font-semibold capitalize cursor-pointer ${
+                          newMapMode === m ? 'border-selection bg-selection text-on-selection' : 'border-white/[0.08] bg-panel-nested text-text-body'
+                        }`}
+                      >
+                        {m}
+                      </button>
+                    ))}
+                  </div>
+                  <label className="flex items-center justify-between rounded-[6px] border border-white/[0.08] bg-panel-nested px-3 py-2 cursor-pointer">
+                    <span className="text-[12px] font-medium text-text-title">Sandbox Unlimited Money</span>
                     <input
-                      id="map-seed-input"
-                      type="text"
-                      maxLength={48}
-                      value={seedInput}
-                      onChange={(e) => setSeedInput(e.target.value)}
-                      placeholder="cedar-101"
-                      className="flex-1 min-h-[44px] rounded-[12px] border border-white/20 bg-white/8 px-3 text-sm text-slate-50 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#2dd4bf]"
+                      type="checkbox"
+                      checked={newMapSandbox}
+                      onChange={(e) => setNewMapSandbox(e.target.checked)}
+                      className="w-4 h-4 accent-selection cursor-pointer"
                     />
+                  </label>
+                  <div className="flex justify-end gap-2 pt-1">
                     <button
                       type="button"
-                      onClick={() => {
-                        playTick();
-                        setSeedInput(generateRandomSeed());
-                      }}
-                      aria-label="Randomize seed"
-                      title="Random Seed"
-                      className="min-h-[44px] min-w-[44px] rounded-[12px] border border-white/20 bg-white/10 flex items-center justify-center text-slate-100 hover:bg-white/20 cursor-pointer"
+                      onClick={() => setNewMapOpen(false)}
+                      className="px-3.5 py-2 rounded-[6px] border border-white/[0.08] bg-panel-nested text-[12px] font-medium text-text-body cursor-pointer"
                     >
-                      <DiceIcon className="w-5 h-5" />
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      className="px-4 py-2 rounded-[6px] bg-selection text-[12px] font-semibold text-on-selection cursor-pointer"
+                    >
+                      Generate Map
                     </button>
                   </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playTick();
-                      setNewMapMode('relaxed');
-                    }}
-                    aria-pressed={newMapMode === 'relaxed'}
-                    className={`min-h-[44px] rounded-[12px] border px-3 text-xs font-bold cursor-pointer ${
-                      newMapMode === 'relaxed'
-                        ? 'border-[#2dd4bf] bg-[#2dd4bf] text-slate-950'
-                        : 'border-white/15 bg-white/6 text-slate-200 hover:bg-white/12'
-                    }`}
-                  >
-                    Relaxed
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playTick();
-                      setNewMapMode('classic');
-                    }}
-                    aria-pressed={newMapMode === 'classic'}
-                    className={`min-h-[44px] rounded-[12px] border px-3 text-xs font-bold cursor-pointer ${
-                      newMapMode === 'classic'
-                        ? 'border-[#2dd4bf] bg-[#2dd4bf] text-slate-950'
-                        : 'border-white/15 bg-white/6 text-slate-200 hover:bg-white/12'
-                    }`}
-                  >
-                    Classic
-                  </button>
-                </div>
-
-                <label className="flex items-center justify-between min-h-[48px] rounded-[12px] border border-white/15 bg-white/6 px-3 py-2 cursor-pointer">
-                  <span className="text-xs font-bold text-slate-100">Sandbox (Unlimited Money)</span>
-                  <input
-                    type="checkbox"
-                    checked={newMapSandbox}
-                    onChange={(e) => {
-                      playTick();
-                      setNewMapSandbox(e.target.checked);
-                    }}
-                    className="w-5 h-5 accent-[#2dd4bf] cursor-pointer"
-                  />
-                </label>
-
-                <div className="flex items-center justify-end gap-2 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playTick();
-                      setNewMapOpen(false);
-                    }}
-                    className="min-h-[44px] px-4 rounded-[12px] border border-white/15 bg-white/8 text-xs font-bold text-slate-100 hover:bg-white/16 cursor-pointer"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    className="min-h-[44px] px-5 rounded-[12px] bg-[#2dd4bf] text-xs font-extrabold text-slate-950 hover:bg-[#5eead4] cursor-pointer"
-                  >
-                    Generate Map
-                  </button>
                 </div>
               </motion.form>
             </motion.div>
           )}
         </AnimatePresence>
 
-        {/* SETTINGS & KEYBOARD SHORTCUTS MODAL */}
+        {/* ================== SETTINGS & MAP ACTIONS MODAL ================== */}
         <AnimatePresence>
           {settingsOpen && (
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-sm p-2 sm:p-4 pointer-events-auto"
+              className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-3 pointer-events-auto"
               role="dialog"
               aria-modal="true"
               aria-labelledby="settings-dialog-title"
@@ -2447,20 +3350,17 @@ export function CityUI(props: CityUIProps) {
               }}
             >
               <motion.div
-                initial={{ opacity: 0, y: 18, scale: 0.98 }}
+                initial={{ opacity: 0, y: 12, scale: 0.98 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={{ opacity: 0, y: 18, scale: 0.98 }}
-                transition={{ duration: 0.2 }}
-                className="w-full max-w-lg rounded-t-[20px] sm:rounded-[20px] tm-glass-elevated p-5 space-y-4 max-h-[85dvh] overflow-y-auto"
+                exit={{ opacity: 0, y: 12, scale: 0.98 }}
+                className="w-full max-w-lg rounded-[8px] bg-panel-base/95 border border-white/[0.08] shadow-[0_16px_48px_rgba(10,16,26,0.7)] overflow-hidden max-h-[88dvh] flex flex-col"
               >
-                <div className="flex items-center justify-between">
+                <header className="px-4 py-3 bg-panel-header border-b border-white/[0.08] flex items-center justify-between">
                   <div>
-                    <h2 id="settings-dialog-title" className="text-lg font-extrabold text-slate-50">
-                      Settings &amp; Controls
+                    <h2 id="settings-dialog-title" className="text-[15px] font-semibold text-text-title">
+                      Settings, Map &amp; Save
                     </h2>
-                    <p className="text-xs text-slate-300">
-                      Visual quality, weather, traffic rules, audio, and shortcuts
-                    </p>
+                    <p className="text-[11px] text-text-muted">Seed: {seed}</p>
                   </div>
                   <button
                     type="button"
@@ -2468,288 +3368,199 @@ export function CityUI(props: CityUIProps) {
                       playTick();
                       setSettingsOpen(false);
                     }}
-                    aria-label="Close settings panel"
-                    className="min-h-[44px] min-w-[44px] rounded-[12px] bg-white/10 text-slate-200 hover:bg-white/20 flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2dd4bf] cursor-pointer"
+                    className="px-3 py-1 rounded-[6px] bg-panel-nested border border-white/[0.08] text-[12px] text-text-title cursor-pointer"
                   >
-                    <CloseIcon className="w-4 h-4" />
+                    Close
                   </button>
-                </div>
+                </header>
 
-                {/* Quality Preset */}
-                <div>
-                  <span className="block text-xs font-bold text-slate-200 mb-1.5">
-                    Graphics Quality
-                  </span>
-                  <div className="grid grid-cols-4 gap-1.5">
-                    {(
-                      [
-                        { id: 'auto', label: 'Auto' },
-                        { id: 'low', label: 'Low' },
-                        { id: 'medium', label: 'Medium' },
-                        { id: 'high', label: 'High' },
-                      ] as Array<{ id: QualityPreset; label: string }>
-                    ).map((q) => (
-                      <button
-                        key={q.id}
-                        type="button"
-                        onClick={() => {
-                          playTick();
-                          onUpdateSettings({ quality: q.id });
-                        }}
-                        aria-pressed={settings.quality === q.id}
-                        className={`min-h-[44px] rounded-[12px] border text-xs font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2dd4bf] cursor-pointer transition ${
-                          settings.quality === q.id
-                            ? 'border-[#2dd4bf] bg-[#2dd4bf] text-slate-950'
-                            : 'border-white/15 bg-white/6 text-slate-200 hover:bg-white/14'
-                        }`}
-                      >
-                        {q.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Textures Toggle */}
-                <div>
-                  <div className="flex items-center justify-between mb-1.5">
-                    <span className="text-xs font-bold text-slate-200">Textures</span>
-                    <span className="text-[11px] text-slate-400">Auto: on for Medium and up</span>
-                  </div>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {(
-                      [
-                        { id: 'auto', label: 'Auto' },
-                        { id: 'on', label: 'On' },
-                        { id: 'off', label: 'Off' },
-                      ] as Array<{ id: TextureSetting; label: string }>
-                    ).map((t) => (
-                      <button
-                        key={t.id}
-                        type="button"
-                        data-testid={`textures-toggle-${t.id}`}
-                        onClick={() => {
-                          playTick();
-                          onUpdateSettings({ textures: t.id });
-                        }}
-                        aria-pressed={settings.textures === t.id}
-                        className={`min-h-[44px] rounded-[12px] border text-xs font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2dd4bf] cursor-pointer transition ${
-                          settings.textures === t.id
-                            ? 'border-[#2dd4bf] bg-[#2dd4bf] text-slate-950'
-                            : 'border-white/15 bg-white/6 text-slate-200 hover:bg-white/14'
-                        }`}
-                      >
-                        {t.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Weather & Lane Side */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <span className="block text-xs font-bold text-slate-200 mb-1.5">
-                      Weather
-                    </span>
-                    <div className="grid grid-cols-3 gap-1.5">
-                      {(
-                        [
-                          { id: 'clear', label: 'Clear' },
-                          { id: 'rain', label: 'Rain' },
-                          { id: 'fog', label: 'Fog' },
-                        ] as Array<{ id: WeatherType; label: string }>
-                      ).map((w) => (
-                        <button
-                          key={w.id}
-                          type="button"
-                          onClick={() => {
-                            playTick();
-                            onUpdateSettings({ weather: w.id });
-                          }}
-                          aria-pressed={settings.weather === w.id}
-                          className={`min-h-[44px] rounded-[12px] border text-xs font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2dd4bf] cursor-pointer transition ${
-                            settings.weather === w.id
-                              ? 'border-[#2dd4bf] bg-[#2dd4bf] text-slate-950'
-                              : 'border-white/15 bg-white/6 text-slate-200 hover:bg-white/14'
-                          }`}
-                        >
-                          {w.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div>
-                    <span className="block text-xs font-bold text-slate-200 mb-1.5">
-                      Driving Lane Side
-                    </span>
-                    <div className="grid grid-cols-2 gap-1.5">
-                      {(
-                        [
-                          { id: 'right', label: 'Right-Hand' },
-                          { id: 'left', label: 'Left-Hand' },
-                        ] as Array<{ id: DriveSide; label: string }>
-                      ).map((d) => (
-                        <button
-                          key={d.id}
-                          type="button"
-                          onClick={() => {
-                            playTick();
-                            onUpdateSettings({ driveSide: d.id });
-                          }}
-                          aria-pressed={settings.driveSide === d.id}
-                          className={`min-h-[44px] rounded-[12px] border text-xs font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2dd4bf] cursor-pointer transition ${
-                            settings.driveSide === d.id
-                              ? 'border-[#2dd4bf] bg-[#2dd4bf] text-slate-950'
-                              : 'border-white/15 bg-white/6 text-slate-200 hover:bg-white/14'
-                          }`}
-                        >
-                          {d.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Sim Speed inside Settings */}
-                <div>
-                  <span className="block text-xs font-bold text-slate-200 mb-1.5">
-                    Simulation Speed ({trafficStats.activeVehicles} vehicles · {trafficStats.activePedestrians} pedestrians)
-                  </span>
-                  <div className="grid grid-cols-4 gap-1.5">
-                    {speedButtons.map((btn) => (
-                      <button
-                        key={btn.speed}
-                        type="button"
-                        onClick={() => {
-                          playTick();
-                          onSetSimSpeed(btn.speed);
-                        }}
-                        aria-pressed={simSpeed === btn.speed}
-                        className={`min-h-[44px] rounded-[12px] border text-xs font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2dd4bf] cursor-pointer transition ${
-                          simSpeed === btn.speed
-                            ? 'border-[#2dd4bf] bg-[#2dd4bf] text-slate-950'
-                            : 'border-white/15 bg-white/6 text-slate-200 hover:bg-white/14'
-                        }`}
-                      >
-                        {btn.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Visual & Accessibility Toggles */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <label className="flex items-center justify-between min-h-[48px] rounded-[12px] border border-white/15 bg-white/6 px-3 py-2 cursor-pointer">
-                    <div>
-                      <div className="text-xs font-bold text-slate-100">Miniature Look</div>
-                      <div className="text-[11px] text-slate-300">Tilt-shift depth &amp; warmth</div>
-                    </div>
-                    <input
-                      type="checkbox"
-                      checked={settings.miniatureLook}
-                      onChange={(e) => {
-                        playTick();
-                        onUpdateSettings({ miniatureLook: e.target.checked });
+                <div className="p-4 space-y-4 overflow-y-auto text-[12px]">
+                  {/* Map & Save Actions */}
+                  <div className="grid grid-cols-3 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSettingsOpen(false);
+                        handleOpenNewMap();
                       }}
-                      className="w-5 h-5 accent-[#2dd4bf] cursor-pointer"
-                    />
-                  </label>
-
-                  <label className="flex items-center justify-between min-h-[48px] rounded-[12px] border border-white/15 bg-white/6 px-3 py-2 cursor-pointer">
-                    <div>
-                      <div className="text-xs font-bold text-slate-100">Reduce Motion</div>
-                      <div className="text-[11px] text-slate-300">Soften waves &amp; UI springs</div>
-                    </div>
-                    <input
-                      type="checkbox"
-                      checked={settings.reduceMotion}
-                      onChange={(e) => {
-                        playTick();
-                        onUpdateSettings({ reduceMotion: e.target.checked });
-                      }}
-                      className="w-5 h-5 accent-[#2dd4bf] cursor-pointer"
-                    />
-                  </label>
-                </div>
-
-                {/* Audio Mute + Volume Slider */}
-                <div className="rounded-[12px] border border-white/15 bg-white/6 p-3 space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <div className="text-xs font-bold text-slate-100">Procedural Audio</div>
-                      <div className="text-[11px] text-slate-300">City hum, rain, birds &amp; crickets</div>
-                    </div>
+                      className="py-2 rounded-[6px] bg-selection text-on-selection font-semibold cursor-pointer"
+                    >
+                      New Map
+                    </button>
                     <button
                       type="button"
                       onClick={() => {
                         playTick();
-                        onToggleMute();
+                        onExportJson();
                       }}
-                      aria-pressed={muted}
-                      className={`min-h-[44px] px-3.5 rounded-[12px] text-xs font-bold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2dd4bf] cursor-pointer transition ${
-                        muted
-                          ? 'bg-white/15 text-slate-200'
-                          : 'bg-[#2dd4bf] text-slate-950'
-                      }`}
+                      className="py-2 rounded-[6px] bg-panel-nested border border-white/[0.08] text-text-title font-medium cursor-pointer"
                     >
-                      {muted ? 'Muted' : 'Sound On'}
+                      Export JSON
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playTick();
+                        fileInputRef.current?.click();
+                      }}
+                      className="py-2 rounded-[6px] bg-panel-nested border border-white/[0.08] text-text-title font-medium cursor-pointer"
+                    >
+                      Import JSON
                     </button>
                   </div>
-                  <div className="space-y-1">
-                    <div className="flex justify-between text-xs font-semibold text-slate-200">
-                      <label htmlFor="settings-volume-slider">Master Volume</label>
-                      <span className="tabular-nums font-bold text-[#2dd4bf]">{Math.round(volume * 100)}%</span>
-                    </div>
-                    <input
-                      id="settings-volume-slider"
-                      type="range"
-                      min={0}
-                      max={100}
-                      step={5}
-                      value={Math.round(volume * 100)}
-                      onChange={(e) => onSetVolume(Number(e.target.value) / 100)}
-                      className="w-full city-slider"
-                    />
-                  </div>
-                </div>
 
-                {/* Keyboard Shortcuts Help Card */}
-                <div className="rounded-[12px] border border-white/15 bg-white/6 p-3 space-y-2">
-                  <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-200">
-                    Keyboard &amp; Mouse Shortcuts
-                  </h3>
-                  <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs text-slate-200">
-                    <div className="flex justify-between">
-                      <span className="font-semibold">WASD / Arrows</span>
-                      <span className="text-slate-400">Pan camera</span>
+                  {/* Quality */}
+                  <div>
+                    <span className="block font-semibold text-text-body mb-1.5">Graphics Quality</span>
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {(['auto', 'low', 'medium', 'high'] as QualityPreset[]).map((q) => (
+                        <button
+                          key={q}
+                          type="button"
+                          onClick={() => {
+                            playTick();
+                            onUpdateSettings({ quality: q });
+                          }}
+                          aria-pressed={settings.quality === q}
+                          className={`py-2 rounded-[6px] border capitalize font-medium cursor-pointer ${
+                            settings.quality === q
+                              ? 'border-selection bg-selection text-on-selection'
+                              : 'border-white/[0.08] bg-panel-nested text-text-body'
+                          }`}
+                        >
+                          {q}
+                        </button>
+                      ))}
                     </div>
-                    <div className="flex justify-between">
-                      <span className="font-semibold">Q / E</span>
-                      <span className="text-slate-400">Rotate camera</span>
+                  </div>
+
+                  {/* Textures */}
+                  <div>
+                    <span className="block font-semibold text-text-body mb-1.5">Textures</span>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {(['auto', 'on', 'off'] as TextureSetting[]).map((t) => (
+                        <button
+                          key={t}
+                          type="button"
+                          data-testid={`textures-toggle-${t}`}
+                          onClick={() => {
+                            playTick();
+                            onUpdateSettings({ textures: t });
+                          }}
+                          aria-pressed={settings.textures === t}
+                          className={`py-2 rounded-[6px] border capitalize font-medium cursor-pointer ${
+                            settings.textures === t
+                              ? 'border-selection bg-selection text-on-selection'
+                              : 'border-white/[0.08] bg-panel-nested text-text-body'
+                          }`}
+                        >
+                          {t}
+                        </button>
+                      ))}
                     </div>
-                    <div className="flex justify-between">
-                      <span className="font-semibold">Right-drag</span>
-                      <span className="text-slate-400">Orbit view</span>
+                  </div>
+
+                  {/* Weather & Drive Side */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <span className="block font-semibold text-text-body mb-1.5">Weather</span>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {(['clear', 'rain', 'fog'] as WeatherType[]).map((w) => (
+                          <button
+                            key={w}
+                            type="button"
+                            onClick={() => {
+                              playTick();
+                              onUpdateSettings({ weather: w });
+                            }}
+                            aria-pressed={settings.weather === w}
+                            className={`py-2 rounded-[6px] border capitalize font-medium cursor-pointer ${
+                              settings.weather === w
+                                ? 'border-selection bg-selection text-on-selection'
+                                : 'border-white/[0.08] bg-panel-nested text-text-body'
+                            }`}
+                          >
+                            {w}
+                          </button>
+                        ))}
+                      </div>
                     </div>
-                    <div className="flex justify-between">
-                      <span className="font-semibold">Scroll / Pinch</span>
-                      <span className="text-slate-400">Zoom in/out</span>
+                    <div>
+                      <span className="block font-semibold text-text-body mb-1.5">Driving Lane Side</span>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {(['right', 'left'] as DriveSide[]).map((d) => (
+                          <button
+                            key={d}
+                            type="button"
+                            onClick={() => {
+                              playTick();
+                              onUpdateSettings({ driveSide: d });
+                            }}
+                            aria-pressed={settings.driveSide === d}
+                            className={`py-2 rounded-[6px] border capitalize font-medium cursor-pointer ${
+                              settings.driveSide === d
+                                ? 'border-selection bg-selection text-on-selection'
+                                : 'border-white/[0.08] bg-panel-nested text-text-body'
+                            }`}
+                          >
+                            {d}
+                          </button>
+                        ))}
+                      </div>
                     </div>
-                    <div className="flex justify-between">
-                      <span className="font-semibold">Space</span>
-                      <span className="text-slate-400">Pause / Play</span>
+                  </div>
+
+                  {/* Visual toggles */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <label className="flex items-center justify-between rounded-[6px] border border-white/[0.08] bg-panel-nested px-3 py-2 cursor-pointer">
+                      <span className="font-medium text-text-title">Miniature Look</span>
+                      <input
+                        type="checkbox"
+                        checked={settings.miniatureLook}
+                        onChange={(e) => onUpdateSettings({ miniatureLook: e.target.checked })}
+                        className="w-4 h-4 accent-selection cursor-pointer"
+                      />
+                    </label>
+                    <label className="flex items-center justify-between rounded-[6px] border border-white/[0.08] bg-panel-nested px-3 py-2 cursor-pointer">
+                      <span className="font-medium text-text-title">Reduce Motion</span>
+                      <input
+                        type="checkbox"
+                        checked={settings.reduceMotion}
+                        onChange={(e) => onUpdateSettings({ reduceMotion: e.target.checked })}
+                        className="w-4 h-4 accent-selection cursor-pointer"
+                      />
+                    </label>
+                  </div>
+
+                  {/* Audio */}
+                  <div className="rounded-[6px] border border-white/[0.08] bg-panel-nested p-3 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-text-title">Procedural Audio</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playTick();
+                          onToggleMute();
+                        }}
+                        className={`px-3 py-1 rounded-[4px] font-semibold cursor-pointer ${
+                          muted ? 'bg-panel-base text-text-muted' : 'bg-selection text-on-selection'
+                        }`}
+                      >
+                        {muted ? 'Muted' : 'Sound On'}
+                      </button>
                     </div>
-                    <div className="flex justify-between">
-                      <span className="font-semibold">1 / 2 / 3</span>
-                      <span className="text-slate-400">Sim speed</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="font-semibold">Ctrl/Cmd+Z</span>
-                      <span className="text-slate-400">Undo build</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="font-semibold">Esc</span>
-                      <span className="text-slate-400">Cancel / Close</span>
+                    <div className="flex items-center gap-3">
+                      <span className="text-text-muted">Volume</span>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        step={5}
+                        value={Math.round(volume * 100)}
+                        onChange={(e) => onSetVolume(Number(e.target.value) / 100)}
+                        className="flex-1 city-slider cursor-pointer"
+                      />
+                      <span className="tabular-nums font-semibold w-9 text-right">{Math.round(volume * 100)}%</span>
                     </div>
                   </div>
                 </div>

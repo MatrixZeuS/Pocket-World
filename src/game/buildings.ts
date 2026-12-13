@@ -20,6 +20,7 @@ import {
   ZONE_COM_HIGH,
   ZONE_COM_LOW,
   ZONE_IND,
+  ZONE_IND_HIGH,
   ZONE_NONE,
   ZONE_RES_HIGH,
   ZONE_RES_LOW,
@@ -200,7 +201,7 @@ export interface SpawnDemandFilter {
 function getDemandForZoneCode(zoneCode: number, demand: SpawnDemandFilter): number {
   if (zoneCode === ZONE_RES_LOW || zoneCode === ZONE_RES_HIGH) return demand.residential;
   if (zoneCode === ZONE_COM_LOW || zoneCode === ZONE_COM_HIGH) return demand.commercial;
-  if (zoneCode === ZONE_IND) return demand.industrial;
+  if (zoneCode === ZONE_IND || zoneCode === ZONE_IND_HIGH) return demand.industrial;
   return 0;
 }
 
@@ -254,7 +255,8 @@ export function trySpawnRandomBuilding(
   const prefersBigLot =
     pick.zoneCode === ZONE_RES_HIGH ||
     pick.zoneCode === ZONE_COM_HIGH ||
-    pick.zoneCode === ZONE_IND;
+    pick.zoneCode === ZONE_IND ||
+    pick.zoneCode === ZONE_IND_HIGH;
 
   let footprint: 1 | 2 = 1;
   let anchorGx = pick.gx;
@@ -342,6 +344,12 @@ export function getBuildingDisplayName(b: BuildingRecord): string {
         : b.level === 2
           ? `Processing Plant (${levelLabel})`
           : `Industrial Works (${levelLabel})`;
+    case ZONE_IND_HIGH:
+      return b.level === 1
+        ? `Logistics Hub (${levelLabel})`
+        : b.level === 2
+          ? `Automated Plant (${levelLabel})`
+          : `Tech Manufacturing (${levelLabel})`;
     default:
       return `${getZoneLabel(b.zoneCode)} (${levelLabel})`;
   }
@@ -529,6 +537,38 @@ function preparePart(
   return nonIndexed;
 }
 
+function normalizeExtrudedUvs(geo: THREE.BufferGeometry): THREE.BufferGeometry {
+  geo.computeBoundingBox();
+  const bb = geo.boundingBox;
+  if (!bb) return geo;
+  const sx = Math.max(0.01, bb.max.x - bb.min.x);
+  const sy = Math.max(0.01, bb.max.y - bb.min.y);
+  const sz = Math.max(0.01, bb.max.z - bb.min.z);
+  const pos = geo.attributes.position;
+  const norm = geo.attributes.normal;
+  const uv = new Float32Array(pos.count * 2);
+  for (let i = 0; i < pos.count; i++) {
+    const px = (pos.getX(i) - bb.min.x) / sx;
+    const py = (pos.getY(i) - bb.min.y) / sy;
+    const pz = (pos.getZ(i) - bb.min.z) / sz;
+    const nx = norm ? Math.abs(norm.getX(i)) : 0;
+    const ny = norm ? Math.abs(norm.getY(i)) : 0;
+    const nz = norm ? Math.abs(norm.getZ(i)) : 0;
+    if (ny >= nx && ny >= nz) {
+      uv[i * 2] = px;
+      uv[i * 2 + 1] = pz;
+    } else if (nx >= nz) {
+      uv[i * 2] = pz;
+      uv[i * 2 + 1] = py;
+    } else {
+      uv[i * 2] = px;
+      uv[i * 2 + 1] = py;
+    }
+  }
+  geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+  return geo;
+}
+
 function boxPart(
   w: number,
   h: number,
@@ -546,6 +586,44 @@ function boxPart(
   return preparePart(g, colorHex, hasWindows, slot, topSlot);
 }
 
+function bevelBoxPart(
+  w: number,
+  h: number,
+  d: number,
+  x: number,
+  y: number,
+  z: number,
+  colorHex: number,
+  hasWindows = false,
+  slot: AtlasSlot = ATLAS_SLOT.NEUTRAL,
+  topSlot: AtlasSlot = ATLAS_SLOT.FLAT_ROOF,
+  bevel = 0.016
+): THREE.BufferGeometry {
+  const b = Math.min(bevel, Math.min(w, h, d) * 0.28);
+  const hw = Math.max(0.01, w * 0.5 - b);
+  const hd = Math.max(0.01, d * 0.5 - b);
+  const shape = new THREE.Shape();
+  shape.moveTo(-hw, -hd);
+  shape.lineTo(hw, -hd);
+  shape.lineTo(hw, hd);
+  shape.lineTo(-hw, hd);
+  shape.closePath();
+
+  const g = new THREE.ExtrudeGeometry(shape, {
+    depth: Math.max(0.01, h - b * 2),
+    bevelEnabled: true,
+    bevelSegments: 2,
+    steps: 1,
+    bevelSize: b,
+    bevelThickness: b,
+  });
+  g.rotateX(-Math.PI / 2);
+  g.computeVertexNormals();
+  normalizeExtrudedUvs(g);
+  g.translate(x, y + b, z);
+  return preparePart(g, colorHex, hasWindows, slot, topSlot);
+}
+
 function cylPart(
   rTop: number,
   rBot: number,
@@ -557,12 +635,30 @@ function cylPart(
   colorHex: number,
   slot: AtlasSlot = ATLAS_SLOT.NEUTRAL
 ): THREE.BufferGeometry {
-  const g = new THREE.CylinderGeometry(rTop, rBot, h, segs);
+  const smoothSegs = Math.max(10, segs);
+  const g = new THREE.CylinderGeometry(rTop, rBot, h, smoothSegs);
   g.translate(x, y + h * 0.5, z);
   return preparePart(g, colorHex, false, slot);
 }
 
-function pitchedRoofPart(
+function domedTankPart(
+  radius: number,
+  h: number,
+  x: number,
+  y: number,
+  z: number,
+  colorHex: number,
+  slot: AtlasSlot = ATLAS_SLOT.METAL
+): THREE.BufferGeometry[] {
+  const bodyH = Math.max(0.06, h - radius * 0.55);
+  const body = cylPart(radius, radius, bodyH, 14, x, y, z, colorHex, slot);
+  const cap = new THREE.SphereGeometry(radius, 14, 7, 0, Math.PI * 2, 0, Math.PI * 0.5);
+  cap.scale(1, 0.55, 1);
+  cap.translate(x, y + bodyH, z);
+  return [body, preparePart(cap, colorHex, false, slot)];
+}
+
+function gableRoofPart(
   w: number,
   h: number,
   d: number,
@@ -572,14 +668,26 @@ function pitchedRoofPart(
   colorHex: number,
   slot: AtlasSlot = ATLAS_SLOT.TERRACOTTA_ROOF
 ): THREE.BufferGeometry {
-  // 4-sided pyramid / hip-gable prism rotated 45deg to align with box axes
-  const r = Math.max(w, d) * 0.72;
-  const g = new THREE.ConeGeometry(r, h, 4);
-  g.rotateY(Math.PI / 4);
-  const scaleX = w / (r * Math.SQRT2);
-  const scaleZ = d / (r * Math.SQRT2);
-  g.scale(scaleX, 1, scaleZ);
-  g.translate(x, y + h * 0.5, z);
+  const hw = w * 0.5;
+  const shape = new THREE.Shape();
+  shape.moveTo(-hw, 0);
+  shape.lineTo(hw, 0);
+  shape.lineTo(0, h);
+  shape.closePath();
+
+  const bevel = Math.min(0.014, h * 0.08);
+  const g = new THREE.ExtrudeGeometry(shape, {
+    depth: Math.max(0.04, d - bevel * 2),
+    bevelEnabled: true,
+    bevelSegments: 2,
+    steps: 1,
+    bevelSize: bevel,
+    bevelThickness: bevel,
+  });
+  g.translate(0, bevel * 0.4, -(d - bevel * 2) * 0.5);
+  g.computeVertexNormals();
+  normalizeExtrudedUvs(g);
+  g.translate(x, y, z);
   return preparePart(g, colorHex, false, slot);
 }
 
@@ -590,147 +698,324 @@ function mergeParts(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
   return merged;
 }
 
-function buildPrototypeGeometry(zoneCode: number, level: 1 | 2 | 3): THREE.BufferGeometry {
+function buildPrototypeGeometry(
+  zoneCode: number,
+  level: 1 | 2 | 3,
+  variant: 0 | 1 = 0
+): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
+  const foundationY = -0.32;
+  const foundationH = 0.39;
 
   if (zoneCode === ZONE_RES_LOW) {
-    const wall = 0xf4ede0;
-    const roof = level === 1 ? 0xc96d57 : level === 2 ? 0x647885 : 0xa87e58;
-    const roofSlot = level === 2 ? ATLAS_SLOT.SLATE_ROOF : ATLAS_SLOT.TERRACOTTA_ROOF;
-    const wallSlot = level === 1 ? ATLAS_SLOT.PLASTER : level === 2 ? ATLAS_SLOT.WOOD : ATLAS_SLOT.BRICK;
-    const plinth = 0x9b9589;
+    // Cities: Skylines-inspired detailed suburban homes, cottages, townhouses & villas
+    const plinth = 0x8f897d;
     const chim = 0x824c44;
+    const trim = 0xe8dfd0;
 
-    if (level === 1) {
-      parts.push(boxPart(0.76, 0.06, 0.72, 0, 0, 0, plinth, false, ATLAS_SLOT.STONE));
-      parts.push(boxPart(0.68, 0.36, 0.62, 0, 0.06, 0, wall, true, wallSlot));
-      parts.push(pitchedRoofPart(0.76, 0.3, 0.7, 0, 0.42, 0, roof, roofSlot));
-      parts.push(boxPart(0.11, 0.28, 0.11, 0.18, 0.42, -0.14, chim, false, ATLAS_SLOT.BRICK));
-    } else if (level === 2) {
-      parts.push(boxPart(0.82, 0.06, 0.78, 0, 0, 0, plinth, false, ATLAS_SLOT.STONE));
-      parts.push(boxPart(0.72, 0.58, 0.58, -0.02, 0.06, -0.04, wall, true, wallSlot));
-      parts.push(boxPart(0.32, 0.32, 0.34, 0.22, 0.06, 0.16, 0xe8dfd0, false, ATLAS_SLOT.WOOD));
-      parts.push(pitchedRoofPart(0.8, 0.34, 0.66, -0.02, 0.64, -0.04, roof, roofSlot));
-      parts.push(boxPart(0.12, 0.32, 0.12, -0.22, 0.64, -0.16, chim, false, ATLAS_SLOT.BRICK));
+    if (level === 1 && variant === 0) {
+      // Craftsman Cottage: covered front porch with columns, dormer, brick chimney, hedge
+      const wall = 0xf4ede0;
+      const roof = 0xc96d57;
+      parts.push(bevelBoxPart(0.84, foundationH, 0.8, 0, foundationY, 0, plinth, false, ATLAS_SLOT.STONE));
+      parts.push(boxPart(0.68, 0.36, 0.56, 0, 0.07, -0.04, wall, true, ATLAS_SLOT.PLASTER));
+      parts.push(bevelBoxPart(0.74, 0.035, 0.62, 0, 0.42, -0.04, trim, false, ATLAS_SLOT.WOOD));
+      parts.push(gableRoofPart(0.78, 0.28, 0.64, 0, 0.44, -0.04, roof, ATLAS_SLOT.TERRACOTTA_ROOF));
+      // Covered front porch + wood columns + stone stoop
+      parts.push(bevelBoxPart(0.46, 0.05, 0.2, 0, 0.07, 0.32, 0xd4ccc0, false, ATLAS_SLOT.STONE));
+      parts.push(cylPart(0.018, 0.02, 0.24, 8, -0.18, 0.12, 0.38, trim, ATLAS_SLOT.WOOD));
+      parts.push(cylPart(0.018, 0.02, 0.24, 8, 0.18, 0.12, 0.38, trim, ATLAS_SLOT.WOOD));
+      parts.push(gableRoofPart(0.48, 0.12, 0.24, 0, 0.34, 0.31, roof, ATLAS_SLOT.TERRACOTTA_ROOF));
+      // Front dormer & chimney
+      parts.push(boxPart(0.18, 0.14, 0.16, -0.1, 0.48, 0.16, wall, true, ATLAS_SLOT.WOOD));
+      parts.push(gableRoofPart(0.22, 0.09, 0.2, -0.1, 0.62, 0.16, roof, ATLAS_SLOT.TERRACOTTA_ROOF));
+      parts.push(bevelBoxPart(0.1, 0.3, 0.1, 0.18, 0.44, -0.16, chim, false, ATLAS_SLOT.BRICK));
+      parts.push(bevelBoxPart(0.56, 0.09, 0.1, 0, 0.07, -0.35, 0x4f8c56, false, ATLAS_SLOT.NEUTRAL));
+    } else if (level === 1 && variant === 1) {
+      // Suburban Bungalow with attached side garage & concrete driveway apron
+      const wall = 0xebd9c5;
+      const roof = 0x627482;
+      parts.push(bevelBoxPart(0.86, foundationH, 0.82, 0, foundationY, 0, plinth, false, ATLAS_SLOT.STONE));
+      parts.push(boxPart(0.54, 0.36, 0.54, -0.13, 0.07, -0.06, wall, true, ATLAS_SLOT.PLASTER));
+      parts.push(gableRoofPart(0.62, 0.24, 0.6, -0.13, 0.43, -0.06, roof, ATLAS_SLOT.SLATE_ROOF));
+      // Attached garage wing + garage door + driveway
+      parts.push(boxPart(0.32, 0.28, 0.42, 0.25, 0.07, 0.04, 0xf2ebe0, false, ATLAS_SLOT.WOOD));
+      parts.push(gableRoofPart(0.36, 0.15, 0.46, 0.25, 0.35, 0.04, roof, ATLAS_SLOT.SLATE_ROOF));
+      parts.push(bevelBoxPart(0.22, 0.18, 0.03, 0.25, 0.08, 0.25, 0xd8dee4, false, ATLAS_SLOT.METAL));
+      parts.push(bevelBoxPart(0.26, 0.03, 0.2, 0.25, 0.06, 0.34, 0xbabec2, false, ATLAS_SLOT.CONCRETE));
+      parts.push(bevelBoxPart(0.22, 0.05, 0.14, -0.13, 0.07, 0.26, 0xcfc7b8, false, ATLAS_SLOT.STONE));
+      parts.push(bevelBoxPart(0.09, 0.26, 0.09, -0.26, 0.43, -0.18, chim, false, ATLAS_SLOT.BRICK));
+    } else if (level === 2 && variant === 0) {
+      // Two-Story Family Home with cross-gable roof, attached garage & porch
+      const wall = 0xf2ece1;
+      const roof = 0x5c7280;
+      parts.push(bevelBoxPart(0.88, foundationH, 0.84, 0, foundationY, 0, plinth, false, ATLAS_SLOT.STONE));
+      parts.push(boxPart(0.64, 0.58, 0.52, -0.08, 0.07, -0.08, wall, true, ATLAS_SLOT.WOOD));
+      parts.push(gableRoofPart(0.72, 0.3, 0.58, -0.08, 0.65, -0.08, roof, ATLAS_SLOT.SLATE_ROOF));
+      // Projecting 2-story gable bay + garage wing + front porch
+      parts.push(boxPart(0.32, 0.44, 0.34, 0.22, 0.07, 0.12, 0xe8dfd0, true, ATLAS_SLOT.PLASTER));
+      parts.push(gableRoofPart(0.36, 0.18, 0.38, 0.22, 0.51, 0.12, roof, ATLAS_SLOT.SLATE_ROOF));
+      parts.push(bevelBoxPart(0.22, 0.18, 0.03, 0.22, 0.08, 0.29, 0xd8dee4, false, ATLAS_SLOT.METAL));
+      parts.push(bevelBoxPart(0.38, 0.05, 0.18, -0.14, 0.07, 0.24, 0xd4ccc0, false, ATLAS_SLOT.STONE));
+      parts.push(bevelBoxPart(0.4, 0.04, 0.2, -0.14, 0.31, 0.24, roof, false, ATLAS_SLOT.SLATE_ROOF));
+      parts.push(cylPart(0.016, 0.018, 0.21, 8, -0.28, 0.12, 0.3, trim, ATLAS_SLOT.WOOD));
+      parts.push(cylPart(0.016, 0.018, 0.21, 8, 0.0, 0.12, 0.3, trim, ATLAS_SLOT.WOOD));
+      parts.push(bevelBoxPart(0.11, 0.32, 0.11, -0.24, 0.65, -0.18, chim, false, ATLAS_SLOT.BRICK));
+    } else if (level === 2 && variant === 1) {
+      // Classic Brick Townhouse Pair with twin stoops, cornices & roof dormers
+      const roof = 0x4b5863;
+      parts.push(bevelBoxPart(0.88, foundationH, 0.84, 0, foundationY, 0, plinth, false, ATLAS_SLOT.STONE));
+      parts.push(boxPart(0.37, 0.62, 0.62, -0.19, 0.07, -0.02, 0xc9745c, true, ATLAS_SLOT.BRICK));
+      parts.push(boxPart(0.37, 0.58, 0.62, 0.19, 0.07, -0.02, 0xdab894, true, ATLAS_SLOT.PLASTER));
+      parts.push(bevelBoxPart(0.8, 0.045, 0.66, 0, 0.68, -0.02, trim, false, ATLAS_SLOT.CONCRETE));
+      parts.push(gableRoofPart(0.42, 0.24, 0.66, -0.19, 0.7, -0.02, roof, ATLAS_SLOT.SLATE_ROOF));
+      parts.push(gableRoofPart(0.42, 0.22, 0.66, 0.19, 0.66, -0.02, roof, ATLAS_SLOT.SLATE_ROOF));
+      parts.push(bevelBoxPart(0.16, 0.09, 0.16, -0.19, 0.07, 0.34, 0xc8c0b4, false, ATLAS_SLOT.STONE));
+      parts.push(bevelBoxPart(0.16, 0.09, 0.16, 0.19, 0.07, 0.34, 0xc8c0b4, false, ATLAS_SLOT.STONE));
+      parts.push(bevelBoxPart(0.1, 0.28, 0.1, -0.26, 0.72, -0.16, chim, false, ATLAS_SLOT.BRICK));
+    } else if (level === 3 && variant === 0) {
+      // Estate Manor: multi-wing brick/stone residence, 2-car garage bay & veranda
+      const wall = 0xebe0d0;
+      const roof = 0xa16b4a;
+      parts.push(bevelBoxPart(0.92, foundationH + 0.01, 0.88, 0, foundationY, 0, plinth, false, ATLAS_SLOT.STONE));
+      parts.push(boxPart(0.8, 0.72, 0.5, 0, 0.08, -0.12, wall, true, ATLAS_SLOT.BRICK));
+      parts.push(boxPart(0.42, 0.56, 0.4, -0.19, 0.08, 0.18, wall, true, ATLAS_SLOT.BRICK));
+      parts.push(boxPart(0.36, 0.34, 0.36, 0.22, 0.08, 0.2, 0xf2ebe0, false, ATLAS_SLOT.PLASTER));
+      parts.push(bevelBoxPart(0.28, 0.2, 0.03, 0.22, 0.09, 0.38, 0xd8dee4, false, ATLAS_SLOT.METAL));
+      parts.push(gableRoofPart(0.86, 0.34, 0.58, 0, 0.8, -0.12, roof, ATLAS_SLOT.TERRACOTTA_ROOF));
+      parts.push(gableRoofPart(0.48, 0.24, 0.46, -0.19, 0.64, 0.18, roof, ATLAS_SLOT.TERRACOTTA_ROOF));
+      parts.push(gableRoofPart(0.4, 0.16, 0.4, 0.22, 0.42, 0.2, roof, ATLAS_SLOT.TERRACOTTA_ROOF));
+      parts.push(bevelBoxPart(0.12, 0.36, 0.12, 0.24, 0.8, -0.2, chim, false, ATLAS_SLOT.BRICK));
+      parts.push(bevelBoxPart(0.12, 0.34, 0.12, -0.24, 0.8, -0.2, chim, false, ATLAS_SLOT.BRICK));
     } else {
-      parts.push(boxPart(0.88, 0.07, 0.84, 0, 0, 0, plinth, false, ATLAS_SLOT.STONE));
-      parts.push(boxPart(0.78, 0.72, 0.5, 0, 0.07, -0.12, wall, true, wallSlot));
-      parts.push(boxPart(0.42, 0.54, 0.4, -0.18, 0.07, 0.18, wall, true, wallSlot));
-      parts.push(pitchedRoofPart(0.84, 0.36, 0.58, 0, 0.79, -0.12, roof, roofSlot));
-      parts.push(pitchedRoofPart(0.48, 0.26, 0.46, -0.18, 0.61, 0.18, roof, roofSlot));
-      parts.push(boxPart(0.12, 0.36, 0.12, 0.22, 0.79, -0.2, chim, false, ATLAS_SLOT.BRICK));
+      // Contemporary Villa: stepped plaster/cedar volumes, glass wall & pergola terrace
+      parts.push(bevelBoxPart(0.92, foundationH + 0.01, 0.88, 0, foundationY, 0, 0x82878c, false, ATLAS_SLOT.STONE));
+      parts.push(boxPart(0.76, 0.42, 0.54, -0.02, 0.08, -0.08, 0xf4f1ea, true, ATLAS_SLOT.PLASTER));
+      parts.push(boxPart(0.48, 0.38, 0.44, -0.12, 0.5, -0.06, 0xd9b388, true, ATLAS_SLOT.WOOD));
+      parts.push(boxPart(0.32, 0.32, 0.36, 0.24, 0.08, 0.16, 0x84aac4, true, ATLAS_SLOT.GLASS));
+      parts.push(bevelBoxPart(0.8, 0.05, 0.58, -0.02, 0.48, -0.08, 0x5c646c, false, ATLAS_SLOT.FLAT_ROOF));
+      parts.push(bevelBoxPart(0.52, 0.05, 0.48, -0.12, 0.88, -0.06, 0x5c646c, false, ATLAS_SLOT.FLAT_ROOF));
+      // Roof deck pergola beams & patio terrace
+      for (const px of [0.16, 0.26, 0.36]) {
+        parts.push(bevelBoxPart(0.03, 0.04, 0.38, px, 0.54, -0.06, 0x9c6e44, false, ATLAS_SLOT.WOOD));
+      }
+      parts.push(bevelBoxPart(0.42, 0.05, 0.28, -0.14, 0.08, 0.26, 0xcac4b8, false, ATLAS_SLOT.STONE));
     }
   } else if (zoneCode === ZONE_RES_HIGH) {
-    const wall = level === 1 ? 0xd8c8b6 : level === 2 ? 0xc8b29b : 0xdde3e6;
-    const wallSlot = level === 1 ? ATLAS_SLOT.BRICK : level === 2 ? ATLAS_SLOT.PLASTER : ATLAS_SLOT.CONCRETE;
-    const balc = 0x727c85;
+    const wall =
+      variant === 0
+        ? level === 1
+          ? 0xd8c8b6
+          : level === 2
+            ? 0xc8b29b
+            : 0xdde3e6
+        : level === 1
+          ? 0xcfd8df
+          : level === 2
+            ? 0xe2d5c4
+            : 0xc5d6e3;
+    const wallSlot =
+      variant === 1
+        ? ATLAS_SLOT.CONCRETE
+        : level === 1
+          ? ATLAS_SLOT.BRICK
+          : level === 2
+            ? ATLAS_SLOT.PLASTER
+            : ATLAS_SLOT.CONCRETE;
+    const balc = variant === 0 ? 0x727c85 : 0x54687a;
     const roof = 0x5c636b;
 
     const floors = level === 1 ? 3 : level === 2 ? 5 : 7;
     const h = 0.28 + floors * 0.24;
-    parts.push(boxPart(0.84, 0.08, 0.82, 0, 0, 0, 0x8d8980, false, ATLAS_SLOT.STONE));
+    parts.push(bevelBoxPart(0.88, foundationH + 0.01, 0.86, 0, foundationY, 0, 0x8d8980, false, ATLAS_SLOT.STONE));
     parts.push(boxPart(0.74, h, 0.68, 0, 0.08, 0, wall, true, wallSlot));
+    parts.push(bevelBoxPart(0.06, h, 0.06, -0.36, 0.08, 0.33, 0xbab3a8, false, ATLAS_SLOT.CONCRETE));
+    parts.push(bevelBoxPart(0.06, h, 0.06, 0.36, 0.08, 0.33, 0xbab3a8, false, ATLAS_SLOT.CONCRETE));
 
     for (let f = 1; f < floors; f++) {
       const by = 0.08 + f * (h / floors);
-      parts.push(boxPart(0.56, 0.05, 0.14, 0, by, 0.36, balc));
-      if (level >= 2) {
-        parts.push(boxPart(0.56, 0.05, 0.14, 0, by, -0.36, balc));
+      if (variant === 0) {
+        parts.push(bevelBoxPart(0.56, 0.05, 0.14, 0, by, 0.36, balc, false, ATLAS_SLOT.CONCRETE));
+        if (level >= 2) {
+          parts.push(bevelBoxPart(0.56, 0.05, 0.14, 0, by, -0.36, balc, false, ATLAS_SLOT.CONCRETE));
+        }
+      } else {
+        // Wrap-around modern balcony bands
+        parts.push(bevelBoxPart(0.8, 0.045, 0.74, 0, by, 0, balc, false, ATLAS_SLOT.CONCRETE));
       }
     }
 
-    parts.push(boxPart(0.78, 0.07, 0.72, 0, 0.08 + h, 0, roof, false, ATLAS_SLOT.FLAT_ROOF));
-    parts.push(boxPart(0.28, 0.18, 0.26, -0.14, 0.15 + h, -0.1, 0x9aa3ab, false, ATLAS_SLOT.CONCRETE));
-    parts.push(boxPart(0.14, 0.09, 0.12, 0.18, 0.15 + h, 0.14, 0xb8c0c8));
-    parts.push(cylPart(0.01, 0.02, 0.28, 5, -0.22, 0.15 + h, 0.16, 0xcfd6dc));
+    parts.push(bevelBoxPart(0.78, 0.07, 0.72, 0, 0.08 + h, 0, roof, false, ATLAS_SLOT.FLAT_ROOF));
+    parts.push(bevelBoxPart(0.28, 0.18, 0.26, -0.14, 0.15 + h, -0.1, 0x9aa3ab, false, ATLAS_SLOT.CONCRETE));
+    parts.push(bevelBoxPart(0.14, 0.09, 0.12, 0.18, 0.15 + h, 0.14, 0xb8c0c8));
+    parts.push(cylPart(0.01, 0.02, 0.28, 10, -0.22, 0.15 + h, 0.16, 0xcfd6dc));
     if (level >= 2) {
-      // Rooftop water tank & HVAC fan box
-      parts.push(cylPart(0.06, 0.06, 0.14, 8, 0.2, 0.15 + h, -0.16, 0x9aa4ad, ATLAS_SLOT.METAL));
-      parts.push(boxPart(0.2, 0.03, 0.14, -0.12, 0.15 + h, 0.2, 0x3b6088, false, ATLAS_SLOT.GLASS));
+      parts.push(...domedTankPart(0.065, 0.16, 0.2, 0.15 + h, -0.16, 0x9aa4ad, ATLAS_SLOT.METAL));
+      parts.push(bevelBoxPart(0.2, 0.035, 0.14, -0.12, 0.15 + h, 0.2, variant === 1 ? 0x5ea366 : 0x3b6088, false, variant === 1 ? ATLAS_SLOT.NEUTRAL : ATLAS_SLOT.GLASS));
     }
     if (level === 3) {
       parts.push(boxPart(0.42, 0.32, 0.4, 0.08, 0.15 + h, 0.06, wall, true, wallSlot));
-      parts.push(boxPart(0.18, 0.05, 0.18, 0.08, 0.47 + h, 0.06, 0x67727c, false, ATLAS_SLOT.FLAT_ROOF));
+      parts.push(bevelBoxPart(0.46, 0.05, 0.44, 0.08, 0.47 + h, 0.06, 0x67727c, false, ATLAS_SLOT.FLAT_ROOF));
     }
   } else if (zoneCode === ZONE_COM_LOW) {
-    const wall = level === 1 ? 0xf0e4d2 : level === 2 ? 0xe5d6c3 : 0xdce6ed;
+    const wall =
+      variant === 0
+        ? level === 1
+          ? 0xf0e4d2
+          : level === 2
+            ? 0xe5d6c3
+            : 0xdce6ed
+        : level === 1
+          ? 0xdce8e4
+          : level === 2
+            ? 0xd6b8a2
+            : 0xcad9e6;
     const wallSlot = level === 1 ? ATLAS_SLOT.PLASTER : level === 2 ? ATLAS_SLOT.BRICK : ATLAS_SLOT.CONCRETE;
-    const awning = level === 1 ? 0xd96b59 : level === 2 ? 0x4d88bd : 0x58a376;
+    const awning =
+      variant === 0
+        ? level === 1
+          ? 0xd96b59
+          : level === 2
+            ? 0x4d88bd
+            : 0x58a376
+        : level === 1
+          ? 0x3d8a7a
+          : level === 2
+            ? 0xc97b3e
+            : 0x5677a8;
     const trim = 0x59626b;
 
+    parts.push(bevelBoxPart(0.88, foundationH, 0.84, 0, foundationY, 0, 0x8f8b82, false, ATLAS_SLOT.STONE));
     if (level === 1) {
-      parts.push(boxPart(0.82, 0.06, 0.78, 0, 0, 0, 0x8f8b82, false, ATLAS_SLOT.STONE));
-      parts.push(boxPart(0.74, 0.44, 0.66, 0, 0.06, -0.02, wall, true, wallSlot));
-      parts.push(boxPart(0.76, 0.1, 0.24, 0, 0.24, 0.32, awning));
-      parts.push(boxPart(0.78, 0.1, 0.7, 0, 0.5, -0.02, trim, false, ATLAS_SLOT.FLAT_ROOF));
-      parts.push(boxPart(0.16, 0.08, 0.14, -0.16, 0.6, -0.1, 0xb8c0c8));
+      parts.push(boxPart(0.74, 0.44, 0.66, 0, 0.07, -0.02, wall, true, wallSlot));
+      parts.push(bevelBoxPart(0.76, 0.09, 0.24, 0, 0.25, 0.32, awning));
+      parts.push(bevelBoxPart(0.8, 0.1, 0.72, 0, 0.51, -0.02, trim, false, ATLAS_SLOT.FLAT_ROOF));
+      parts.push(bevelBoxPart(0.16, 0.08, 0.14, -0.16, 0.61, -0.1, 0xb8c0c8));
+      if (variant === 1) {
+        parts.push(gableRoofPart(0.78, 0.18, 0.7, 0, 0.56, -0.02, 0x627382, ATLAS_SLOT.SLATE_ROOF));
+      }
     } else if (level === 2) {
-      parts.push(boxPart(0.86, 0.07, 0.82, 0, 0, 0, 0x8f8b82, false, ATLAS_SLOT.STONE));
       parts.push(boxPart(0.78, 0.68, 0.68, 0, 0.07, -0.03, wall, true, wallSlot));
-      parts.push(boxPart(0.78, 0.11, 0.26, 0, 0.26, 0.34, awning));
-      parts.push(boxPart(0.82, 0.09, 0.72, 0, 0.75, -0.03, trim, false, ATLAS_SLOT.FLAT_ROOF));
-      parts.push(boxPart(0.22, 0.12, 0.22, 0.16, 0.84, -0.1, 0x9aa3ad));
-      parts.push(boxPart(0.14, 0.06, 0.12, -0.2, 0.84, 0.12, 0xb8c2cc, false, ATLAS_SLOT.METAL));
+      parts.push(bevelBoxPart(0.78, 0.1, 0.26, 0, 0.26, 0.34, awning));
+      parts.push(bevelBoxPart(0.84, 0.09, 0.74, 0, 0.75, -0.03, trim, false, ATLAS_SLOT.FLAT_ROOF));
+      parts.push(bevelBoxPart(0.22, 0.12, 0.22, 0.16, 0.84, -0.1, 0x9aa3ad));
+      parts.push(bevelBoxPart(0.14, 0.06, 0.12, -0.2, 0.84, 0.12, 0xb8c2cc, false, ATLAS_SLOT.METAL));
     } else {
-      parts.push(boxPart(0.88, 0.07, 0.84, 0, 0, 0, 0x8f8b82, false, ATLAS_SLOT.STONE));
       parts.push(boxPart(0.46, 0.86, 0.68, -0.18, 0.07, -0.03, wall, true, wallSlot));
       parts.push(boxPart(0.36, 0.62, 0.64, 0.24, 0.07, -0.02, 0xf2dfc2, true, ATLAS_SLOT.PLASTER));
-      parts.push(boxPart(0.44, 0.1, 0.24, -0.18, 0.26, 0.34, awning));
-      parts.push(boxPart(0.34, 0.1, 0.24, 0.24, 0.24, 0.33, 0xdeb04e));
-      parts.push(boxPart(0.5, 0.1, 0.72, -0.18, 0.93, -0.03, trim, false, ATLAS_SLOT.FLAT_ROOF));
-      parts.push(boxPart(0.18, 0.1, 0.16, -0.18, 1.03, -0.04, 0xb0b8c0));
-      parts.push(boxPart(0.24, 0.05, 0.28, 0.24, 0.69, -0.02, 0x8ea9bd, false, ATLAS_SLOT.GLASS));
+      parts.push(bevelBoxPart(0.44, 0.1, 0.24, -0.18, 0.26, 0.34, awning));
+      parts.push(bevelBoxPart(0.34, 0.1, 0.24, 0.24, 0.24, 0.33, 0xdeb04e));
+      parts.push(bevelBoxPart(0.52, 0.1, 0.74, -0.18, 0.93, -0.03, trim, false, ATLAS_SLOT.FLAT_ROOF));
+      parts.push(bevelBoxPart(0.18, 0.1, 0.16, -0.18, 1.03, -0.04, 0xb0b8c0));
+      parts.push(bevelBoxPart(0.24, 0.05, 0.28, 0.24, 0.69, -0.02, 0x8ea9bd, false, ATLAS_SLOT.GLASS));
     }
   } else if (zoneCode === ZONE_COM_HIGH) {
-    const glass = level === 1 ? 0x9cb4c9 : level === 2 ? 0x7d96ad : 0x8fb3cc;
-    const frame = 0x52606e;
+    const glass =
+      variant === 0
+        ? level === 1
+          ? 0x9cb4c9
+          : level === 2
+            ? 0x7d96ad
+            : 0x8fb3cc
+        : level === 1
+          ? 0x8db2b8
+          : level === 2
+            ? 0x6f9ab0
+            : 0x7ba4c4;
+    const frame = variant === 0 ? 0x52606e : 0x3f4c59;
 
-    parts.push(boxPart(0.88, 0.1, 0.88, 0, 0, 0, 0x798087, false, ATLAS_SLOT.STONE));
+    parts.push(bevelBoxPart(0.9, foundationH + 0.03, 0.9, 0, foundationY, 0, 0x798087, false, ATLAS_SLOT.STONE));
     if (level === 1) {
       parts.push(boxPart(0.78, 0.45, 0.78, 0, 0.1, 0, frame, true, ATLAS_SLOT.CONCRETE));
+      parts.push(bevelBoxPart(0.82, 0.04, 0.82, 0, 0.54, 0, 0x8b95a0, false, ATLAS_SLOT.CONCRETE));
       parts.push(boxPart(0.64, 0.85, 0.64, 0, 0.55, 0, glass, true, ATLAS_SLOT.GLASS));
-      parts.push(boxPart(0.42, 0.18, 0.42, 0, 1.4, 0, frame, false, ATLAS_SLOT.FLAT_ROOF));
-      parts.push(boxPart(0.16, 0.09, 0.16, 0.12, 1.58, -0.1, 0xb8c2cc));
+      parts.push(bevelBoxPart(0.44, 0.18, 0.44, 0, 1.4, 0, frame, false, ATLAS_SLOT.FLAT_ROOF));
+      parts.push(bevelBoxPart(0.16, 0.09, 0.16, 0.12, 1.58, -0.1, 0xb8c2cc));
     } else if (level === 2) {
       parts.push(boxPart(0.8, 0.48, 0.8, 0, 0.1, 0, frame, true, ATLAS_SLOT.CONCRETE));
+      parts.push(bevelBoxPart(0.84, 0.04, 0.84, 0, 0.57, 0, 0x8b95a0, false, ATLAS_SLOT.CONCRETE));
       parts.push(boxPart(0.66, 0.95, 0.66, 0, 0.58, 0, glass, true, ATLAS_SLOT.GLASS));
+      if (variant === 1) {
+        parts.push(bevelBoxPart(0.08, 1.55, 0.72, -0.32, 0.57, 0, 0x9aa4ad, false, ATLAS_SLOT.CONCRETE));
+        parts.push(bevelBoxPart(0.08, 1.55, 0.72, 0.32, 0.57, 0, 0x9aa4ad, false, ATLAS_SLOT.CONCRETE));
+      }
+      parts.push(bevelBoxPart(0.7, 0.04, 0.7, 0, 1.51, 0, 0x8b95a0, false, ATLAS_SLOT.CONCRETE));
       parts.push(boxPart(0.48, 0.62, 0.48, 0, 1.53, 0, glass, true, ATLAS_SLOT.GLASS));
-      parts.push(boxPart(0.16, 0.09, 0.14, -0.14, 2.15, 0.1, 0xb8c2cc, false, ATLAS_SLOT.FLAT_ROOF));
-      parts.push(boxPart(0.16, 0.04, 0.16, 0.14, 2.15, -0.12, 0x385e82, false, ATLAS_SLOT.GLASS));
-      parts.push(cylPart(0.02, 0.04, 0.38, 6, 0, 2.15, 0, 0xcfd6dc));
+      parts.push(bevelBoxPart(0.5, 0.05, 0.5, 0, 2.13, 0, 0x62707d, false, ATLAS_SLOT.FLAT_ROOF));
+      parts.push(bevelBoxPart(0.16, 0.09, 0.14, -0.14, 2.17, 0.1, 0xb8c2cc, false, ATLAS_SLOT.FLAT_ROOF));
+      parts.push(bevelBoxPart(0.16, 0.04, 0.16, 0.14, 2.17, -0.12, 0x385e82, false, ATLAS_SLOT.GLASS));
+      parts.push(cylPart(0.02, 0.04, 0.38, 12, 0, 2.17, 0, 0xcfd6dc));
     } else {
       parts.push(boxPart(0.82, 0.52, 0.82, 0, 0.1, 0, frame, true, ATLAS_SLOT.CONCRETE));
+      parts.push(bevelBoxPart(0.86, 0.045, 0.86, 0, 0.61, 0, 0x8b95a0, false, ATLAS_SLOT.CONCRETE));
       parts.push(boxPart(0.68, 1.1, 0.68, 0, 0.62, 0, glass, true, ATLAS_SLOT.GLASS));
+      parts.push(bevelBoxPart(0.72, 0.045, 0.72, 0, 1.7, 0, 0x8b95a0, false, ATLAS_SLOT.CONCRETE));
       parts.push(boxPart(0.52, 0.86, 0.52, 0, 1.72, 0, glass, true, ATLAS_SLOT.GLASS));
-      parts.push(boxPart(0.36, 0.52, 0.36, 0, 2.58, 0, 0xb8cad8, true, ATLAS_SLOT.GLASS));
-      parts.push(boxPart(0.24, 0.06, 0.24, 0, 3.1, 0, 0x68737d, false, ATLAS_SLOT.FLAT_ROOF));
-      parts.push(cylPart(0.015, 0.045, 0.55, 6, 0, 3.16, 0, 0xd8dfe6));
+      if (variant === 1) {
+        parts.push(boxPart(0.28, 0.92, 0.44, -0.12, 2.58, 0, 0xb8cad8, true, ATLAS_SLOT.GLASS));
+        parts.push(boxPart(0.24, 0.52, 0.38, 0.14, 2.58, 0, 0x9cb4c9, true, ATLAS_SLOT.GLASS));
+        parts.push(cylPart(0.015, 0.04, 0.65, 12, -0.12, 3.5, 0, 0xd8dfe6));
+      } else {
+        parts.push(boxPart(0.36, 0.52, 0.36, 0, 2.58, 0, 0xb8cad8, true, ATLAS_SLOT.GLASS));
+        parts.push(bevelBoxPart(0.38, 0.06, 0.38, 0, 3.1, 0, 0x68737d, false, ATLAS_SLOT.FLAT_ROOF));
+        parts.push(cylPart(0.015, 0.045, 0.55, 12, 0, 3.16, 0, 0xd8dfe6));
+      }
+    }
+  } else if (zoneCode === ZONE_IND_HIGH) {
+    const wall = variant === 0 ? 0x8b959e : 0x96a0a8;
+    const accent = variant === 0 ? 0x3d739e : 0x3b8a7d;
+    const roof = 0x4f5a64;
+    const metal = 0xd2dae0;
+    const stack = 0x68727d;
+
+    parts.push(bevelBoxPart(0.92, foundationH, 0.9, 0, foundationY, 0, 0x6b7075, false, ATLAS_SLOT.CONCRETE));
+    if (level === 1) {
+      parts.push(boxPart(0.76, 0.52, 0.56, -0.04, 0.07, 0.06, wall, true, ATLAS_SLOT.CONCRETE));
+      parts.push(bevelBoxPart(0.78, 0.06, 0.58, -0.04, 0.59, 0.06, roof, false, ATLAS_SLOT.FLAT_ROOF));
+      parts.push(bevelBoxPart(0.46, 0.09, 0.14, -0.04, 0.42, 0.36, accent, false, ATLAS_SLOT.METAL));
+      parts.push(...domedTankPart(0.11, 0.42, 0.28, 0.07, -0.22, metal, ATLAS_SLOT.METAL));
+      parts.push(cylPart(0.045, 0.065, 0.78, 12, -0.26, 0.07, -0.24, stack, ATLAS_SLOT.METAL));
+    } else if (level === 2) {
+      parts.push(boxPart(0.68, 0.72, 0.62, -0.08, 0.07, 0.06, wall, true, ATLAS_SLOT.CONCRETE));
+      parts.push(bevelBoxPart(0.7, 0.07, 0.64, -0.08, 0.79, 0.06, roof, false, ATLAS_SLOT.FLAT_ROOF));
+      parts.push(bevelBoxPart(0.32, 0.36, 0.3, 0.22, 0.07, 0.2, 0x8fb3cc, true, ATLAS_SLOT.GLASS));
+      parts.push(...domedTankPart(0.12, 0.56, 0.26, 0.07, -0.18, metal, ATLAS_SLOT.METAL));
+      parts.push(cylPart(0.05, 0.075, 0.96, 12, -0.26, 0.07, -0.26, stack, ATLAS_SLOT.METAL));
+      parts.push(cylPart(0.045, 0.065, 0.86, 12, -0.06, 0.07, -0.28, stack, ATLAS_SLOT.METAL));
+    } else {
+      parts.push(boxPart(0.72, 0.92, 0.64, -0.08, 0.07, 0.04, 0xa2acb5, true, ATLAS_SLOT.CONCRETE));
+      parts.push(bevelBoxPart(0.74, 0.08, 0.66, -0.08, 0.99, 0.04, roof, false, ATLAS_SLOT.FLAT_ROOF));
+      parts.push(bevelBoxPart(0.34, 0.48, 0.34, 0.22, 0.07, 0.2, 0x7ea7c9, true, ATLAS_SLOT.GLASS));
+      parts.push(...domedTankPart(0.13, 0.66, 0.26, 0.07, -0.18, metal, ATLAS_SLOT.METAL));
+      parts.push(...domedTankPart(0.1, 0.52, -0.16, 1.07, 0.02, metal, ATLAS_SLOT.METAL));
+      parts.push(cylPart(0.055, 0.085, 1.26, 14, -0.28, 0.07, -0.28, stack, ATLAS_SLOT.METAL));
+      parts.push(cylPart(0.05, 0.075, 1.12, 14, -0.06, 0.07, -0.3, stack, ATLAS_SLOT.METAL));
     }
   } else {
-    const wall = 0x9c8b7a;
+    const wall = variant === 0 ? 0x9c8b7a : 0x8e8378;
     const roof = 0x5d646b;
     const tank = 0xc5c9cc;
     const stack = 0x735249;
     const wallSlot = level === 1 ? ATLAS_SLOT.METAL : ATLAS_SLOT.BRICK;
 
-    parts.push(boxPart(0.88, 0.06, 0.86, 0, 0, 0, 0x6e6a65, false, ATLAS_SLOT.CONCRETE));
+    parts.push(bevelBoxPart(0.9, foundationH, 0.88, 0, foundationY, 0, 0x6e6a65, false, ATLAS_SLOT.CONCRETE));
     if (level === 1) {
-      parts.push(boxPart(0.7, 0.42, 0.54, -0.05, 0.06, 0.08, wall, true, wallSlot));
-      parts.push(pitchedRoofPart(0.74, 0.18, 0.58, -0.05, 0.48, 0.08, roof, ATLAS_SLOT.SLATE_ROOF));
-      parts.push(cylPart(0.055, 0.085, 0.72, 8, 0.24, 0.06, -0.24, stack, ATLAS_SLOT.BRICK));
+      parts.push(boxPart(0.7, 0.42, 0.54, -0.05, 0.07, 0.08, wall, true, wallSlot));
+      parts.push(gableRoofPart(0.74, 0.18, 0.58, -0.05, 0.49, 0.08, roof, ATLAS_SLOT.SLATE_ROOF));
+      parts.push(cylPart(0.055, 0.085, 0.72, 14, 0.24, 0.07, -0.24, stack, ATLAS_SLOT.BRICK));
     } else if (level === 2) {
-      parts.push(boxPart(0.62, 0.52, 0.58, -0.1, 0.06, 0.08, wall, true, wallSlot));
-      parts.push(pitchedRoofPart(0.66, 0.22, 0.62, -0.1, 0.58, 0.08, roof, ATLAS_SLOT.SLATE_ROOF));
-      parts.push(cylPart(0.14, 0.14, 0.46, 10, 0.28, 0.06, 0.14, tank, ATLAS_SLOT.METAL));
-      parts.push(cylPart(0.055, 0.09, 0.92, 8, 0.24, 0.06, -0.22, stack, ATLAS_SLOT.BRICK));
-      parts.push(cylPart(0.045, 0.075, 0.78, 8, 0.05, 0.06, -0.28, stack, ATLAS_SLOT.BRICK));
+      parts.push(boxPart(0.62, 0.52, 0.58, -0.1, 0.07, 0.08, wall, true, wallSlot));
+      parts.push(gableRoofPart(0.66, 0.22, 0.62, -0.1, 0.59, 0.08, roof, ATLAS_SLOT.SLATE_ROOF));
+      parts.push(...domedTankPart(0.14, 0.48, 0.28, 0.07, 0.14, tank, ATLAS_SLOT.METAL));
+      parts.push(cylPart(0.055, 0.09, 0.92, 14, 0.24, 0.07, -0.22, stack, ATLAS_SLOT.BRICK));
+      parts.push(cylPart(0.045, 0.075, 0.78, 12, 0.05, 0.07, -0.28, stack, ATLAS_SLOT.BRICK));
     } else {
-      parts.push(boxPart(0.66, 0.62, 0.62, -0.1, 0.06, 0.06, wall, true, wallSlot));
-      parts.push(pitchedRoofPart(0.7, 0.26, 0.66, -0.1, 0.68, 0.06, roof, ATLAS_SLOT.SLATE_ROOF));
-      parts.push(cylPart(0.14, 0.14, 0.58, 10, 0.28, 0.06, 0.2, tank, ATLAS_SLOT.METAL));
-      parts.push(cylPart(0.14, 0.14, 0.58, 10, 0.28, 0.06, -0.08, tank, ATLAS_SLOT.METAL));
-      parts.push(cylPart(0.065, 0.1, 1.24, 8, -0.26, 0.06, -0.26, stack, ATLAS_SLOT.BRICK));
-      parts.push(cylPart(0.05, 0.085, 1.05, 8, -0.04, 0.06, -0.28, stack, ATLAS_SLOT.BRICK));
+      parts.push(boxPart(0.66, 0.62, 0.62, -0.1, 0.07, 0.06, wall, true, wallSlot));
+      parts.push(gableRoofPart(0.7, 0.26, 0.66, -0.1, 0.69, 0.06, roof, ATLAS_SLOT.SLATE_ROOF));
+      parts.push(...domedTankPart(0.14, 0.6, 0.28, 0.07, 0.2, tank, ATLAS_SLOT.METAL));
+      parts.push(...domedTankPart(0.14, 0.6, 0.28, 0.07, -0.08, tank, ATLAS_SLOT.METAL));
+      parts.push(cylPart(0.065, 0.1, 1.24, 14, -0.26, 0.07, -0.26, stack, ATLAS_SLOT.BRICK));
+      parts.push(cylPart(0.05, 0.085, 1.05, 14, -0.04, 0.07, -0.28, stack, ATLAS_SLOT.BRICK));
     }
   }
 
@@ -741,10 +1026,10 @@ function buildScaffoldGeometry(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
   const wood = PALETTE.scaffoldWood;
   const r = 0.42;
-  parts.push(boxPart(0.05, 0.9, 0.05, -r, 0, -r, wood, false, ATLAS_SLOT.WOOD));
-  parts.push(boxPart(0.05, 0.9, 0.05, r, 0, -r, wood, false, ATLAS_SLOT.WOOD));
-  parts.push(boxPart(0.05, 0.9, 0.05, -r, 0, r, wood, false, ATLAS_SLOT.WOOD));
-  parts.push(boxPart(0.05, 0.9, 0.05, r, 0, r, wood, false, ATLAS_SLOT.WOOD));
+  parts.push(cylPart(0.024, 0.024, 0.9, 10, -r, 0, -r, wood, ATLAS_SLOT.WOOD));
+  parts.push(cylPart(0.024, 0.024, 0.9, 10, r, 0, -r, wood, ATLAS_SLOT.WOOD));
+  parts.push(cylPart(0.024, 0.024, 0.9, 10, -r, 0, r, wood, ATLAS_SLOT.WOOD));
+  parts.push(cylPart(0.024, 0.024, 0.9, 10, r, 0, r, wood, ATLAS_SLOT.WOOD));
   parts.push(boxPart(r * 2 + 0.05, 0.05, 0.05, 0, 0.42, r, wood, false, ATLAS_SLOT.WOOD));
   parts.push(boxPart(r * 2 + 0.05, 0.05, 0.05, 0, 0.42, -r, wood, false, ATLAS_SLOT.WOOD));
   parts.push(boxPart(0.05, 0.05, r * 2 + 0.05, r, 0.42, 0, wood, false, ATLAS_SLOT.WOOD));
@@ -760,6 +1045,7 @@ const BUILDING_TYPES = [
   ZONE_COM_LOW,
   ZONE_COM_HIGH,
   ZONE_IND,
+  ZONE_IND_HIGH,
 ] as const;
 
 interface BulldozeDustBurst {
@@ -785,6 +1071,7 @@ export class BuildingRenderer {
   public readonly group: THREE.Group;
 
   private batches = new Map<string, THREE.InstancedMesh>();
+  private batchCounts = new Map<string, number>();
   private atlasDiffCanvas: HTMLCanvasElement;
   private atlasEmCanvas: HTMLCanvasElement;
   private atlasDiffTex: THREE.CanvasTexture;
@@ -848,9 +1135,9 @@ export class BuildingRenderer {
       emissive: new THREE.Color(0xffd478),
       emissiveMap: this.atlasEmTex,
       emissiveIntensity: 0.05,
-      roughness: 0.82,
-      metalness: 0.05,
-      flatShading: true,
+      roughness: 0.72,
+      metalness: 0.08,
+      flatShading: false,
     });
     this.sharedMat.customProgramCacheKey = () => 'tm-building-win-shimmer-v1';
     this.sharedMat.onBeforeCompile = (shader) => {
@@ -901,16 +1188,19 @@ if (uWinReducedMotion < 0.5 && uWinNight > 0.05) {
     const maxPerBatch = MAX_BUILDINGS;
     for (const zCode of BUILDING_TYPES) {
       for (const lvl of [1, 2, 3] as const) {
-        const key = `${zCode}:${lvl}`;
-        const geo = buildPrototypeGeometry(zCode, lvl);
-        const mesh = new THREE.InstancedMesh(geo, this.sharedMat, maxPerBatch);
-        mesh.castShadow = true;
-        mesh.receiveShadow = true;
-        mesh.frustumCulled = false;
-        mesh.count = 0;
-        this.group.add(mesh);
-        this.batches.set(key, mesh);
-        this.disposables.push(geo);
+        for (const variant of [0, 1] as const) {
+          const key = `${zCode}:${lvl}:${variant}`;
+          const geo = buildPrototypeGeometry(zCode, lvl, variant);
+          const mesh = new THREE.InstancedMesh(geo, this.sharedMat, maxPerBatch);
+          mesh.castShadow = true;
+          mesh.receiveShadow = true;
+          mesh.frustumCulled = false;
+          mesh.count = 0;
+          this.group.add(mesh);
+          this.batches.set(key, mesh);
+          this.batchCounts.set(key, 0);
+          this.disposables.push(geo);
+        }
       }
     }
 
@@ -924,8 +1214,8 @@ if (uWinReducedMotion < 0.5 && uWinNight > 0.05) {
       vertexColors: true,
       emissive: new THREE.Color(0xffe194),
       emissiveIntensity: 0.08,
-      roughness: 0.45,
-      flatShading: true,
+      roughness: 0.38,
+      flatShading: false,
     });
     this.billboardMesh = new THREE.InstancedMesh(bbGeo, this.billboardMat, MAX_BUILDINGS);
     this.billboardMesh.frustumCulled = false;
@@ -936,8 +1226,8 @@ if (uWinReducedMotion < 0.5 && uWinNight > 0.05) {
     const scaffoldGeo = buildScaffoldGeometry();
     const scaffoldMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
-      roughness: 0.9,
-      flatShading: true,
+      roughness: 0.84,
+      flatShading: false,
     });
     this.scaffoldMesh = new THREE.InstancedMesh(scaffoldGeo, scaffoldMat, MAX_BUILDINGS);
     this.scaffoldMesh.frustumCulled = false;
@@ -1084,7 +1374,7 @@ if (uWinReducedMotion < 0.5 && uWinNight > 0.05) {
     buildings: ReadonlyArray<BuildingRecord>,
     facilities: ReadonlyArray<FacilityRecord> = []
   ): void {
-    const batchCounts = new Map<string, number>();
+    const batchCounts = this.batchCounts;
     for (const key of this.batches.keys()) {
       batchCounts.set(key, 0);
     }
@@ -1098,7 +1388,8 @@ if (uWinReducedMotion < 0.5 && uWinNight > 0.05) {
 
     for (let i = 0; i < buildings.length; i++) {
       const b = buildings[i];
-      const key = `${b.zoneCode}:${b.level}`;
+      const variant = b.colorVariant & 1;
+      const key = `${b.zoneCode}:${b.level}:${variant}`;
       const mesh = this.batches.get(key);
       if (!mesh) continue;
 
@@ -1142,7 +1433,7 @@ if (uWinReducedMotion < 0.5 && uWinNight > 0.05) {
 
       // Register active smokestack emitter for built Industrial lots
       if (
-        b.zoneCode === ZONE_IND &&
+        (b.zoneCode === ZONE_IND || b.zoneCode === ZONE_IND_HIGH) &&
         rawT >= 0.9 &&
         !b.abandoned &&
         this.smokeSources.length < MAX_SMOKE_PUFFS / 2

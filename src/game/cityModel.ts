@@ -13,6 +13,7 @@ import {
 import {
   FACILITY_DEFS,
   FacilityRecord,
+  FacilityUiCategory,
   ServiceKind,
 } from './facilities';
 import {
@@ -28,6 +29,7 @@ import {
   ZONE_COM_HIGH,
   ZONE_COM_LOW,
   ZONE_IND,
+  ZONE_IND_HIGH,
   ZONE_RES_HIGH,
   ZONE_RES_LOW,
 } from './zones';
@@ -65,10 +67,14 @@ export interface CityMetricsSummary {
   expenseRoads: number;
   expenseUtilities: number;
   expenseServices: number;
+  expenseLoanInterest: number;
   serviceActiveFactor: number; // 0..1 (reduced in Classic crisis)
   abandonedCount: number;
   unpoweredCount: number;
   unwateredCount: number;
+  avgLandValue: number;
+  pollutedCount: number;
+  noisyCount: number;
 }
 
 export interface CityFieldState {
@@ -339,13 +345,25 @@ export function findConnectedRoadComponents(
 
 export function getBuildingPowerDemand(b: Pick<BuildingRecord, 'zoneCode' | 'level' | 'footprint'>): number {
   const densityMult =
-    b.zoneCode === ZONE_RES_HIGH || b.zoneCode === ZONE_COM_HIGH ? 2.1 : b.zoneCode === ZONE_IND ? 2.4 : 1.0;
+    b.zoneCode === ZONE_IND_HIGH
+      ? 3.1
+      : b.zoneCode === ZONE_RES_HIGH || b.zoneCode === ZONE_COM_HIGH
+        ? 2.1
+        : b.zoneCode === ZONE_IND
+          ? 2.4
+          : 1.0;
   return Math.round(b.level * b.footprint * 4 * densityMult);
 }
 
 export function getBuildingWaterDemand(b: Pick<BuildingRecord, 'zoneCode' | 'level' | 'footprint'>): number {
   const densityMult =
-    b.zoneCode === ZONE_RES_HIGH || b.zoneCode === ZONE_COM_HIGH ? 1.8 : b.zoneCode === ZONE_IND ? 1.6 : 1.0;
+    b.zoneCode === ZONE_IND_HIGH
+      ? 2.2
+      : b.zoneCode === ZONE_RES_HIGH || b.zoneCode === ZONE_COM_HIGH
+        ? 1.8
+        : b.zoneCode === ZONE_IND
+          ? 1.6
+          : 1.0;
   return Math.round(b.level * b.footprint * 3.5 * densityMult);
 }
 
@@ -365,6 +383,8 @@ export function getBuildingMaxCapacity(b: Pick<BuildingRecord, 'zoneCode' | 'lev
       return { residents: 0, jobs: (28 + b.level * 44) * lot };
     case ZONE_IND:
       return { residents: 0, jobs: (22 + b.level * 30) * lot };
+    case ZONE_IND_HIGH:
+      return { residents: 0, jobs: (38 + b.level * 52) * lot };
     default:
       return { residents: 0, jobs: 0 };
   }
@@ -654,13 +674,14 @@ export function stepCityFieldsSlice(
   for (let i = 0; i < buildings.length; i++) {
     const b = buildings[i];
     if (b.abandoned) continue;
-    if (b.zoneCode === ZONE_IND) {
+    if (b.zoneCode === ZONE_IND || b.zoneCode === ZONE_IND_HIGH) {
+      const highBonus = b.zoneCode === ZONE_IND_HIGH ? 1.32 : 1.0;
       emitters.push({
         gx: b.gx + (b.footprint === 2 ? 0.5 : 0),
         gz: b.gz + (b.footprint === 2 ? 0.5 : 0),
-        pollution: 0.34 + b.level * 0.16,
-        noise: 0.25 + b.level * 0.1,
-        radius: 6 + b.level * 1.5,
+        pollution: (0.34 + b.level * 0.16) * highBonus,
+        noise: (0.25 + b.level * 0.1) * (b.zoneCode === ZONE_IND_HIGH ? 1.2 : 1),
+        radius: (6 + b.level * 1.5) * (b.zoneCode === ZONE_IND_HIGH ? 1.18 : 1),
       });
     } else if (b.zoneCode === ZONE_COM_HIGH) {
       emitters.push({
@@ -864,7 +885,8 @@ export function evaluateCityEconomyAndDemand(
   },
   state: CityFieldState,
   allowLevelChanges: boolean,
-  commutePenalty = 0
+  commutePenalty = 0,
+  loanPrincipal = 0
 ): {
   metrics: CityMetricsSummary;
   demand: { residential: number; commercial: number; industrial: number };
@@ -886,6 +908,9 @@ export function evaluateCityEconomyAndDemand(
   let totalJobs = 0;
   let hapSum = 0;
   let hapWeight = 0;
+  let lvSum = 0;
+  let pollutedCount = 0;
+  let noisyCount = 0;
 
   let incomeRes = 0;
   let incomeCom = 0;
@@ -901,6 +926,9 @@ export function evaluateCityEconomyAndDemand(
     const lv = state.landValue[idx];
     const fieldHap = state.happiness[idx];
     b.landValue = Math.round(lv * 100);
+    lvSum += b.landValue;
+    if (state.pollution[idx] > 0.32) pollutedCount++;
+    if (state.noise[idx] > 0.42) noisyCount++;
 
     // Per-building happiness (0..100)
     const utilityScore = (b.hasPower ? 14 : -22) + (b.hasWater ? 14 : -22);
@@ -944,7 +972,7 @@ export function evaluateCityEconomyAndDemand(
       for (let k = 0; k < cids.length; k++) {
         compJobs.set(cids[k], (compJobs.get(cids[k]) ?? 0) + b.jobs);
       }
-      if (b.zoneCode === ZONE_IND) {
+      if (b.zoneCode === ZONE_IND || b.zoneCode === ZONE_IND_HIGH) {
         incomeInd += b.jobs * (taxRates.industrial * 0.14) * (0.75 + b.level * 0.15) * ciOutputMult;
       } else {
         incomeCom += b.jobs * (taxRates.commercial * 0.15) * (0.75 + b.level * 0.15) * ciOutputMult;
@@ -1026,9 +1054,10 @@ export function evaluateCityEconomyAndDemand(
   }
   expenseUtilities = Math.round(expenseUtilities);
   expenseServices = Math.round(expenseServices);
+  const expenseLoanInterest = Math.round(Math.max(0, loanPrincipal) * 0.01);
 
   const monthlyIncome = Math.round(incomeRes + incomeCom + incomeInd);
-  const monthlyExpenses = expenseRoads + expenseUtilities + expenseServices;
+  const monthlyExpenses = expenseRoads + expenseUtilities + expenseServices + expenseLoanInterest;
 
   // R/C/I Demand (-1 .. +1)
   const workersNeeded = Math.round(totalResidents * 0.62);
@@ -1088,10 +1117,14 @@ export function evaluateCityEconomyAndDemand(
       expenseRoads,
       expenseUtilities,
       expenseServices,
+      expenseLoanInterest,
       serviceActiveFactor,
       abandonedCount: buildings.filter((b) => b.abandoned).length,
       unpoweredCount: utilityTotals.unpoweredCount,
       unwateredCount: utilityTotals.unwateredCount,
+      avgLandValue: buildings.length > 0 ? Math.round(lvSum / buildings.length) : 35,
+      pollutedCount,
+      noisyCount,
     },
     demand: {
       residential: Number(demandRes.toFixed(2)),
@@ -1099,6 +1132,53 @@ export function evaluateCityEconomyAndDemand(
       industrial: Number(demandInd.toFixed(2)),
     },
     buildingsChanged,
+  };
+}
+
+export function computeCategoryCoverageStats(
+  buildings: ReadonlyArray<BuildingRecord>,
+  fields: CityFieldState,
+  metrics: CityMetricsSummary
+): Record<FacilityUiCategory, string> {
+  const fieldPct = (field: Float32Array): string => {
+    if (buildings.length === 0) {
+      for (let i = 0; i < field.length; i++) {
+        if (field[i] > 0.25) return '100%';
+      }
+      return '0%';
+    }
+    let covered = 0;
+    for (let i = 0; i < buildings.length; i++) {
+      const b = buildings[i];
+      if (field[cellIndex(b.gx, b.gz)] >= 0.22) covered++;
+    }
+    return `${Math.round((covered / buildings.length) * 100)}%`;
+  };
+
+  const elecPct =
+    metrics.powerDemand <= 0
+      ? metrics.powerCapacity > 0
+        ? '100%'
+        : '0%'
+      : `${Math.min(100, Math.round((metrics.powerCapacity / metrics.powerDemand) * 100))}%`;
+
+  const waterPct =
+    metrics.waterDemand <= 0
+      ? metrics.waterCapacity > 0
+        ? '100%'
+        : '0%'
+      : `${Math.min(100, Math.round((metrics.waterCapacity / metrics.waterDemand) * 100))}%`;
+
+  return {
+    electricity: elecPct,
+    water: waterPct,
+    garbage: fieldPct(fields.garbage),
+    healthcare: fieldPct(fields.clinic),
+    fire: fieldPct(fields.fire),
+    police: fieldPct(fields.police),
+    education: fieldPct(fields.school),
+    parks: fieldPct(fields.park),
+    landmarks: fieldPct(fields.landmark),
   };
 }
 

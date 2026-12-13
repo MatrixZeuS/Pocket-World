@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
   CELL_SIZE,
   CHUNKS_PER_AXIS,
@@ -16,6 +17,20 @@ import type { AssetManager } from './assetManager';
 
 const _dummy = new THREE.Object3D();
 const _color = new THREE.Color();
+const _cGrassA = new THREE.Color(PALETTE.grassLight);
+const _cGrassB = new THREE.Color(PALETTE.grassMid);
+const _cHill = new THREE.Color(PALETTE.grassHill);
+const _cSand = new THREE.Color(PALETTE.sandShore);
+const _cRock = new THREE.Color(PALETTE.rockSlope);
+const _cAlpineRock = new THREE.Color(PALETTE.rockAlpine);
+const _cSnow = new THREE.Color(PALETTE.rockSnow);
+const _cBed = new THREE.Color(PALETTE.riverBed);
+const _cPineA = new THREE.Color(PALETTE.treePine);
+const _cPineB = new THREE.Color(0x2f5a42);
+const _cBroadA = new THREE.Color(PALETTE.treeBroad);
+const _cBroadB = new THREE.Color(0x70ad6d);
+const _cNearGrassA = new THREE.Color(0x88c76c);
+const _cNearGrassB = new THREE.Color(0x63a355);
 
 export interface TreeInstance {
   gx: number;
@@ -158,6 +173,25 @@ export function fbm2D(x: number, z: number, seedInt: number, octaves = 4): numbe
   return sum / Math.max(1e-6, norm);
 }
 
+export function ridgedFbm2D(x: number, z: number, seedInt: number, octaves = 4): number {
+  let sum = 0;
+  let amp = 0.55;
+  let freq = 1;
+  let norm = 0;
+  let weight = 1;
+  for (let o = 0; o < octaves; o++) {
+    const n = valueNoise2D(x * freq, z * freq, seedInt + o * 131);
+    let signal = 1.0 - Math.abs(n * 2.0 - 1.0);
+    signal = signal * signal * weight;
+    weight = Math.max(0.15, Math.min(1.0, signal * 1.6));
+    sum += signal * amp;
+    norm += amp;
+    amp *= 0.5;
+    freq *= 2.08;
+  }
+  return sum / Math.max(1e-6, norm);
+}
+
 export function generateRandomSeed(): string {
   const words = ['cedar', 'harbor', 'valley', 'maple', 'river', 'summit', 'meadow', 'haven'];
   const w = words[Math.floor(Math.random() * words.length)];
@@ -166,8 +200,9 @@ export function generateRandomSeed(): string {
 }
 
 /**
- * Generates a 64x64 procedural heightmap with gentle hills, a river crossing the map,
- * a small lake, and scattered low-poly pines and broadleaf trees.
+ * Generates a 96x96 procedural heightmap featuring a broad fertile river valley
+ * for expansive city building framed by dramatic snow-capped alpine mountains,
+ * rolling foothills, a winding river, a serene lake, and pine/broadleaf forests.
  */
 export function generateTerrain(seed: string): TerrainState {
   const cleanSeed = seed.trim() || 'metropolis-101';
@@ -176,65 +211,84 @@ export function generateTerrain(seed: string): TerrainState {
 
   const heights = new Float32Array(TOTAL_CELLS);
 
-  // River centerline parameters
-  const riverAxisHorizontal = rand() > 0.5;
+  // Winding river centerline scaled across the 96x96 valley
+  const riverAxisHorizontal = rand() > 0.45;
   const riverBaseOffset = (rand() - 0.5) * 14 + GRID_SIZE * 0.52;
-  const riverWaveAmp = 4.5 + rand() * 3.5;
-  const riverWaveFreq = 0.085 + rand() * 0.04;
+  const riverWaveAmp = 5.5 + rand() * 4.5;
+  const riverWaveFreq = 0.062 + rand() * 0.025;
   const riverPhase = rand() * Math.PI * 2;
-  const riverHalfWidth = 1.65; // ~3 cells wide -> bridgeable within 4 cells!
+  const riverHalfWidth = 1.75; // smooth channel (~5-6 water cells)
+  const riverBankWidth = 3.95;
 
-  // Small lake center away from exact spawn center
-  const lakeGx = Math.floor(GRID_SIZE * (rand() > 0.5 ? 0.24 : 0.76) + (rand() - 0.5) * 5);
-  const lakeGz = Math.floor(GRID_SIZE * (rand() > 0.5 ? 0.25 : 0.75) + (rand() - 0.5) * 5);
-  const lakeRx = 4.2 + rand() * 1.5;
-  const lakeRz = 3.6 + rand() * 1.4;
+  // Scenic valley lake nestled in a flat basin away from center
+  const lakeGx = Math.floor(GRID_SIZE * (rand() > 0.5 ? 0.25 : 0.75) + (rand() - 0.5) * 6);
+  const lakeGz = Math.floor(GRID_SIZE * (rand() > 0.5 ? 0.28 : 0.72) + (rand() - 0.5) * 6);
+  const lakeRx = 5.2 + rand() * 1.8;
+  const lakeRz = 4.4 + rand() * 1.6;
+
+  // Mountain massif bias angles so each seed forms dramatic perimeter ranges & passes
+  const ridgeAngle = rand() * Math.PI * 2;
+  const ridgeDirX = Math.cos(ridgeAngle);
+  const ridgeDirZ = Math.sin(ridgeAngle);
 
   for (let gz = 0; gz < GRID_SIZE; gz++) {
     for (let gx = 0; gx < GRID_SIZE; gx++) {
-      // Base gentle hills from multi-octave fractal noise
-      const nLow = fbm2D(gx * 0.055, gz * 0.055, seedInt, 4); // 0..1
-      const nDetail = fbm2D(gx * 0.14 + 21.3, gz * 0.14 - 11.7, seedInt + 55, 2);
-      // Keep central plateau comfortable for building while outer hills rise gracefully
-      const centerDist = Math.hypot(gx - GRID_SIZE * 0.5, gz - GRID_SIZE * 0.5) / (GRID_SIZE * 0.5);
-      const hillBoost = Math.max(0, centerDist - 0.22) * 1.65;
-      let h = Math.max(
-        WATER_LEVEL + 0.22,
-        0.38 + (nLow - 0.42) * (1.8 + hillBoost) + (nDetail - 0.5) * 0.28
-      );
+      const nLow = fbm2D(gx * 0.038, gz * 0.038, seedInt, 4);
+      const nDetail = fbm2D(gx * 0.12 + 21.3, gz * 0.12 - 11.7, seedInt + 55, 2);
+      const nRidge = ridgedFbm2D(gx * 0.046 + 9.4, gz * 0.046 - 4.8, seedInt + 211, 4);
 
-      // Carve river crossing the map
+      const nx = (gx - GRID_SIZE * 0.5) / (GRID_SIZE * 0.5); // -1..1
+      const nz = (gz - GRID_SIZE * 0.5) / (GRID_SIZE * 0.5); // -1..1
+      const centerDist = Math.hypot(nx, nz);
+
+      // Broad flat-to-gently-undulating valley interior (centerDist < 0.48)
+      // transitioning into alpine mountain ranges on the outer perimeter & scenic ridge
+      const valleyFloor =
+        0.44 + (nLow - 0.45) * 1.05 + (nDetail - 0.5) * 0.16;
+
+      const directionalBias = Math.max(0, (nx * ridgeDirX + nz * ridgeDirZ) * 0.35 + 0.18);
+      const perimeterMask = smoothstep(Math.max(0, Math.min(1, (centerDist - 0.44) / 0.54)));
+      const foothillMask = smoothstep(Math.max(0, Math.min(1, (centerDist - 0.34) / 0.38)));
+
+      const mountainElevation =
+        (foothillMask * 1.35 + perimeterMask * (5.2 + directionalBias * 4.4)) *
+        Math.pow(nRidge, 1.25);
+
+      let h = Math.max(WATER_LEVEL + 0.24, valleyFloor + mountainElevation);
+
+      // Carve river crossing the valley (cuts gently through foothills too)
       const along = riverAxisHorizontal ? gx : gz;
       const across = riverAxisHorizontal ? gz : gx;
       const centerLine =
         riverBaseOffset +
         Math.sin(along * riverWaveFreq + riverPhase) * riverWaveAmp +
-        Math.cos(along * riverWaveFreq * 0.45) * 2.0;
+        Math.cos(along * riverWaveFreq * 0.42) * 2.6;
       const distRiver = Math.abs(across - centerLine);
 
-      if (distRiver < riverHalfWidth + 2.8) {
-        const bankT = Math.max(0, Math.min(1, (distRiver - riverHalfWidth) / 2.8));
+      if (distRiver < riverHalfWidth + riverBankWidth) {
+        const bankT = Math.max(0, Math.min(1, (distRiver - riverHalfWidth) / riverBankWidth));
         const smoothBank = bankT * bankT * (3 - 2 * bankT);
-        const riverDepth = -0.95;
-        h = riverDepth + (h - riverDepth) * smoothBank;
+        const riverDepth = -1.05;
+        const capH = Math.min(h, 2.2 + perimeterMask * 1.4);
+        h = riverDepth + (capH - riverDepth) * smoothBank;
       }
 
-      // Carve small lake
+      // Carve valley lake
       const ldx = (gx - lakeGx) / lakeRx;
       const ldz = (gz - lakeGz) / lakeRz;
       const lDist = Math.hypot(ldx, ldz);
       if (lDist < 1.45) {
         const lakeT = Math.max(0, Math.min(1, (lDist - 0.72) / 0.73));
         const smoothLake = lakeT * lakeT * (3 - 2 * lakeT);
-        const lakeDepth = -1.25;
-        h = Math.min(h, lakeDepth + (Math.max(h, 0.3) - lakeDepth) * smoothLake);
+        const lakeDepth = -1.35;
+        h = Math.min(h, lakeDepth + (Math.max(h, 0.35) - lakeDepth) * smoothLake);
       }
 
       heights[cellIndex(gx, gz)] = Math.max(MIN_HEIGHT, Math.min(MAX_HEIGHT, h));
     }
   }
 
-  // Scatter instanced pines (higher elevations) and broadleaf trees (lower gentle hills)
+  // Scatter instanced pines (foothills & highlands) and broadleaf trees (valley groves)
   const trees: TreeInstance[] = [];
   const treeGrid = new Uint8Array(TOTAL_CELLS);
 
@@ -243,20 +297,22 @@ export function generateTerrain(seed: string): TerrainState {
       if (trees.length >= MAX_TREES) break;
       const idx = cellIndex(gx, gz);
       const h = heights[idx];
-      if (h <= WATER_LEVEL + 0.16) continue;
-      if (getCellSlope(heights, gx, gz) > SLOPE_LIMIT * 0.95) continue;
+      // Alpine tree line: no trees submerged or on barren snow peaks
+      if (h <= WATER_LEVEL + 0.18 || h > 5.3) continue;
+      if (getCellSlope(heights, gx, gz) > SLOPE_LIMIT * 0.96) continue;
 
-      const groveNoise = fbm2D(gx * 0.16 + 7.1, gz * 0.16 + 13.4, seedInt + 409, 2);
-      if (groveNoise > 0.56 && rand() > 0.36) {
+      const groveNoise = fbm2D(gx * 0.14 + 7.1, gz * 0.14 + 13.4, seedInt + 409, 2);
+      const foothillDensity = h > 1.6 ? 0.48 : 0.56;
+      if (groveNoise > foothillDensity && rand() > 0.34) {
         treeGrid[idx] = 1;
-        const species = h > 1.05 || groveNoise > 0.68 ? 'pine' : 'broad';
+        const species = h > 1.25 || groveNoise > 0.68 ? 'pine' : 'broad';
         trees.push({
           gx,
           gz,
           species,
           offsetX: (rand() - 0.5) * 0.45,
           offsetZ: (rand() - 0.5) * 0.45,
-          scale: 0.78 + rand() * 0.46,
+          scale: 0.78 + rand() * 0.48,
           yaw: rand() * Math.PI * 2,
           tint: rand(),
         });
@@ -392,22 +448,132 @@ function getCornerHeight(heights: Float32Array, vx: number, vz: number): number 
   return count > 0 ? sum / count : WATER_LEVEL;
 }
 
+function getCornerSlope(heights: Float32Array, vx: number, vz: number): number {
+  const hl = getCornerHeight(heights, vx - 1, vz);
+  const hr = getCornerHeight(heights, vx + 1, vz);
+  const hd = getCornerHeight(heights, vx, vz - 1);
+  const hu = getCornerHeight(heights, vx, vz + 1);
+  return Math.max(Math.abs(hr - hl), Math.abs(hu - hd)) * 0.5;
+}
+
+function getCornerNormal(heights: Float32Array, vx: number, vz: number): [number, number, number] {
+  const hl = getCornerHeight(heights, vx - 1, vz);
+  const hr = getCornerHeight(heights, vx + 1, vz);
+  const hd = getCornerHeight(heights, vx, vz - 1);
+  const hu = getCornerHeight(heights, vx, vz + 1);
+  const dx = (hr - hl) / (CELL_SIZE * 2);
+  const dz = (hu - hd) / (CELL_SIZE * 2);
+  const len = Math.hypot(-dx, 1, -dz) || 1;
+  return [-dx / len, 1 / len, -dz / len];
+}
+
 const MAX_NEAR_GRASS = 420;
 const MAX_NEAR_FLOWERS = 160;
 const NEAR_FLORA_RADIUS = 13;
 
+function shadeGeometryWhiteAO(
+  geo: THREE.BufferGeometry,
+  minY: number,
+  maxY: number,
+  darkFactor = 0.68
+): THREE.BufferGeometry {
+  const g = geo.index ? geo.toNonIndexed() : geo.clone();
+  const pos = g.attributes.position;
+  const cols = new Float32Array(pos.count * 3);
+  const span = Math.max(0.01, maxY - minY);
+  for (let i = 0; i < pos.count; i++) {
+    const t = Math.max(0, Math.min(1, (pos.getY(i) - minY) / span));
+    const v = darkFactor + (1 - darkFactor) * Math.pow(t, 0.75);
+    cols[i * 3] = v;
+    cols[i * 3 + 1] = v;
+    cols[i * 3 + 2] = v;
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+  geo.dispose();
+  return g;
+}
+
+function buildTreeTrunkGeometry(): THREE.BufferGeometry {
+  // Smooth 12-seg Lathe trunk with natural root flare & subtle organic limbs
+  const pts = [
+    new THREE.Vector2(0.115, 0.0),
+    new THREE.Vector2(0.088, 0.06),
+    new THREE.Vector2(0.068, 0.22),
+    new THREE.Vector2(0.056, 0.42),
+    new THREE.Vector2(0.036, 0.56),
+    new THREE.Vector2(0.008, 0.62),
+  ];
+  const trunk = new THREE.LatheGeometry(pts, 12);
+  const limbA = new THREE.CylinderGeometry(0.016, 0.028, 0.22, 8);
+  limbA.rotateZ(0.55);
+  limbA.translate(-0.065, 0.44, 0.02);
+  const limbB = new THREE.CylinderGeometry(0.014, 0.024, 0.19, 8);
+  limbB.rotateZ(-0.52);
+  limbB.rotateY(1.1);
+  limbB.translate(0.05, 0.48, -0.04);
+
+  const parts = [
+    shadeGeometryWhiteAO(trunk, 0, 0.62, 0.72),
+    shadeGeometryWhiteAO(limbA, 0.34, 0.56, 0.78),
+    shadeGeometryWhiteAO(limbB, 0.38, 0.58, 0.78),
+  ];
+  const merged = mergeGeometries(parts, false);
+  parts.forEach((p) => p.dispose());
+  merged.computeBoundingSphere();
+  return merged;
+}
+
+function buildPineFoliageGeometry(): THREE.BufferGeometry {
+  // 4-tier sculpted evergreen boughs (14-seg smooth rings with vertical self-shading)
+  const tiers: Array<{ rBot: number; rTop: number; h: number; y: number; dark: number }> = [
+    { rBot: 0.34, rTop: 0.12, h: 0.32, y: 0.24, dark: 0.68 },
+    { rBot: 0.29, rTop: 0.09, h: 0.3, y: 0.44, dark: 0.74 },
+    { rBot: 0.23, rTop: 0.06, h: 0.27, y: 0.63, dark: 0.8 },
+    { rBot: 0.16, rTop: 0.0, h: 0.26, y: 0.81, dark: 0.86 },
+  ];
+  const parts = tiers.map((t) => {
+    const c = new THREE.CylinderGeometry(t.rTop, t.rBot, t.h, 14, 2);
+    c.translate(0, t.y + t.h * 0.5, 0);
+    return shadeGeometryWhiteAO(c, t.y, t.y + t.h, t.dark);
+  });
+  const merged = mergeGeometries(parts, false);
+  parts.forEach((p) => p.dispose());
+  merged.computeBoundingSphere();
+  return merged;
+}
+
+function buildBroadleafFoliageGeometry(): THREE.BufferGeometry {
+  // Multi-lobe organic crown built from smooth 12x9 sphere clusters
+  const lobes: Array<[number, number, number, number, number]> = [
+    [0.0, 0.58, 0.0, 0.25, 0.76],
+    [-0.14, 0.51, 0.1, 0.19, 0.7],
+    [0.15, 0.53, -0.09, 0.18, 0.72],
+    [0.09, 0.61, 0.12, 0.16, 0.8],
+    [-0.08, 0.68, -0.06, 0.17, 0.84],
+  ];
+  const parts = lobes.map(([x, y, z, r, dark]) => {
+    const s = new THREE.SphereGeometry(r, 12, 9);
+    s.scale(1.06, 0.92, 1.04);
+    s.translate(x, y, z);
+    return shadeGeometryWhiteAO(s, y - r, y + r, dark);
+  });
+  const merged = mergeGeometries(parts, false);
+  parts.forEach((p) => p.dispose());
+  merged.computeBoundingSphere();
+  return merged;
+}
+
 function buildGrassTuftGeometry(): THREE.BufferGeometry {
   const geo = new THREE.BufferGeometry();
-  // 3 crossed tapered blades anchored at y = 0
+  // 4 gently curved grass blades anchored at y = 0
   const verts = new Float32Array([
-    // Blade A
-    -0.045, 0.0, 0.0,   0.045, 0.0, 0.0,   0.01, 0.16, 0.02,
-    // Blade B (rotated ~60 deg)
-    -0.025, 0.0, -0.04, 0.025, 0.0, 0.04,  -0.02, 0.14, 0.01,
-    // Blade C (rotated ~-60 deg)
-    0.025, 0.0, -0.04, -0.025, 0.0, 0.04,  0.02, 0.13, -0.02,
+    -0.04, 0.0, 0.0, 0.04, 0.0, 0.0, 0.015, 0.16, 0.025,
+    -0.022, 0.0, -0.036, 0.022, 0.0, 0.036, -0.025, 0.145, 0.014,
+    0.022, 0.0, -0.036, -0.022, 0.0, 0.036, 0.022, 0.135, -0.024,
+    -0.03, 0.0, 0.02, 0.03, 0.0, -0.02, -0.012, 0.115, -0.02,
   ]);
   const uvs = new Float32Array([
+    0, 0, 1, 0, 0.5, 1,
     0, 0, 1, 0, 0.5, 1,
     0, 0, 1, 0, 0.5, 1,
     0, 0, 1, 0, 0.5, 1,
@@ -419,26 +585,18 @@ function buildGrassTuftGeometry(): THREE.BufferGeometry {
 }
 
 function buildFlowerClusterGeometry(): THREE.BufferGeometry {
-  const geo = new THREE.BufferGeometry();
-  // 2 small angled petals + elevated blossom diamond
-  const verts = new Float32Array([
-    // Stem / leaves
-    -0.03, 0.0, 0.0,   0.03, 0.0, 0.0,   0.0, 0.15, 0.01,
-    0.0, 0.0, -0.03,   0.0, 0.0, 0.03,   0.01, 0.14, 0.0,
-    // Blossom top
-    -0.04, 0.14, 0.0,  0.04, 0.14, 0.0,  0.0, 0.17, 0.04,
-    -0.04, 0.14, 0.0,  0.0, 0.17, -0.04, 0.04, 0.14, 0.0,
-  ]);
-  const uvs = new Float32Array([
-    0, 0, 1, 0, 0.5, 0.7,
-    0, 0, 1, 0, 0.5, 0.7,
-    0, 1, 1, 1, 0.5, 1,
-    0, 1, 0.5, 1, 1, 1,
-  ]);
-  geo.setAttribute('position', new THREE.BufferAttribute(verts, 3));
-  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
-  geo.computeVertexNormals();
-  return geo;
+  const stem = new THREE.CylinderGeometry(0.008, 0.011, 0.14, 6);
+  stem.translate(0, 0.07, 0);
+  const head = new THREE.SphereGeometry(0.042, 8, 6);
+  head.scale(1.15, 0.58, 1.15);
+  head.translate(0, 0.15, 0);
+  const parts = [stem.toNonIndexed(), head.toNonIndexed()];
+  stem.dispose();
+  head.dispose();
+  const merged = mergeGeometries(parts, false);
+  parts.forEach((p) => p.dispose());
+  merged.computeVertexNormals();
+  return merged;
 }
 
 // --- Three.js Terrain, Depth Water, Wind Trees & Near-Camera Flora Renderer ---
@@ -537,19 +695,20 @@ export class TerrainRenderer {
 
     this.terrainMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
-      roughness: 0.88,
-      metalness: 0.0,
-      flatShading: true,
+      roughness: 0.86,
+      metalness: 0.02,
+      flatShading: false,
     });
     this.terrainMat.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, this.terrainUniforms);
 
       shader.vertexShader =
-        'varying vec3 vTerrainWorldPos;\n' +
+        'varying vec3 vTerrainWorldPos;\nvarying vec3 vTerrainWorldNormal;\n' +
         shader.vertexShader.replace(
           '#include <begin_vertex>',
           `#include <begin_vertex>
-           vTerrainWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`
+           vTerrainWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+           vTerrainWorldNormal = normalize(mat3(modelMatrix) * objectNormal);`
         );
 
       const fragHeader = /* glsl */ `
@@ -567,6 +726,7 @@ export class TerrainRenderer {
         uniform float uBumpStrength;
         uniform float uGridHalfSpan;
         varying vec3 vTerrainWorldPos;
+        varying vec3 vTerrainWorldNormal;
 
         vec3 tmSampleDualRgb(sampler2D tex, vec2 wp, float scale) {
           float sc = max(0.5, scale);
@@ -592,11 +752,9 @@ export class TerrainRenderer {
           .replace(
             '#include <color_fragment>',
             `#include <color_fragment>
-             vec3 tmCross = cross(dFdx(vTerrainWorldPos), dFdy(vTerrainWorldPos));
-             float tmCrossLen = length(tmCross);
-             vec3 tmFaceN = tmCrossLen > 0.0001 ? tmCross / tmCrossLen : vec3(0.0, 1.0, 0.0);
+             vec3 tmFaceN = normalize(vTerrainWorldNormal);
              if (tmFaceN.y < 0.0) tmFaceN = -tmFaceN;
-             float tmCliffW = smoothstep(0.20, 0.48, 1.0 - clamp(tmFaceN.y, 0.0, 1.0));
+             float tmCliffW = smoothstep(0.18, 0.45, 1.0 - clamp(tmFaceN.y, 0.0, 1.0));
              if (uTexStrength > 0.001) {
                vec2 tmPaintUv = clamp(vTerrainWorldPos.xz / uGridHalfSpan + 0.5, 0.002, 0.998);
                vec4 tmPaint = texture2D(uPaintMap, tmPaintUv);
@@ -637,13 +795,27 @@ export class TerrainRenderer {
     };
     this.disposables.push(this.defaultWhiteTex, this.defaultBumpTex, this.paintMap, this.terrainMat);
 
-    // 4x4 = 16 chunks of 16x16 cells
-    const totalVertsPerChunk = CHUNK_SIZE * CHUNK_SIZE * 6;
+    // 4x4 = 16 seamless indexed chunks of (16+1)x(16+1) shared corner vertices
+    const gridVertsPerRow = CHUNK_SIZE + 1;
+    const totalVertsPerChunk = gridVertsPerRow * gridVertsPerRow;
+    const chunkIndices: number[] = [];
+    for (let lz = 0; lz < CHUNK_SIZE; lz++) {
+      for (let lx = 0; lx < CHUNK_SIZE; lx++) {
+        const i00 = lz * gridVertsPerRow + lx;
+        const i10 = i00 + 1;
+        const i01 = i00 + gridVertsPerRow;
+        const i11 = i01 + 1;
+        chunkIndices.push(i00, i01, i11, i00, i11, i10);
+      }
+    }
+
     for (let cz = 0; cz < CHUNKS_PER_AXIS; cz++) {
       for (let cx = 0; cx < CHUNKS_PER_AXIS; cx++) {
         const geo = new THREE.BufferGeometry();
         geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(totalVertsPerChunk * 3), 3));
+        geo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(totalVertsPerChunk * 3), 3));
         geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(totalVertsPerChunk * 3), 3));
+        geo.setIndex(chunkIndices);
         const mesh = new THREE.Mesh(geo, this.terrainMat);
         mesh.castShadow = true;
         mesh.receiveShadow = true;
@@ -668,7 +840,7 @@ export class TerrainRenderer {
     this.waterDepthTex.wrapT = THREE.ClampToEdgeWrapping;
     this.waterDepthTex.needsUpdate = true;
 
-    this.waterGeo = new THREE.PlaneGeometry(GRID_SIZE * CELL_SIZE * 3.5, GRID_SIZE * CELL_SIZE * 3.5, 72, 72);
+    this.waterGeo = new THREE.PlaneGeometry(GRID_SIZE * CELL_SIZE * 3.5, GRID_SIZE * CELL_SIZE * 3.5, 88, 88);
     this.waterGeo.rotateX(-Math.PI / 2);
 
     this.waterMat = new THREE.ShaderMaterial({
@@ -793,13 +965,13 @@ export class TerrainRenderer {
     this.group.add(this.waterRaycastPlane);
     this.disposables.push(rayGeo, rayMat);
 
-    // Instanced Trees (trunk + wind-swaying pine & broadleaf foliage)
-    const trunkGeo = new THREE.CylinderGeometry(0.06, 0.1, 0.42, 6);
-    trunkGeo.translate(0, 0.21, 0);
+    // Instanced sculpted Trees (organic trunk + multi-tier pine & multi-lobe broadleaf foliage)
+    const trunkGeo = buildTreeTrunkGeometry();
     const trunkMat = new THREE.MeshStandardMaterial({
       color: PALETTE.treeBark,
-      roughness: 0.92,
-      flatShading: true,
+      vertexColors: true,
+      roughness: 0.9,
+      flatShading: false,
     });
     this.trunkMesh = new THREE.InstancedMesh(trunkGeo, trunkMat, MAX_TREES);
     this.trunkMesh.castShadow = true;
@@ -807,12 +979,13 @@ export class TerrainRenderer {
     this.trunkMesh.frustumCulled = false;
     this.trunkMesh.count = 0;
 
-    const pineGeo = new THREE.ConeGeometry(0.32, 0.78, 6);
-    pineGeo.translate(0, 0.64, 0);
+    const pineGeo = buildPineFoliageGeometry();
     const foliageMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
-      roughness: 0.84,
-      flatShading: true,
+      vertexColors: true,
+      roughness: 0.78,
+      metalness: 0.02,
+      flatShading: false,
     });
     foliageMat.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, this.windUniforms);
@@ -822,26 +995,27 @@ export class TerrainRenderer {
           '#include <begin_vertex>',
           `#include <begin_vertex>
            float tmSwayAllow = 1.0 - uReducedMotion;
-           float tmTopW = max(0.0, transformed.y - 0.32);
+           float tmTopW = max(0.0, transformed.y - 0.25);
            vec3 tmAnchor = vec3(0.0);
            #ifdef USE_INSTANCING
              tmAnchor = instanceMatrix[3].xyz;
            #endif
            float tmGust = sin(uTreeTime * 1.45 + tmAnchor.x * 0.55 + tmAnchor.z * 0.42);
            float tmCrossGust = cos(uTreeTime * 1.12 + tmAnchor.z * 0.58 - tmAnchor.x * 0.31);
-           transformed.x += tmGust * 0.045 * tmTopW * uWindStrength * tmSwayAllow;
-           transformed.z += tmCrossGust * 0.036 * tmTopW * uWindStrength * tmSwayAllow;`
+           transformed.x += tmGust * 0.042 * tmTopW * uWindStrength * tmSwayAllow;
+           transformed.z += tmCrossGust * 0.034 * tmTopW * uWindStrength * tmSwayAllow;`
         );
     };
     this.pineMesh = new THREE.InstancedMesh(pineGeo, foliageMat, MAX_TREES);
     this.pineMesh.castShadow = true;
+    this.pineMesh.receiveShadow = true;
     this.pineMesh.frustumCulled = false;
     this.pineMesh.count = 0;
 
-    const broadGeo = new THREE.IcosahedronGeometry(0.31, 0);
-    broadGeo.translate(0, 0.54, 0);
+    const broadGeo = buildBroadleafFoliageGeometry();
     this.broadMesh = new THREE.InstancedMesh(broadGeo, foliageMat, MAX_TREES);
     this.broadMesh.castShadow = true;
+    this.broadMesh.receiveShadow = true;
     this.broadMesh.frustumCulled = false;
     this.broadMesh.count = 0;
 
@@ -850,8 +1024,8 @@ export class TerrainRenderer {
     const flowerGeo = buildFlowerClusterGeometry();
     const floraMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
-      roughness: 0.88,
-      flatShading: true,
+      roughness: 0.82,
+      flatShading: false,
       side: THREE.DoubleSide,
     });
     floraMat.onBeforeCompile = (shader) => {
@@ -910,12 +1084,7 @@ export class TerrainRenderer {
     const halfCell = CELL_SIZE * 0.5;
     const heights = terrain.heights;
 
-    const cGrassA = new THREE.Color(PALETTE.grassLight);
-    const cGrassB = new THREE.Color(PALETTE.grassMid);
-    const cHill = new THREE.Color(PALETTE.grassHill);
-    const cSand = new THREE.Color(PALETTE.sandShore);
-    const cRock = new THREE.Color(PALETTE.rockSlope);
-    const cBed = new THREE.Color(PALETTE.riverBed);
+    const vertsPerRow = CHUNK_SIZE + 1;
 
     for (const cIdx of chunkIndices) {
       const mesh = this.chunkMeshes[cIdx];
@@ -926,68 +1095,63 @@ export class TerrainRenderer {
       const startZ = cz * CHUNK_SIZE;
 
       const posAttr = mesh.geometry.attributes.position as THREE.BufferAttribute;
+      const normAttr = mesh.geometry.attributes.normal as THREE.BufferAttribute;
       const colAttr = mesh.geometry.attributes.color as THREE.BufferAttribute;
       const posArr = posAttr.array as Float32Array;
+      const normArr = normAttr.array as Float32Array;
       const colArr = colAttr.array as Float32Array;
+
       let vOffset = 0;
+      for (let lz = 0; lz <= CHUNK_SIZE; lz++) {
+        for (let lx = 0; lx <= CHUNK_SIZE; lx++) {
+          const vx = startX + lx;
+          const vz = startZ + lz;
+          const wx = (vx - half) * CELL_SIZE - halfCell;
+          const wz = (vz - half) * CELL_SIZE - halfCell;
+          const h = getCornerHeight(heights, vx, vz);
+          const slope = getCornerSlope(heights, vx, vz);
+          const [nx, ny, nz] = getCornerNormal(heights, vx, vz);
 
-      for (let lz = 0; lz < CHUNK_SIZE; lz++) {
-        for (let lx = 0; lx < CHUNK_SIZE; lx++) {
-          const gx = startX + lx;
-          const gz = startZ + lz;
-          const idx = cellIndex(gx, gz);
-          const hCenter = heights[idx];
-          const slope = getCellSlope(heights, gx, gz);
-
-          const x0 = (gx - half) * CELL_SIZE - halfCell;
-          const x1 = x0 + CELL_SIZE;
-          const z0 = (gz - half) * CELL_SIZE - halfCell;
-          const z1 = z0 + CELL_SIZE;
-
-          const h00 = getCornerHeight(heights, gx, gz);
-          const h10 = getCornerHeight(heights, gx + 1, gz);
-          const h01 = getCornerHeight(heights, gx, gz + 1);
-          const h11 = getCornerHeight(heights, gx + 1, gz + 1);
-
-          if (hCenter <= WATER_LEVEL + 0.02) {
-            _color.copy(cBed);
-          } else if (hCenter <= WATER_LEVEL + 0.17) {
-            _color.copy(cSand);
-          } else if (slope > SLOPE_LIMIT) {
-            _color.copy(cRock);
-          } else if (hCenter > 1.35) {
-            _color.copy(cGrassB).lerp(cHill, Math.min(1, (hCenter - 1.35) * 0.45));
-          } else {
-            const checker = ((gx * 5 + gz * 11) % 4) / 3;
-            _color.copy(cGrassA).lerp(cGrassB, checker * 0.65);
+          // Smooth biome blend across heights & slopes
+          const noiseMix = 0.5 + 0.5 * Math.sin(vx * 0.37 + vz * 0.29);
+          _color.copy(_cGrassA).lerp(_cGrassB, noiseMix * 0.7);
+          if (h > 1.2) {
+            const hillT = Math.max(0, Math.min(1, (h - 1.2) * 0.55));
+            _color.lerp(_cHill, hillT);
+          }
+          if (slope > SLOPE_LIMIT * 0.65) {
+            const rockT = Math.max(0, Math.min(1, (slope - SLOPE_LIMIT * 0.65) / (SLOPE_LIMIT * 0.65)));
+            _color.lerp(_cRock, rockT);
+          }
+          if (h <= WATER_LEVEL + 0.24) {
+            const sandT = Math.max(0, Math.min(1, (WATER_LEVEL + 0.24 - h) / 0.2));
+            _color.lerp(_cSand, sandT);
+          }
+          if (h <= WATER_LEVEL + 0.04) {
+            const bedT = Math.max(0, Math.min(1, (WATER_LEVEL + 0.04 - h) / 0.22));
+            _color.lerp(_cBed, bedT);
           }
 
-          const coords = [
-            x0, h00, z0,
-            x0, h01, z1,
-            x1, h11, z1,
-            x0, h00, z0,
-            x1, h11, z1,
-            x1, h10, z0,
-          ];
-
-          for (let k = 0; k < 6; k++) {
-            const base = (vOffset + k) * 3;
-            posArr[base] = coords[k * 3];
-            posArr[base + 1] = coords[k * 3 + 1];
-            posArr[base + 2] = coords[k * 3 + 2];
-            colArr[base] = _color.r;
-            colArr[base + 1] = _color.g;
-            colArr[base + 2] = _color.b;
-          }
-          vOffset += 6;
+          const base = vOffset * 3;
+          posArr[base] = wx;
+          posArr[base + 1] = h;
+          posArr[base + 2] = wz;
+          normArr[base] = nx;
+          normArr[base + 1] = ny;
+          normArr[base + 2] = nz;
+          colArr[base] = _color.r;
+          colArr[base + 1] = _color.g;
+          colArr[base + 2] = _color.b;
+          vOffset++;
         }
       }
 
+      void vertsPerRow;
       posAttr.needsUpdate = true;
+      normAttr.needsUpdate = true;
       colAttr.needsUpdate = true;
-      mesh.geometry.computeVertexNormals();
       mesh.geometry.computeBoundingSphere();
+      mesh.geometry.computeBoundingBox();
     }
 
     this.updateWaterDepthTexture(terrain.heights);
@@ -1000,11 +1164,6 @@ export class TerrainRenderer {
 
     let pineIdx = 0;
     let broadIdx = 0;
-
-    const cPineA = new THREE.Color(PALETTE.treePine);
-    const cPineB = new THREE.Color(0x2f5a42);
-    const cBroadA = new THREE.Color(PALETTE.treeBroad);
-    const cBroadB = new THREE.Color(0x70ad6d);
 
     for (let i = 0; i < count; i++) {
       const t = terrain.trees[i];
@@ -1019,12 +1178,12 @@ export class TerrainRenderer {
 
       if (t.species === 'pine') {
         this.pineMesh.setMatrixAt(pineIdx, _dummy.matrix);
-        _color.copy(cPineA).lerp(cPineB, t.tint);
+        _color.copy(_cPineA).lerp(_cPineB, t.tint);
         this.pineMesh.setColorAt(pineIdx, _color);
         pineIdx++;
       } else {
         this.broadMesh.setMatrixAt(broadIdx, _dummy.matrix);
-        _color.copy(cBroadA).lerp(cBroadB, t.tint);
+        _color.copy(_cBroadA).lerp(_cBroadB, t.tint);
         this.broadMesh.setColorAt(broadIdx, _color);
         broadIdx++;
       }
@@ -1071,8 +1230,6 @@ export class TerrainRenderer {
     const minGz = Math.max(0, center.gz - NEAR_FLORA_RADIUS);
     const maxGz = Math.min(GRID_SIZE - 1, center.gz + NEAR_FLORA_RADIUS);
 
-    const grassColorA = new THREE.Color(0x88c76c);
-    const grassColorB = new THREE.Color(0x63a355);
     const flowerPalette = [0xfde047, 0xf9a8d4, 0x93c5fd, 0xffffff, 0xfdba74];
 
     let gCount = 0;
@@ -1103,7 +1260,7 @@ export class TerrainRenderer {
             _dummy.scale.setScalar(0.85 + subH * 0.55);
             _dummy.updateMatrix();
             this.nearGrassMesh.setMatrixAt(gCount, _dummy.matrix);
-            _color.copy(grassColorA).lerp(grassColorB, subH);
+            _color.copy(_cNearGrassA).lerp(_cNearGrassB, subH);
             this.nearGrassMesh.setColorAt(gCount, _color);
             gCount++;
           }

@@ -30,7 +30,7 @@ import {
 import { ROAD_HIGHWAY } from './roads';
 import { SimSpeed, SimState, createInitialSimState } from './sim';
 import { TerrainState, cellIndex, generateTerrain, isValidCell } from './terrain';
-import { ZONE_IND, ZONE_RES_LOW } from './zones';
+import { ZONE_IND_HIGH, ZONE_RES_LOW } from './zones';
 
 export interface CityWorldData {
   terrain: TerrainState;
@@ -73,6 +73,7 @@ export interface CompactCitySave {
   negativeMonths: number;
   taxRates: TaxRates;
   serviceBudgetPct: number;
+  loanPrincipal?: number;
   budgetHistory: MonthlyBudgetRecord[];
   unlockedMilestones: MilestoneId[];
   muted: boolean;
@@ -164,6 +165,7 @@ export function serializeCitySave(data: CityWorldData): CompactCitySave {
     negativeMonths: data.sim.negativeMonths,
     taxRates: { ...data.sim.taxRates },
     serviceBudgetPct: data.sim.serviceBudgetPct,
+    loanPrincipal: Math.round(data.sim.loanPrincipal),
     budgetHistory: data.sim.budgetHistory.slice(-12),
     unlockedMilestones: [...data.sim.unlockedMilestones],
     muted: data.muted,
@@ -249,7 +251,7 @@ export function validateAndDecodeCitySave(rawObj: unknown): CityWorldData | null
 
   for (let i = 0; i < TOTAL_CELLS; i++) {
     if (roadsBytes[i] > ROAD_HIGHWAY) return null;
-    if (zonesBytes[i] > ZONE_IND) return null;
+    if (zonesBytes[i] > ZONE_IND_HIGH) return null;
     if (treeBytes[i] !== 0 && treeBytes[i] !== 1) return null;
   }
 
@@ -288,7 +290,7 @@ export function validateAndDecodeCitySave(rawObj: unknown): CityWorldData | null
       id <= 0 ||
       !Number.isInteger(zoneCode) ||
       zoneCode < ZONE_RES_LOW ||
-      zoneCode > ZONE_IND ||
+      zoneCode > ZONE_IND_HIGH ||
       (level !== 1 && level !== 2 && level !== 3) ||
       !isValidCell(gx, gz) ||
       (footprint !== 1 && footprint !== 2) ||
@@ -403,6 +405,9 @@ export function validateAndDecodeCitySave(rawObj: unknown): CityWorldData | null
   }
   if (typeof raw.serviceBudgetPct === 'number' && Number.isFinite(raw.serviceBudgetPct)) {
     sim.serviceBudgetPct = Math.max(50, Math.min(150, Math.round(raw.serviceBudgetPct)));
+  }
+  if (typeof raw.loanPrincipal === 'number' && Number.isFinite(raw.loanPrincipal)) {
+    sim.loanPrincipal = Math.max(0, Math.min(200_000, Math.round(raw.loanPrincipal)));
   }
   if (Array.isArray(raw.budgetHistory)) {
     sim.budgetHistory = raw.budgetHistory

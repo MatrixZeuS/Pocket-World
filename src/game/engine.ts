@@ -21,6 +21,7 @@ import {
   MonthlyBudgetRecord,
   TaxRates,
   buildBuildingFixHint,
+  computeCategoryCoverageStats,
   createCityFieldState,
   isMilestoneUnlocked,
   markRoadNetworkDirty,
@@ -29,6 +30,8 @@ import {
 import {
   AUTOSAVE_INTERVAL_MS,
   CitySettings,
+  GRID_SIZE,
+  MAX_BRIDGE_LENGTH,
   MAX_PIXEL_RATIO_DESKTOP,
   MAX_PIXEL_RATIO_TOUCH,
   MILESTONES,
@@ -40,17 +43,19 @@ import {
   FACILITY_DEFS,
   FacilityRenderer,
   FacilityType,
+  FacilityUiCategory,
   canPlaceFacility,
   findFacilityAtCell,
   placeFacility,
   removeFacilitiesAtCells,
 } from './facilities';
 import { CitySnapshot, UndoRedoHistory } from './history';
-import { ActiveToolState, CityInputController } from './input';
+import { ActiveToolState, CityInputController, isFacilityDockCategory } from './input';
 import { OverlayMode, OverlayRenderer } from './overlays';
 import { CityPostProcessing } from './postprocessing';
 import {
   ROAD_NONE,
+  RoadPathMode,
   RoadPlanResult,
   RoadRenderer,
   applyRoadPlan,
@@ -67,6 +72,7 @@ import {
   parseAndValidateCitySaveJson,
   persistCitySaveToStorage,
 } from './save';
+import { createShowcaseCityWorld } from './showcase';
 import {
   DemandMeters,
   SimSpeed,
@@ -85,6 +91,7 @@ import {
   getDirtyChunksForCells,
   isValidCell,
   isWaterCell,
+  worldToCell,
 } from './terrain';
 import {
   TrafficRenderer,
@@ -96,6 +103,7 @@ import {
   ZONE_COM_HIGH,
   ZONE_COM_LOW,
   ZONE_IND,
+  ZONE_IND_HIGH,
   ZONE_NONE,
   ZONE_RES_HIGH,
   ZONE_RES_LOW,
@@ -128,6 +136,8 @@ function facilityTypeToThumbId(type: FacilityType): string {
     case 'police_station':
       return 'thumb-police';
     case 'clinic':
+    case 'hospital':
+    case 'medical_center':
       return 'thumb-clinic';
     case 'school':
       return 'thumb-school';
@@ -186,6 +196,14 @@ export interface DevDebugStats {
   manifestPresent: boolean;
 }
 
+export interface SavedCityMeta {
+  seed: string;
+  population: number;
+  dateText: string;
+  mode: GameMode;
+  sandbox: boolean;
+}
+
 export interface CityHudSnapshot {
   treasury: number;
   population: number;
@@ -201,6 +219,7 @@ export interface CityHudSnapshot {
   metrics: CityMetricsSummary;
   taxRates: TaxRates;
   serviceBudgetPct: number;
+  loanPrincipal: number;
   budgetHistory: MonthlyBudgetRecord[];
   unlockedMilestones: MilestoneId[];
   milestoneBanner: MilestoneDef | null;
@@ -208,12 +227,26 @@ export interface CityHudSnapshot {
   advisorTips: string[];
   advisorDismissed: boolean;
   seed: string;
+  hasSavedCity: boolean;
+  savedCityMeta: SavedCityMeta | null;
   canUndo: boolean;
   canRedo: boolean;
   buildingCount: number;
   facilityCount: number;
   roadCount: number;
   zonedCount: number;
+  categoryCoverage: Record<FacilityUiCategory, string>;
+  camYawRad: number;
+  camFocusCell: { gx: number; gz: number };
+  minimapGrid: Uint8Array;
+  minimapVersion: number;
+  worldCallouts: Array<{
+    id: number;
+    kind: 'power' | 'water' | 'abandoned';
+    label: string;
+    x: number;
+    y: number;
+  }>;
   livePreviewCost: number | null;
   livePreviewCount: number;
   livePreviewValid: boolean;
@@ -511,18 +544,29 @@ export class CityEngine {
   private maxAniso = 1;
   private sunDirVec = new THREE.Vector3(0.6, 0.7, 0.35).normalize();
 
+  private savedWorld: CityWorldData;
   private world: CityWorldData;
+  private isShowcaseActive = false;
   private fields: CityFieldState = createCityFieldState();
   private history = new UndoRedoHistory();
+  private cachedRoadCount = 0;
+  private cachedZonedCount = 0;
+  private countsDirty = true;
 
   private toolState: ActiveToolState = {
     category: 'roads',
     roadMode: 'street',
+    roadPathMode: 'l_shaped',
+    roadUpgradeMode: false,
     zoneType: 'res_low',
     zonePaintMode: 'brush',
     brushSize: 1,
     facilityType: 'coal_plant',
   };
+
+  private minimapGrid = new Uint8Array(TOTAL_CELLS);
+  private minimapVersion = 0;
+  private projVec = new THREE.Vector3();
 
   private overlayMode: OverlayMode = 'none';
   private advisorTips: string[] = [];
@@ -585,9 +629,19 @@ export class CityEngine {
     this.container = container;
     this.callbacks = callbacks;
 
-    this.devMode = new URLSearchParams(window.location.search).get('dev') === '1';
-    this.world = loadCitySaveFromStorage();
-    this.audio = new CityAudio(this.world.muted, this.world.volume);
+    const params = new URLSearchParams(window.location.search);
+    this.devMode = params.get('dev') === '1';
+    const autostart = params.get('autostart') === '1';
+
+    this.savedWorld = loadCitySaveFromStorage();
+    this.isShowcaseActive = !autostart;
+    this.world = this.isShowcaseActive ? createShowcaseCityWorld() : this.savedWorld;
+    if (this.isShowcaseActive) {
+      this.world.muted = this.savedWorld.muted;
+      this.world.volume = this.savedWorld.volume;
+      this.world.settings = { ...this.savedWorld.settings };
+    }
+    this.audio = new CityAudio(this.savedWorld.muted, this.savedWorld.volume);
     this.roadProximityMask = computeRoadProximityMask(
       this.world.terrain.heights,
       this.world.roads
@@ -681,6 +735,9 @@ export class CityEngine {
       width / height,
       this.isSoftwareGl
     );
+    if (this.isShowcaseActive) {
+      this.cityCamera.setShowcaseFraming();
+    }
     this.postProcessing = new CityPostProcessing(
       this.renderer,
       this.scene,
@@ -743,6 +800,22 @@ export class CityEngine {
       this.fields,
       this.buildSimTrafficInput()
     );
+    if (this.isShowcaseActive) {
+      const q = this.getEffectiveQualityConfig();
+      for (let w = 0; w < 6; w++) {
+        this.trafficSim.step(
+          0.35,
+          this.world.roads,
+          this.world.terrain.heights,
+          this.world.buildings,
+          this.world.facilities,
+          this.world.sim.population,
+          this.world.settings.driveSide,
+          q.vehicleCap,
+          q.pedCap
+        );
+      }
+    }
     this.popSampleAnchor = this.world.sim.population;
     this.updateAdvisorTips(initSim.advisorTips);
     this.syncAllRenderers(allChunkIndices());
@@ -850,6 +923,7 @@ export class CityEngine {
     this.world.treasury = snap.treasury;
     this.world.nextBuildingId = snap.nextBuildingId;
     this.world.nextFacilityId = snap.nextFacilityId;
+    this.countsDirty = true;
     this.trafficSim.reset(this.world.roads);
     markRoadNetworkDirty(this.fields);
     const simRes = recomputeCitySimulationNow(
@@ -863,6 +937,7 @@ export class CityEngine {
   }
 
   private syncAllRenderers(dirtyChunks: Set<number>): void {
+    this.countsDirty = true;
     if (dirtyChunks.size > 0) {
       this.terrainRenderer.rebuildDirtyChunks(dirtyChunks, this.world.terrain);
       this.overlayRenderer.rebuildMeshForTerrain(this.world.terrain.heights);
@@ -888,7 +963,8 @@ export class CityEngine {
       this.world.terrain.heights,
       this.world.buildings,
       this.elapsedSec,
-      effReducedMotion
+      effReducedMotion,
+      true
     );
     this.trafficRenderer.sync(
       this.trafficSim.vehicles,
@@ -901,7 +977,49 @@ export class CityEngine {
       this.world.terrain.heights,
       this.world.roads
     );
+    this.rebuildMinimapGrid();
     this.refreshAllowedOverlay();
+  }
+
+  private rebuildMinimapGrid(): void {
+    const out = this.minimapGrid;
+    const heights = this.world.terrain.heights;
+    const roads = this.world.roads;
+    const zones = this.world.zones;
+    for (let gz = 0; gz < GRID_SIZE; gz++) {
+      for (let gx = 0; gx < GRID_SIZE; gx++) {
+        const idx = cellIndex(gx, gz);
+        if (roads[idx] !== ROAD_NONE) {
+          out[idx] = 2;
+        } else if (isWaterCell(heights, gx, gz)) {
+          out[idx] = 1;
+        } else {
+          const zc = zones[idx];
+          if (zc === ZONE_RES_LOW || zc === ZONE_RES_HIGH) {
+            out[idx] = 3;
+          } else if (zc === ZONE_COM_LOW || zc === ZONE_COM_HIGH) {
+            out[idx] = 4;
+          } else if (zc === ZONE_IND || zc === ZONE_IND_HIGH) {
+            out[idx] = 5;
+          } else {
+            out[idx] = 0;
+          }
+        }
+      }
+    }
+    for (let i = 0; i < this.world.facilities.length; i++) {
+      const f = this.world.facilities[i];
+      for (let dz = 0; dz < f.footprint; dz++) {
+        for (let dx = 0; dx < f.footprint; dx++) {
+          const cx = f.gx + dx;
+          const cz = f.gz + dz;
+          if (isValidCell(cx, cz)) {
+            out[cellIndex(cx, cz)] = 6;
+          }
+        }
+      }
+    }
+    this.minimapVersion++;
   }
 
   private refreshAllowedOverlay(): void {
@@ -936,7 +1054,7 @@ export class CityEngine {
 
   private isZoneToolLocked(type = this.toolState.zoneType): MilestoneDef | null {
     if (
-      (type === 'res_high' || type === 'com_high') &&
+      (type === 'res_high' || type === 'com_high' || type === 'ind_high') &&
       !isMilestoneUnlocked(this.world.sim.unlockedMilestones, 'village')
     ) {
       return MILESTONES.find((m) => m.id === 'village') ?? null;
@@ -959,6 +1077,15 @@ export class CityEngine {
   }
 
   private handleHoverCell(cell: { gx: number; gz: number } | null): void {
+    if (
+      this.isPlaying &&
+      cell &&
+      this.hoverCell &&
+      cell.gx === this.hoverCell.gx &&
+      cell.gz === this.hoverCell.gz
+    ) {
+      return;
+    }
     this.hoverCell = cell;
     if (!this.isPlaying || !cell) {
       this.roadRenderer.setPreview([], this.world.terrain.heights);
@@ -1009,7 +1136,8 @@ export class CityEngine {
         [cell],
         this.toolState.roadMode,
         this.world.treasury,
-        this.world.sim.sandbox
+        this.world.sim.sandbox,
+        this.toolState.roadUpgradeMode
       );
       const plan = locked
         ? {
@@ -1051,11 +1179,7 @@ export class CityEngine {
       this.livePreviewCount = preview.filter((p) => p.valid).length;
       this.livePreviewValid = preview.some((p) => p.valid);
       this.livePreviewHint = locked ? `Requires ${locked.name} (${locked.population.toLocaleString()} pop)` : null;
-    } else if (
-      this.toolState.category === 'utilities' ||
-      this.toolState.category === 'services' ||
-      this.toolState.category === 'parks'
-    ) {
+    } else if (isFacilityDockCategory(this.toolState.category)) {
       const def = FACILITY_DEFS[this.toolState.facilityType];
       const unlocked = isMilestoneUnlocked(this.world.sim.unlockedMilestones, def.milestone);
       const check = unlocked
@@ -1137,7 +1261,13 @@ export class CityEngine {
 
     if (this.toolState.category === 'roads') {
       const locked = this.isRoadToolLocked();
-      const line = computeRoadLineCells(start.gx, start.gz, end.gx, end.gz);
+      const line = computeRoadLineCells(
+        start.gx,
+        start.gz,
+        end.gx,
+        end.gz,
+        this.toolState.roadPathMode
+      );
       const rawPlan = planRoadStroke(
         this.world.terrain.heights,
         this.world.roads,
@@ -1145,7 +1275,8 @@ export class CityEngine {
         line,
         this.toolState.roadMode,
         this.world.treasury,
-        this.world.sim.sandbox
+        this.world.sim.sandbox,
+        this.toolState.roadUpgradeMode
       );
       const plan = locked
         ? {
@@ -1220,7 +1351,13 @@ export class CityEngine {
           `${this.toolState.roadMode === 'highway' ? 'Highways' : 'Avenues'} unlock at ${locked.name} (${locked.population.toLocaleString()} pop).`
         );
       } else {
-        const line = computeRoadLineCells(start.gx, start.gz, end.gx, end.gz);
+        const line = computeRoadLineCells(
+          start.gx,
+          start.gz,
+          end.gx,
+          end.gz,
+          this.toolState.roadPathMode
+        );
         const rawPlan = planRoadStroke(
           this.world.terrain.heights,
           this.world.roads,
@@ -1228,7 +1365,8 @@ export class CityEngine {
           line,
           this.toolState.roadMode,
           this.world.treasury,
-          this.world.sim.sandbox
+          this.world.sim.sandbox,
+          this.toolState.roadUpgradeMode
         );
         const plan = this.filterFacilityBlockedRoadCells(rawPlan);
 
@@ -1270,14 +1408,16 @@ export class CityEngine {
             this.saveNow();
 
             if (!plan.allValid) {
-              this.showNotice('Some cells were skipped (steep slope, >4-cell water, facility, or low funds).');
+              this.showNotice(
+                `Some cells were skipped (steep slope, >${MAX_BRIDGE_LENGTH}-cell water, facility, or low funds).`
+              );
             }
           }
         } else {
           this.showNotice(
             !this.world.sim.sandbox && this.world.treasury < 10
               ? 'Not enough funds in the treasury.'
-              : 'Cannot build road here (steep slope, facility, or water wider than 4 cells).'
+              : `Cannot build road here (steep slope, facility, or water wider than ${MAX_BRIDGE_LENGTH} cells).`
           );
         }
       }
@@ -1484,8 +1624,8 @@ export class CityEngine {
               ? 'thumb-shop-low'
               : b.zoneCode === ZONE_COM_HIGH
                 ? 'thumb-office-tower'
-                : b.zoneCode === ZONE_IND
-                  ? b.level >= 2
+                : b.zoneCode === ZONE_IND || b.zoneCode === ZONE_IND_HIGH
+                  ? b.level >= 2 || b.zoneCode === ZONE_IND_HIGH
                     ? 'thumb-factory'
                     : 'thumb-warehouse'
                   : undefined;
@@ -1601,7 +1741,7 @@ export class CityEngine {
         gz: cell.gz,
         title: water ? 'River / Lake Water' : 'Open Valley Land',
         subtitle: `Tile (${cell.gx}, ${cell.gz})`,
-        zoneLabel: water ? 'Bridgeable up to 4 cells' : 'Undeveloped terrain',
+        zoneLabel: water ? `Bridgeable up to ${MAX_BRIDGE_LENGTH} cells` : 'Undeveloped terrain',
         level: null,
         footprint: null,
         elevation,
@@ -1752,7 +1892,65 @@ export class CityEngine {
 
   // --- Public UI Controls ---
 
+  private hasUserSavedCity(): boolean {
+    if (this.savedWorld.buildings.length > 0 || this.savedWorld.facilities.length > 0) {
+      return true;
+    }
+    for (let i = 0; i < TOTAL_CELLS; i++) {
+      if (this.savedWorld.roads[i] !== ROAD_NONE || this.savedWorld.zones[i] !== ZONE_NONE) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  public continueSavedCity(): void {
+    this.input?.cancelActiveDrag();
+    if (this.isShowcaseActive) {
+      this.isShowcaseActive = false;
+      this.world = this.savedWorld;
+      this.countsDirty = true;
+      this.trafficSim.reset(this.world.roads);
+      resetCityFieldState(this.fields);
+      this.history.clear();
+      this.inspectedInfo = null;
+      this.buildingRenderer.setSelectionMarker(null);
+      this.popSampleAnchor = this.world.sim.population;
+      this.populationTrend = 0;
+      this.milestoneBanner = null;
+      this.advisorDismissed = false;
+      const simRes = recomputeCitySimulationNow(
+        this.world.sim,
+        this.world,
+        this.fields,
+        this.buildSimTrafficInput()
+      );
+      this.updateAdvisorTips(simRes.advisorTips);
+      this.syncAllRenderers(allChunkIndices());
+      this.cityCamera.resetView();
+      this.updateAtmosphereLighting();
+    }
+    this.isPlaying = true;
+    this.input?.setEnabled(true);
+    this.refreshAllowedOverlay();
+    this.saveNow();
+    this.emitHud(true);
+  }
+
+  public startNewCityFromTitle(seed: string, mode: GameMode, sandbox: boolean): void {
+    this.isShowcaseActive = false;
+    this.newMap(seed, mode, sandbox);
+    this.isPlaying = true;
+    this.input?.setEnabled(true);
+    this.refreshAllowedOverlay();
+    this.emitHud(true);
+  }
+
   public setPlaying(playing: boolean): void {
+    if (playing && this.isShowcaseActive) {
+      this.continueSavedCity();
+      return;
+    }
     this.isPlaying = playing;
     this.input?.setEnabled(playing);
     if (!playing) {
@@ -1824,6 +2022,56 @@ export class CityEngine {
     this.emitHud(true);
   }
 
+  public takeLoan(amount: number): void {
+    const clean = Math.max(1000, Math.min(50_000, Math.round(amount)));
+    const maxDebt = 100_000;
+    const allowed = Math.max(0, maxDebt - this.world.sim.loanPrincipal);
+    const grant = Math.min(clean, allowed);
+    if (grant <= 0) {
+      this.showNotice('Maximum municipal debt limit ($100,000) reached.');
+      this.emitHud(true);
+      return;
+    }
+    this.world.sim.loanPrincipal += grant;
+    this.world.treasury += grant;
+    const simRes = recomputeCitySimulationNow(this.world.sim, this.world, this.fields);
+    this.updateAdvisorTips(simRes.advisorTips);
+    this.audio.playUiTick();
+    this.saveNow();
+    this.showNotice(`Issued $${grant.toLocaleString()} municipal bond (1%/mo interest).`);
+    this.emitHud(true);
+  }
+
+  public repayLoan(amount: number): void {
+    if (this.world.sim.loanPrincipal <= 0) return;
+    const payCap = this.world.sim.sandbox
+      ? this.world.sim.loanPrincipal
+      : Math.min(this.world.sim.loanPrincipal, Math.max(0, this.world.treasury));
+    const repay = Math.min(Math.max(0, Math.round(amount)), payCap);
+    if (repay <= 0) {
+      this.showNotice('Not enough treasury funds to repay loan principal.');
+      this.emitHud(true);
+      return;
+    }
+    this.world.sim.loanPrincipal -= repay;
+    if (!this.world.sim.sandbox) {
+      this.world.treasury -= repay;
+    }
+    const simRes = recomputeCitySimulationNow(this.world.sim, this.world, this.fields);
+    this.updateAdvisorTips(simRes.advisorTips);
+    this.audio.playUiTick();
+    this.saveNow();
+    this.showNotice(`Repaid $${repay.toLocaleString()} toward municipal debt.`);
+    this.emitHud(true);
+  }
+
+  public focusMinimapCell(gx: number, gz: number): void {
+    if (!isValidCell(gx, gz)) return;
+    const w = cellToWorld(gx, gz);
+    this.cityCamera.focusWorld(w.x, w.z);
+    this.emitHud(true);
+  }
+
   public dismissAdvisor(): void {
     this.advisorDismissed = true;
     this.emitHud(true);
@@ -1885,15 +2133,18 @@ export class CityEngine {
 
   public newMap(seed: string, mode?: GameMode, sandbox?: boolean): void {
     this.input?.cancelActiveDrag();
-    const muted = this.world.muted;
-    const volume = this.world.volume;
-    const settings = { ...this.world.settings };
+    const muted = this.isShowcaseActive ? this.savedWorld.muted : this.world.muted;
+    const volume = this.isShowcaseActive ? this.savedWorld.volume : this.world.volume;
+    const settings = { ...(this.isShowcaseActive ? this.savedWorld.settings : this.world.settings) };
     const chosenMode = mode ?? this.world.sim.mode;
     const chosenSandbox = sandbox ?? this.world.sim.sandbox;
+    this.isShowcaseActive = false;
     this.world = createNewCityWorld(seed, chosenMode, chosenSandbox);
     this.world.muted = muted;
     this.world.volume = volume;
     this.world.settings = settings;
+    this.savedWorld = this.world;
+    this.countsDirty = true;
     this.trafficSim.reset(this.world.roads);
     resetCityFieldState(this.fields);
     this.history.clear();
@@ -1921,7 +2172,7 @@ export class CityEngine {
   }
 
   public exportJson(): string {
-    return exportCitySaveJson(this.world);
+    return exportCitySaveJson(this.isShowcaseActive ? this.savedWorld : this.world);
   }
 
   public importJson(jsonText: string): boolean {
@@ -1932,7 +2183,10 @@ export class CityEngine {
       return false;
     }
     this.input?.cancelActiveDrag();
+    this.isShowcaseActive = false;
     this.world = parsed;
+    this.savedWorld = parsed;
+    this.countsDirty = true;
     this.trafficSim.reset(this.world.roads);
     resetCityFieldState(this.fields);
     this.history.clear();
@@ -2021,6 +2275,7 @@ export class CityEngine {
   }
 
   private saveNow(): void {
+    if (this.isShowcaseActive) return;
     persistCitySaveToStorage(this.world);
   }
 
@@ -2029,16 +2284,74 @@ export class CityEngine {
     if (!force && now - this.lastUiSyncMs < 220) return;
     this.lastUiSyncMs = now;
 
-    let roadCount = 0;
-    let zonedCount = 0;
-    for (let i = 0; i < TOTAL_CELLS; i++) {
-      if (this.world.roads[i] !== ROAD_NONE) roadCount++;
-      if (this.world.zones[i] !== ZONE_NONE) zonedCount++;
+    if (this.countsDirty) {
+      let rc = 0;
+      let zc = 0;
+      for (let i = 0; i < TOTAL_CELLS; i++) {
+        if (this.world.roads[i] !== ROAD_NONE) rc++;
+        if (this.world.zones[i] !== ZONE_NONE) zc++;
+      }
+      this.cachedRoadCount = rc;
+      this.cachedZonedCount = zc;
+      this.countsDirty = false;
     }
+    const roadCount = this.cachedRoadCount;
+    const zonedCount = this.cachedZonedCount;
+    const hasSavedCity = this.hasUserSavedCity();
+    const savedCityMeta: SavedCityMeta | null = hasSavedCity
+      ? {
+          seed: this.savedWorld.terrain.seed,
+          population: this.savedWorld.sim.population,
+          dateText: formatSimDate(
+            this.savedWorld.sim.year,
+            this.savedWorld.sim.month,
+            this.savedWorld.sim.day
+          ),
+          mode: this.savedWorld.sim.mode,
+          sandbox: this.savedWorld.sim.sandbox,
+        }
+      : null;
 
     const uiMaps = this.assetManager
       ? this.assetManager.getUiMaps()
       : { icons: {}, files: {} };
+
+    const camYawRad = this.cityCamera ? this.cityCamera.getYawRad() : 0.72;
+    const focusWorld = this.cityCamera
+      ? this.cityCamera.controls.target
+      : { x: 0, z: 0 };
+    const camFocusCell = worldToCell(focusWorld.x, focusWorld.z);
+
+    const worldCallouts: CityHudSnapshot['worldCallouts'] = [];
+    if (this.isPlaying && this.cityCamera && this.renderer) {
+      const cw = this.container.clientWidth || 1;
+      const ch = this.container.clientHeight || 1;
+      for (let i = 0; i < this.world.buildings.length && worldCallouts.length < 3; i++) {
+        const b = this.world.buildings[i];
+        if (b.hasPower && b.hasWater && !b.abandoned) continue;
+        const pos = cellToWorld(b.gx, b.gz);
+        const off = b.footprint === 2 ? 0.5 : 0;
+        const y = getCellHeight(this.world.terrain.heights, b.gx, b.gz) + 1.35 + b.level * 0.45;
+        this.projVec.set(pos.x + off, y, pos.z + off).project(this.cityCamera.camera);
+        if (this.projVec.z >= 1 || this.projVec.z <= -1) continue;
+        const sx = (this.projVec.x * 0.5 + 0.5) * cw;
+        const sy = (-this.projVec.y * 0.5 + 0.5) * ch;
+        if (sx < 84 || sx > cw - 84 || sy < 72 || sy > ch - 132) continue;
+        const kind = b.abandoned ? 'abandoned' : !b.hasPower ? 'power' : 'water';
+        worldCallouts.push({
+          id: b.id,
+          kind,
+          label:
+            kind === 'abandoned'
+              ? 'Abandoned'
+              : kind === 'power'
+                ? 'No power'
+                : 'No water',
+          x: Math.round(sx),
+          y: Math.round(sy),
+        });
+      }
+    }
 
     this.callbacks.onHudSync({
       treasury: this.world.treasury,
@@ -2048,26 +2361,39 @@ export class CityEngine {
       simSpeed: this.world.sim.speed,
       dayTime: this.world.sim.dayTime,
       nightFactor: getNightFactor(this.world.sim.dayTime),
-      mode: this.world.sim.mode,
-      sandbox: this.world.sim.sandbox,
+      mode: this.isShowcaseActive ? this.savedWorld.sim.mode : this.world.sim.mode,
+      sandbox: this.isShowcaseActive ? this.savedWorld.sim.sandbox : this.world.sim.sandbox,
       negativeMonths: this.world.sim.negativeMonths,
       demand: { ...this.world.sim.demand },
       metrics: { ...this.world.sim.metrics },
       taxRates: { ...this.world.sim.taxRates },
       serviceBudgetPct: this.world.sim.serviceBudgetPct,
+      loanPrincipal: this.world.sim.loanPrincipal,
       budgetHistory: [...this.world.sim.budgetHistory],
       unlockedMilestones: [...this.world.sim.unlockedMilestones],
       milestoneBanner: this.milestoneBanner,
       overlayMode: this.overlayMode,
       advisorTips: this.advisorTips,
       advisorDismissed: this.advisorDismissed,
-      seed: this.world.terrain.seed,
+      seed: this.isShowcaseActive ? this.savedWorld.terrain.seed : this.world.terrain.seed,
+      hasSavedCity,
+      savedCityMeta,
       canUndo: this.history.canUndo(),
       canRedo: this.history.canRedo(),
       buildingCount: this.world.buildings.length,
       facilityCount: this.world.facilities.length,
       roadCount,
       zonedCount,
+      categoryCoverage: computeCategoryCoverageStats(
+        this.world.buildings,
+        this.fields,
+        this.world.sim.metrics
+      ),
+      camYawRad,
+      camFocusCell,
+      minimapGrid: this.minimapGrid,
+      minimapVersion: this.minimapVersion,
+      worldCallouts,
       livePreviewCost: this.livePreviewCost,
       livePreviewCount: this.livePreviewCount,
       livePreviewValid: this.livePreviewValid,
@@ -2139,15 +2465,27 @@ export class CityEngine {
 
     // 2. Fixed-timestep simulation + time-sliced fields
     const simStartMs = performance.now();
-    const simRes = stepSimulation(
-      this.world.sim,
-      this.world,
-      this.fields,
-      dt,
-      this.lastFrameDurationMs,
-      Math.random,
-      this.buildSimTrafficInput()
-    );
+    const simRes = this.isShowcaseActive
+      ? {
+          spawnedBuildings: [],
+          buildingsAnimating: false,
+          buildingsChanged: false,
+          facilitiesChanged: false,
+          newlyUnlockedMilestone: null,
+          crisisWarning: null,
+          advisorTips: this.advisorTips,
+          dateChanged: false,
+          monthSettled: false,
+        }
+      : stepSimulation(
+          this.world.sim,
+          this.world,
+          this.fields,
+          dt,
+          this.lastFrameDurationMs,
+          Math.random,
+          this.buildSimTrafficInput()
+        );
     this.lastSimTickMs = performance.now() - simStartMs;
 
     if (simRes.spawnedBuildings.length > 0) {
@@ -2175,15 +2513,20 @@ export class CityEngine {
     if (simRes.crisisWarning) {
       this.showNotice(simRes.crisisWarning);
     }
-    this.updateAdvisorTips(simRes.advisorTips);
+    if (!this.isShowcaseActive) {
+      this.updateAdvisorTips(simRes.advisorTips);
+    }
 
     // Periodic autosave every 30s
-    if (frameStartMs - this.lastAutosaveMs >= AUTOSAVE_INTERVAL_MS) {
+    if (!this.isShowcaseActive && frameStartMs - this.lastAutosaveMs >= AUTOSAVE_INTERVAL_MS) {
       this.lastAutosaveMs = frameStartMs;
       this.saveNow();
     }
 
     // 3. Visual & audio environment updates
+    if (this.isShowcaseActive && !effReducedMotion) {
+      this.cityCamera.orbitShowcase(dt);
+    }
     this.cityCamera.update(dt, this.world.terrain.heights);
     const nightFactor = getNightFactor(this.world.sim.dayTime);
     const camTarget = this.cityCamera.controls.target;

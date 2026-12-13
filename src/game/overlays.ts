@@ -106,6 +106,8 @@ export class OverlayRenderer {
   private abandonedMat: THREE.SpriteMaterial;
   private badgePool: THREE.Sprite[] = [];
   private currentMode: OverlayMode = 'none';
+  private lastBadgeSyncSec = -10;
+  private activeBadgeCount = 0;
   private disposables: Array<{ dispose: () => void }> = [];
 
   constructor(scene: THREE.Scene) {
@@ -341,8 +343,14 @@ export class OverlayRenderer {
     heights: Float32Array,
     buildings: ReadonlyArray<BuildingRecord>,
     elapsedSec: number,
-    reducedMotion: boolean
+    reducedMotion: boolean,
+    force = false
   ): void {
+    if (!force && elapsedSec - this.lastBadgeSyncSec < 0.16) {
+      return;
+    }
+    this.lastBadgeSyncSec = elapsedSec;
+
     let used = 0;
     const bob = reducedMotion ? 0 : Math.sin(elapsedSec * 3.0) * 0.08;
 
@@ -364,9 +372,10 @@ export class OverlayRenderer {
           : this.waterMat;
     }
 
-    for (let i = used; i < this.badgePool.length; i++) {
+    for (let i = used; i < this.activeBadgeCount; i++) {
       this.badgePool[i].visible = false;
     }
+    this.activeBadgeCount = used;
   }
 
   public dispose(): void {

@@ -8,7 +8,9 @@ import {
   COST_BRIDGE,
   COST_STREET,
   DAY_CYCLE_DURATION_SEC,
+  DAY_NIGHT_CYCLE_DURATION_SEC,
   GRID_SIZE,
+  MAX_BRIDGE_LENGTH,
   MAX_PEDESTRIANS,
   MAX_UNDO_STEPS,
   MAX_VEHICLES,
@@ -34,6 +36,7 @@ import {
   trySpawnRandomBuilding,
 } from './buildings';
 import {
+  computeCategoryCoverageStats,
   computeUnlockedMilestones,
   createCityFieldState,
   distributeUtilities,
@@ -62,6 +65,7 @@ import {
   classifyRoadMask,
   computeRoadLineCells,
   getRoadNeighborMask,
+  isBridgeCode,
   planRoadStroke,
 } from './roads';
 import {
@@ -70,6 +74,7 @@ import {
   serializeCitySave,
   validateAndDecodeCitySave,
 } from './save';
+import { createShowcaseCityWorld } from './showcase';
 import { createInitialSimState, recomputeCitySimulationNow, stepSimulation } from './sim';
 import {
   cellIndex,
@@ -82,6 +87,7 @@ import {
 import {
   ZONE_COM_HIGH,
   ZONE_IND,
+  ZONE_IND_HIGH,
   ZONE_NONE,
   ZONE_RES_HIGH,
   ZONE_RES_LOW,
@@ -154,7 +160,7 @@ test('seeded terrain is deterministic, creates water and land, and marks dirty c
   assert.ok(dirty.has(0 * 4 + 0));
 });
 
-test('L-shaped road drag plans cost, upgrades Street to Avenue, enforces 4-cell bridge limit, blocks steep slopes, and refunds 50%', () => {
+test('L-shaped road drag plans cost, upgrades Street to Avenue, enforces bridge limit across rivers, blocks steep slopes, and refunds 50%', () => {
   const { terrain, roads, zones } = makeFlatWorld();
 
   const line = computeRoadLineCells(10, 10, 14, 10);
@@ -177,17 +183,20 @@ test('L-shaped road drag plans cost, upgrades Street to Avenue, enforces 4-cell 
   const steepPlan = planRoadStroke(terrain.heights, roads, zones, [{ gx: 45, gz: 45 }], 'street', STARTING_TREASURY);
   assert.equal(steepPlan.allValid, false);
 
-  for (let x = 20; x <= 23; x++) terrain.heights[cellIndex(x, 20)] = WATER_LEVEL - 0.8;
-  const bridge4 = computeRoadLineCells(19, 20, 24, 20);
-  const bridgePlanOk = planRoadStroke(terrain.heights, roads, zones, bridge4, 'bridge', STARTING_TREASURY);
+  // River-width bridges (up to MAX_BRIDGE_LENGTH = 12) succeed
+  for (let x = 20; x <= 27; x++) terrain.heights[cellIndex(x, 20)] = WATER_LEVEL - 0.8;
+  const bridge8 = computeRoadLineCells(19, 20, 28, 20);
+  const bridgePlanOk = planRoadStroke(terrain.heights, roads, zones, bridge8, 'bridge', STARTING_TREASURY);
   assert.equal(bridgePlanOk.allValid, true);
-  assert.equal(bridgePlanOk.totalCost, 4 * COST_BRIDGE + 2 * COST_STREET);
+  assert.equal(bridgePlanOk.totalCost, 8 * COST_BRIDGE + 2 * COST_STREET);
   applyRoadPlan(terrain, roads, zones, bridgePlanOk);
   assert.equal(roads[cellIndex(21, 20)], ROAD_BRIDGE_STREET);
 
-  for (let x = 30; x <= 34; x++) terrain.heights[cellIndex(x, 20)] = WATER_LEVEL - 0.8;
-  const bridge5 = computeRoadLineCells(29, 20, 35, 20);
-  const bridgePlanTooLong = planRoadStroke(terrain.heights, roads, zones, bridge5, 'bridge', STARTING_TREASURY);
+  // Span exceeding MAX_BRIDGE_LENGTH fails
+  const overLen = MAX_BRIDGE_LENGTH + 1;
+  for (let x = 30; x < 30 + overLen; x++) terrain.heights[cellIndex(x, 20)] = WATER_LEVEL - 0.8;
+  const bridgeTooLong = computeRoadLineCells(29, 20, 30 + overLen, 20);
+  const bridgePlanTooLong = planRoadStroke(terrain.heights, roads, zones, bridgeTooLong, 'bridge', STARTING_TREASURY);
   assert.equal(bridgePlanTooLong.allValid, false);
 
   // Sandbox unlimited money bypasses treasury cap
@@ -931,5 +940,194 @@ test('Population trend arrow and effective quality resolution obey Low/Medium/Hi
   assert.equal(highSoftware.allowSsao, false);
 });
 
+test('Straight road path mode, upgrade-only road planning, high industrial zones, healthcare facilities, loans, coverage stats, and save compatibility', () => {
+  // Straight road line cells vs L-shaped
+  const straight = computeRoadLineCells(10, 10, 14, 12, 'straight');
+  assert.equal(straight.length, 7);
+  assert.deepEqual(straight[0], { gx: 10, gz: 10 });
+  assert.deepEqual(straight[straight.length - 1], { gx: 14, gz: 12 });
+  for (let i = 1; i < straight.length; i++) {
+    const manhattan = Math.abs(straight[i].gx - straight[i - 1].gx) + Math.abs(straight[i].gz - straight[i - 1].gz);
+    assert.equal(manhattan, 1, 'straight staircase remains 4-connected');
+  }
+  const lShaped = computeRoadLineCells(10, 10, 14, 12, 'l_shaped');
+  assert.notDeepEqual(straight, lShaped, 'straight diagonal staircase differs from L-shaped');
 
+  // Flat terrain for placement & upgrade-only checks
+  const terrain = generateTerrain('upgrade-test');
+  for (let i = 0; i < TOTAL_CELLS; i++) {
+    terrain.heights[i] = 1.6;
+  }
+  const roads = new Uint8Array(TOTAL_CELLS);
+  const zones = new Uint8Array(TOTAL_CELLS);
+  roads[cellIndex(20, 20)] = ROAD_STREET;
+  roads[cellIndex(21, 20)] = ROAD_STREET;
 
+  const upgradePlan = planRoadStroke(
+    terrain.heights,
+    roads,
+    zones,
+    [
+      { gx: 20, gz: 20 },
+      { gx: 21, gz: 20 },
+      { gx: 22, gz: 20 },
+    ],
+    'avenue',
+    5000,
+    false,
+    true
+  );
+  assert.equal(upgradePlan.cells[0].valid, true);
+  assert.equal(upgradePlan.cells[0].targetCode, ROAD_AVENUE);
+  assert.equal(upgradePlan.cells[1].valid, true);
+  assert.equal(upgradePlan.cells[2].valid, false, 'upgradeOnly rejects empty terrain cell');
+  assert.equal(upgradePlan.cells[2].targetCode, ROAD_NONE);
+  assert.equal(upgradePlan.totalCost, (COST_AVENUE - COST_STREET) * 2);
+
+  // Hospital & Medical Center (2x2 healthcare facilities)
+  assert.equal(FACILITY_DEFS.hospital.uiCategory, 'healthcare');
+  assert.equal(FACILITY_DEFS.hospital.footprint, 2);
+  assert.equal(FACILITY_DEFS.medical_center.uiCategory, 'healthcare');
+  assert.equal(FACILITY_DEFS.medical_center.footprint, 2);
+
+  const facilities: FacilityRecord[] = [];
+  const buildings: BuildingRecord[] = [];
+  const hospCheck = canPlaceFacility(terrain.heights, roads, facilities, 25, 25, 'hospital', 10000, false);
+  assert.equal(hospCheck.valid, true);
+  const placedHosp = placeFacility(terrain, roads, zones, buildings, facilities, 1, 25, 25, 'hospital', 10000, false);
+  assert.ok(placedHosp.placed !== null);
+  assert.equal(placedHosp.placed.footprint, 2);
+  // Overlapping cell (26,26) must fail placement
+  assert.equal(canPlaceFacility(terrain.heights, roads, facilities, 26, 26, 'medical_center', 10000, false).valid, false);
+  // Separate 2x2 cell succeeds
+  const placedMed = placeFacility(terrain, roads, zones, buildings, facilities, 2, 30, 30, 'medical_center', 10000, false);
+  assert.ok(placedMed.placed !== null);
+
+  // High-density industrial zone & building economy + loan interest
+  const indRes = applyZoneCells(terrain, roads, zones, [{ gx: 20, gz: 21 }, { gx: 21, gz: 21 }], ZONE_IND_HIGH);
+  assert.equal(indRes.changed, true);
+  assert.equal(indRes.changedZoneCells.length, 2);
+  assert.equal(zones[cellIndex(20, 21)], ZONE_IND_HIGH);
+
+  const indBuilding = makeBuilding({
+    id: 50,
+    zoneCode: ZONE_IND_HIGH,
+    level: 2,
+    gx: 20,
+    gz: 21,
+    hasPower: true,
+    hasWater: true,
+  });
+  const fields = createCityFieldState();
+  stepRoadComponentsBFS(roads, fields, TOTAL_CELLS * 8);
+  stepCityFieldsSlice(terrain.heights, roads, [indBuilding], facilities, 100, 1, 0, fields, 64);
+
+  const noLoanEval = evaluateCityEconomyAndDemand(
+    roads,
+    [indBuilding],
+    facilities,
+    { residential: 9, commercial: 9, industrial: 9 },
+    100,
+    0,
+    'relaxed',
+    { powerCapacity: 300, powerDemand: 40, waterCapacity: 300, waterDemand: 30, abandonedCount: 0, unpoweredCount: 0, unwateredCount: 0 },
+    fields,
+    false,
+    0,
+    0
+  );
+  assert.ok(indBuilding.jobs > 100, 'high-density industrial generates strong job count');
+  assert.equal(noLoanEval.metrics.expenseLoanInterest, 0);
+
+  const withLoanEval = evaluateCityEconomyAndDemand(
+    roads,
+    [indBuilding],
+    facilities,
+    { residential: 9, commercial: 9, industrial: 9 },
+    100,
+    0,
+    'relaxed',
+    { powerCapacity: 300, powerDemand: 40, waterCapacity: 300, waterDemand: 30, abandonedCount: 0, unpoweredCount: 0, unwateredCount: 0 },
+    fields,
+    false,
+    0,
+    10000
+  );
+  assert.equal(withLoanEval.metrics.expenseLoanInterest, 100, '1% monthly loan interest on $10,000 = $100');
+  assert.equal(withLoanEval.metrics.monthlyExpenses, noLoanEval.metrics.monthlyExpenses + 100);
+
+  const coverage = computeCategoryCoverageStats([indBuilding], fields, withLoanEval.metrics);
+  assert.equal(coverage.electricity, '100%');
+  assert.equal(coverage.water, '100%');
+  assert.equal(coverage.healthcare, '100%');
+
+  // Save compatibility: present loanPrincipal & omitted loanPrincipal
+  const w = createNewCityWorld('loan-save', 'relaxed', false);
+  w.sim.loanPrincipal = 15000;
+  const encoded = serializeCitySave(w);
+  assert.equal(encoded.loanPrincipal, 15000);
+  const decoded = validateAndDecodeCitySave(encoded);
+  assert.ok(decoded !== null);
+  assert.equal(decoded.sim.loanPrincipal, 15000);
+
+  const legacyEncoded = { ...encoded };
+  delete legacyEncoded.loanPrincipal;
+  const legacyDecoded = validateAndDecodeCitySave(legacyEncoded);
+  assert.ok(legacyDecoded !== null);
+  assert.equal(legacyDecoded.sim.loanPrincipal, 0, 'omitted loanPrincipal defaults cleanly to 0');
+});
+
+test('day-night visual cycle lasts under 15 minutes and showcase diorama creates valid river bridges, houses, and landmarks', () => {
+  assert.ok(
+    DAY_NIGHT_CYCLE_DURATION_SEC >= 600 && DAY_NIGHT_CYCLE_DURATION_SEC <= 900,
+    'visual day-night cycle should sit comfortably between 10 and 15 minutes at 1x'
+  );
+  assert.ok(
+    DAY_NIGHT_CYCLE_DURATION_SEC > DAY_CYCLE_DURATION_SEC * 10,
+    'visual day-night cycle should advance smoothly slower than calendar day ticks'
+  );
+
+  // Verify stepSimulation decouples dayTime from DAY_CYCLE_DURATION_SEC
+  const { terrain, roads, zones } = makeFlatWorld();
+  const simWorld = {
+    terrain,
+    roads,
+    zones,
+    buildings: [] as BuildingRecord[],
+    facilities: [] as FacilityRecord[],
+    treasury: STARTING_TREASURY,
+    nextBuildingId: 1,
+    nextFacilityId: 1,
+  };
+  const sim = createInitialSimState('relaxed', false);
+  const startDayTime = sim.dayTime;
+  const fields = createCityFieldState();
+  for (let i = 0; i < 100; i++) {
+    stepSimulation(sim, simWorld, fields, 0.1, 10, () => 0.5);
+  }
+  const elapsedDayTime = sim.dayTime - startDayTime;
+  assert.ok(
+    Math.abs(elapsedDayTime - 10.0 / DAY_NIGHT_CYCLE_DURATION_SEC) < 0.002,
+    'dayTime should advance proportionally to DAY_NIGHT_CYCLE_DURATION_SEC'
+  );
+
+  // Showcase diorama validation
+  const showcase = createShowcaseCityWorld();
+  assert.ok(showcase.buildings.length >= 40, 'expected abundant showcase houses & downtown towers');
+  assert.ok(
+    showcase.facilities.some((f) => f.type === 'city_hall') &&
+      showcase.facilities.some((f) => f.type === 'university') &&
+      showcase.facilities.some((f) => f.type === 'stadium'),
+    'expected upgraded civic landmarks in showcase'
+  );
+  let bridgeCells = 0;
+  for (let i = 0; i < showcase.roads.length; i++) {
+    if (isBridgeCode(showcase.roads[i])) bridgeCells++;
+  }
+  assert.ok(bridgeCells >= 4, 'expected bridge spans across the showcase river');
+  assert.equal(showcase.sim.metrics.unpoweredCount, 0, 'expected 100% power coverage on showcase');
+  assert.equal(showcase.sim.metrics.unwateredCount, 0, 'expected 100% water coverage on showcase');
+  for (let i = 0; i < TOTAL_CELLS; i++) {
+    assert.ok(Number.isFinite(showcase.terrain.heights[i]), 'showcase terrain heights must be finite');
+  }
+});

@@ -27,7 +27,14 @@ import {
   isBridgeCode,
 } from './roads';
 import { cellIndex, cellToWorld, getCellHeight, isValidCell } from './terrain';
-import { ZONE_COM_HIGH, ZONE_COM_LOW, ZONE_IND, ZONE_RES_HIGH, ZONE_RES_LOW } from './zones';
+import {
+  ZONE_COM_HIGH,
+  ZONE_COM_LOW,
+  ZONE_IND,
+  ZONE_IND_HIGH,
+  ZONE_RES_HIGH,
+  ZONE_RES_LOW,
+} from './zones';
 
 export interface RoadGraphNode {
   id: number;
@@ -759,10 +766,9 @@ function updateVehicleTransform(
   v.z = baseZ + rightZ * sideSign * laneDist;
   v.yaw = Math.atan2(dx, dz);
 
-  const onBridge = isBridgeCode(c0.code) || isBridgeCode(c1.code);
   const y0 = isBridgeCode(c0.code) ? WATER_LEVEL + 0.44 : getCellHeight(heights, c0.gx, c0.gz) + 0.085;
   const y1 = isBridgeCode(c1.code) ? WATER_LEVEL + 0.44 : getCellHeight(heights, c1.gx, c1.gz) + 0.085;
-  v.y = onBridge ? Math.max(y0, y1) : y0 + (y1 - y0) * frac;
+  v.y = y0 + (y1 - y0) * frac;
 
   const curCell = frac < 0.5 ? c0 : c1;
   v.gx = curCell.gx;
@@ -787,6 +793,10 @@ export class TrafficSimulation {
   private overloadedStreetCount = 0;
   private overloadedStreetCell: { gx: number; gz: number } | null = null;
   private maxCongestion = 0;
+  private vehiclesByIdPool = new Map<number, VehicleAgent>();
+  private lanesPool = new Map<string, VehicleAgent[]>();
+  private laneBucketPool: VehicleAgent[][] = [];
+  private edgeCountsScratch = new Uint16Array(0);
 
   constructor(roads: Uint8Array) {
     this.graph = buildRoadGraph(roads, this.graphVersion);
@@ -899,7 +909,7 @@ export class TrafficSimulation {
         resNodes.push(node);
       } else if (b.zoneCode === ZONE_COM_LOW || b.zoneCode === ZONE_COM_HIGH) {
         comNodes.push(node);
-      } else if (b.zoneCode === ZONE_IND) {
+      } else if (b.zoneCode === ZONE_IND || b.zoneCode === ZONE_IND_HIGH) {
         indNodes.push(node);
       }
     }
@@ -1043,7 +1053,8 @@ export class TrafficSimulation {
     }
 
     // 2. Process bounded per-frame A* pathfinding queue (<= 4ms & <= 18 reqs)
-    const vehiclesById = new Map<number, VehicleAgent>();
+    const vehiclesById = this.vehiclesByIdPool;
+    vehiclesById.clear();
     for (let i = 0; i < this.vehicles.length; i++) {
       vehiclesById.set(this.vehicles[i].id, this.vehicles[i]);
     }
@@ -1056,10 +1067,17 @@ export class TrafficSimulation {
     );
 
     // Drop any vehicles whose queued path had no valid route after processing
-    this.vehicles = this.vehicles.filter((v) => v.waitingForRoute || v.route.length > 0);
+    for (let i = this.vehicles.length - 1; i >= 0; i--) {
+      const v = this.vehicles[i];
+      if (!v.waitingForRoute && v.route.length === 0) {
+        this.vehicles.splice(i, 1);
+      }
+    }
 
-    // 3. Lane headway grouping & movement
-    const lanes = new Map<string, VehicleAgent[]>();
+    // 3. Lane headway grouping & movement (reusing lane buckets to prevent GC churn)
+    const lanes = this.lanesPool;
+    let poolIdx = 0;
+    lanes.clear();
     for (let i = 0; i < this.vehicles.length; i++) {
       const v = this.vehicles[i];
       if (v.waitingForRoute || v.route.length === 0) continue;
@@ -1068,9 +1086,19 @@ export class TrafficSimulation {
       const edge = this.graph.edges[step.edgeId];
       if (!edge) continue;
       const key = `${step.edgeId}:${step.forward ? 1 : 0}:${edge.lanes >= 2 ? v.laneSlot : 0}`;
-      const arr = lanes.get(key) ?? [];
+      let arr = lanes.get(key);
+      if (!arr) {
+        arr = this.laneBucketPool[poolIdx];
+        if (!arr) {
+          arr = [];
+          this.laneBucketPool.push(arr);
+        } else {
+          arr.length = 0;
+        }
+        poolIdx++;
+        lanes.set(key, arr);
+      }
       arr.push(v);
-      lanes.set(key, arr);
     }
 
     for (const laneVehicles of lanes.values()) {
@@ -1173,13 +1201,23 @@ export class TrafficSimulation {
       }
     }
 
-    this.vehicles = this.vehicles.filter((v) => v.waitingForRoute || v.route.length > 0);
+    for (let i = this.vehicles.length - 1; i >= 0; i--) {
+      const v = this.vehicles[i];
+      if (!v.waitingForRoute && v.route.length === 0) {
+        this.vehicles.splice(i, 1);
+      }
+    }
 
     // 4. Compute per-edge congestion & write cellCongestion
-    if (this.edgeCongestion.length !== this.graph.edges.length) {
-      this.edgeCongestion = new Float32Array(this.graph.edges.length);
+    const edgeCountLen = this.graph.edges.length;
+    if (this.edgeCongestion.length !== edgeCountLen) {
+      this.edgeCongestion = new Float32Array(edgeCountLen);
     }
-    const edgeCounts = new Uint16Array(this.graph.edges.length);
+    if (this.edgeCountsScratch.length < edgeCountLen) {
+      this.edgeCountsScratch = new Uint16Array(Math.max(edgeCountLen, 64));
+    }
+    const edgeCounts = this.edgeCountsScratch;
+    edgeCounts.fill(0, 0, edgeCountLen);
     for (let i = 0; i < this.vehicles.length; i++) {
       const v = this.vehicles[i];
       if (v.waitingForRoute) continue;
@@ -1447,17 +1485,75 @@ function vBox(
   return colorPart(g, colorHex);
 }
 
+function vWheel(x: number, y: number, z: number, radius = 0.025, width = 0.022): THREE.BufferGeometry {
+  const tire = new THREE.CylinderGeometry(radius, radius, width, 12);
+  tire.rotateZ(Math.PI / 2);
+  tire.translate(x, y + radius, z);
+  const rim = new THREE.CylinderGeometry(radius * 0.54, radius * 0.54, width + 0.004, 12);
+  rim.rotateZ(Math.PI / 2);
+  rim.translate(x, y + radius, z);
+  const merged = mergeGeometries([colorPart(tire, 0x20242a), colorPart(rim, 0x9aa4b0)], false);
+  return merged;
+}
+
 function buildCarGeometry(): THREE.BufferGeometry {
+  // Smooth contoured sedan side silhouette (Z is forward +Z, Y is up)
+  const bodyShape = new THREE.Shape();
+  bodyShape.moveTo(-0.145, 0.022);
+  bodyShape.lineTo(0.145, 0.022);
+  bodyShape.quadraticCurveTo(0.156, 0.048, 0.146, 0.068);
+  bodyShape.lineTo(0.088, 0.082);
+  bodyShape.lineTo(0.042, 0.128);
+  bodyShape.lineTo(-0.064, 0.128);
+  bodyShape.lineTo(-0.118, 0.084);
+  bodyShape.lineTo(-0.146, 0.072);
+  bodyShape.quadraticCurveTo(-0.154, 0.046, -0.145, 0.022);
+
+  const body = new THREE.ExtrudeGeometry(bodyShape, {
+    depth: 0.144,
+    bevelEnabled: true,
+    bevelSegments: 2,
+    steps: 1,
+    bevelSize: 0.008,
+    bevelThickness: 0.008,
+    curveSegments: 6,
+  });
+  body.translate(0, 0, -0.072);
+  body.rotateY(-Math.PI / 2);
+
+  // Sloped tinted cabin greenhouse
+  const glassShape = new THREE.Shape();
+  glassShape.moveTo(-0.098, 0.082);
+  glassShape.lineTo(0.078, 0.082);
+  glassShape.lineTo(0.038, 0.122);
+  glassShape.lineTo(-0.06, 0.122);
+  glassShape.closePath();
+
+  const cabin = new THREE.ExtrudeGeometry(glassShape, {
+    depth: 0.126,
+    bevelEnabled: true,
+    bevelSegments: 2,
+    steps: 1,
+    bevelSize: 0.005,
+    bevelThickness: 0.005,
+    curveSegments: 4,
+  });
+  cabin.translate(0, 0, -0.063);
+  cabin.rotateY(-Math.PI / 2);
+
   const parts: THREE.BufferGeometry[] = [
-    // Chassis (white base so instanceColor tints cleanly)
-    vBox(0.16, 0.065, 0.3, 0, 0.025, 0, 0xffffff),
-    // Cabin glass
-    vBox(0.13, 0.055, 0.16, 0, 0.09, -0.02, 0x42576b),
-    // Wheels
-    vBox(0.03, 0.04, 0.06, -0.08, 0, 0.09, 0x22262b),
-    vBox(0.03, 0.04, 0.06, 0.08, 0, 0.09, 0x22262b),
-    vBox(0.03, 0.04, 0.06, -0.08, 0, -0.09, 0x22262b),
-    vBox(0.03, 0.04, 0.06, 0.08, 0, -0.09, 0x22262b),
+    colorPart(body, 0xffffff),
+    colorPart(cabin, 0x3b4e63),
+    // Subtle front headlights & rear taillights
+    vBox(0.032, 0.014, 0.012, -0.048, 0.052, 0.15, 0xf8f3d4),
+    vBox(0.032, 0.014, 0.012, 0.048, 0.052, 0.15, 0xf8f3d4),
+    vBox(0.034, 0.014, 0.012, -0.048, 0.056, -0.15, 0xd94848),
+    vBox(0.034, 0.014, 0.012, 0.048, 0.056, -0.15, 0xd94848),
+    // 12-segment wheels + hubcaps
+    vWheel(-0.078, 0, 0.092, 0.023, 0.022),
+    vWheel(0.078, 0, 0.092, 0.023, 0.022),
+    vWheel(-0.078, 0, -0.092, 0.023, 0.022),
+    vWheel(0.078, 0, -0.092, 0.023, 0.022),
   ];
   const merged = mergeGeometries(parts, false);
   parts.forEach((p) => p.dispose());
@@ -1466,18 +1562,52 @@ function buildCarGeometry(): THREE.BufferGeometry {
 }
 
 function buildTruckGeometry(): THREE.BufferGeometry {
+  const cargoShape = new THREE.Shape();
+  cargoShape.moveTo(-0.175, 0.042);
+  cargoShape.lineTo(0.058, 0.042);
+  cargoShape.lineTo(0.058, 0.168);
+  cargoShape.lineTo(-0.175, 0.168);
+  cargoShape.closePath();
+  const cargo = new THREE.ExtrudeGeometry(cargoShape, {
+    depth: 0.168,
+    bevelEnabled: true,
+    bevelSegments: 2,
+    steps: 1,
+    bevelSize: 0.008,
+    bevelThickness: 0.008,
+  });
+  cargo.translate(0, 0, -0.084);
+  cargo.rotateY(-Math.PI / 2);
+
+  // Rounded aerodynamic cab with roof deflector
+  const cabShape = new THREE.Shape();
+  cabShape.moveTo(0.068, 0.035);
+  cabShape.lineTo(0.168, 0.035);
+  cabShape.lineTo(0.172, 0.092);
+  cabShape.lineTo(0.152, 0.145);
+  cabShape.lineTo(0.068, 0.16);
+  cabShape.closePath();
+  const cab = new THREE.ExtrudeGeometry(cabShape, {
+    depth: 0.152,
+    bevelEnabled: true,
+    bevelSegments: 2,
+    steps: 1,
+    bevelSize: 0.007,
+    bevelThickness: 0.007,
+  });
+  cab.translate(0, 0, -0.076);
+  cab.rotateY(-Math.PI / 2);
+
   const parts: THREE.BufferGeometry[] = [
-    // Cargo box (white base tinted by instanceColor)
-    vBox(0.18, 0.13, 0.24, 0, 0.04, -0.06, 0xffffff),
-    // Cab front (+Z)
-    vBox(0.165, 0.105, 0.1, 0, 0.035, 0.12, 0xdbe2e8),
-    // Windshield
-    vBox(0.145, 0.04, 0.02, 0, 0.09, 0.165, 0x3b4d5e),
-    // Wheels
-    vBox(0.035, 0.045, 0.065, -0.09, 0, 0.11, 0x202328),
-    vBox(0.035, 0.045, 0.065, 0.09, 0, 0.11, 0x202328),
-    vBox(0.035, 0.045, 0.065, -0.09, 0, -0.1, 0x202328),
-    vBox(0.035, 0.045, 0.065, 0.09, 0, -0.1, 0x202328),
+    colorPart(cargo, 0xffffff),
+    colorPart(cab, 0xdbe2e8),
+    vBox(0.142, 0.042, 0.016, 0, 0.092, 0.164, 0x3b4d5e),
+    vBox(0.03, 0.014, 0.012, -0.052, 0.05, 0.172, 0xf8f3d4),
+    vBox(0.03, 0.014, 0.012, 0.052, 0.05, 0.172, 0xf8f3d4),
+    vWheel(-0.088, 0, 0.115, 0.026, 0.025),
+    vWheel(0.088, 0, 0.115, 0.026, 0.025),
+    vWheel(-0.088, 0, -0.105, 0.026, 0.025),
+    vWheel(0.088, 0, -0.105, 0.026, 0.025),
   ];
   const merged = mergeGeometries(parts, false);
   parts.forEach((p) => p.dispose());
@@ -1500,11 +1630,15 @@ function buildHeadlightGeometry(): THREE.BufferGeometry {
 }
 
 function buildPedestrianGeometry(): THREE.BufferGeometry {
-  const head = new THREE.SphereGeometry(0.032, 6, 4);
-  head.translate(0, 0.145, 0);
+  const head = new THREE.SphereGeometry(0.031, 10, 8);
+  head.translate(0, 0.146, 0);
+  const torso = new THREE.CylinderGeometry(0.026, 0.032, 0.072, 10);
+  torso.translate(0, 0.09, 0);
+  const legs = new THREE.CylinderGeometry(0.024, 0.02, 0.056, 10);
+  legs.translate(0, 0.028, 0);
   const parts: THREE.BufferGeometry[] = [
-    vBox(0.055, 0.07, 0.04, 0, 0.055, 0, 0xffffff), // torso tinted by instanceColor
-    vBox(0.045, 0.055, 0.035, 0, 0, 0, 0x3b4252), // legs
+    colorPart(torso, 0xffffff), // torso tinted by instanceColor
+    colorPart(legs, 0x3b4252), // legs
     colorPart(head, 0xf2d1b3), // head
   ];
   const merged = mergeGeometries(parts, false);
@@ -1548,9 +1682,9 @@ export class TrafficRenderer {
 
     const vehicleMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
-      roughness: 0.55,
-      metalness: 0.15,
-      flatShading: true,
+      roughness: 0.42,
+      metalness: 0.2,
+      flatShading: false,
     });
 
     const carGeo = buildCarGeometry();
@@ -1583,8 +1717,8 @@ export class TrafficRenderer {
     const pedGeo = buildPedestrianGeometry();
     const pedMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
-      roughness: 0.85,
-      flatShading: true,
+      roughness: 0.78,
+      flatShading: false,
     });
     this.pedMesh = new THREE.InstancedMesh(pedGeo, pedMat, MAX_PEDESTRIANS);
     this.pedMesh.castShadow = true;

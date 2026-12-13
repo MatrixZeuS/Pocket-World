@@ -2,19 +2,33 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { CityUI } from './components/CityUI';
 import { AssetLoadingState } from './game/assetManager';
 import { GameMode } from './game/cityModel';
-import { DEFAULT_CITY_SETTINGS, INITIAL_DEMAND, STARTING_TREASURY } from './game/constants';
+import { DEFAULT_CITY_SETTINGS, GRID_SIZE, INITIAL_DEMAND, STARTING_TREASURY, TOTAL_CELLS } from './game/constants';
 import { CityEngine, CityHudSnapshot } from './game/engine';
-import { FACILITY_DEFS, FacilityType, VALID_FACILITY_TYPES } from './game/facilities';
-import { DockCategory } from './game/input';
-import { RoadToolMode } from './game/roads';
+import { FACILITY_DEFS, FacilityType, FacilityUiCategory, VALID_FACILITY_TYPES } from './game/facilities';
+import { DockCategory, isFacilityDockCategory } from './game/input';
+import { OverlayMode } from './game/overlays';
+import { RoadPathMode, RoadToolMode } from './game/roads';
 import { loadCitySaveFromStorage } from './game/save';
 import { SimSpeed, createEmptyMetrics, formatSimDate } from './game/sim';
 import { ZonePaintMode, ZoneType } from './game/zones';
+
+const INITIAL_CATEGORY_COVERAGE: Record<FacilityUiCategory, string> = {
+  electricity: 'Supply: 100%',
+  water: 'Supply: 100%',
+  garbage: 'Coverage: 100%',
+  healthcare: 'Coverage: 100%',
+  fire: 'Coverage: 100%',
+  police: 'Coverage: 100%',
+  education: 'Coverage: 100%',
+  parks: 'Coverage: 100%',
+  landmarks: 'Coverage: 0%',
+};
 
 export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<CityEngine | null>(null);
   const initialSave = useRef(loadCitySaveFromStorage());
+  const prevBuildCategoryRef = useRef<DockCategory>('roads');
 
   const [phase, setPhase] = useState<'title' | 'playing'>(() => {
     const params = new URLSearchParams(window.location.search);
@@ -32,6 +46,8 @@ export default function App() {
 
   const [category, setCategory] = useState<DockCategory>('roads');
   const [roadMode, setRoadMode] = useState<RoadToolMode>('street');
+  const [roadPathMode, setRoadPathMode] = useState<RoadPathMode>('l_shaped');
+  const [roadUpgradeMode, setRoadUpgradeMode] = useState<boolean>(false);
   const [zoneType, setZoneType] = useState<ZoneType>('res_low');
   const [zonePaintMode, setZonePaintMode] = useState<ZonePaintMode>('brush');
   const [brushSize, setBrushSize] = useState<number>(1);
@@ -56,6 +72,7 @@ export default function App() {
     metrics: createEmptyMetrics(),
     taxRates: { ...initialSave.current.sim.taxRates },
     serviceBudgetPct: initialSave.current.sim.serviceBudgetPct,
+    loanPrincipal: initialSave.current.sim.loanPrincipal ?? 0,
     budgetHistory: [...initialSave.current.sim.budgetHistory],
     unlockedMilestones: [...initialSave.current.sim.unlockedMilestones],
     milestoneBanner: null,
@@ -63,12 +80,24 @@ export default function App() {
     advisorTips: [],
     advisorDismissed: false,
     seed: initialSave.current.terrain.seed,
+    hasSavedCity:
+      initialSave.current.buildings.length > 0 ||
+      initialSave.current.facilities.length > 0 ||
+      initialSave.current.roads.some((r) => r !== 0) ||
+      initialSave.current.zones.some((z) => z !== 0),
+    savedCityMeta: null,
     canUndo: false,
     canRedo: false,
     buildingCount: initialSave.current.buildings.length,
     facilityCount: initialSave.current.facilities.length,
     roadCount: 0,
     zonedCount: 0,
+    categoryCoverage: { ...INITIAL_CATEGORY_COVERAGE },
+    camYawRad: 0,
+    camFocusCell: { gx: Math.floor(GRID_SIZE / 2), gz: Math.floor(GRID_SIZE / 2) },
+    minimapGrid: new Uint8Array(TOTAL_CELLS),
+    minimapVersion: 0,
+    worldCallouts: [],
     livePreviewCost: null,
     livePreviewCount: 0,
     livePreviewValid: true,
@@ -130,34 +159,76 @@ export default function App() {
     engineRef.current?.setToolState({
       category,
       roadMode,
+      roadPathMode,
+      roadUpgradeMode,
       zoneType,
       zonePaintMode,
       brushSize,
       facilityType,
     });
-  }, [category, roadMode, zoneType, zonePaintMode, brushSize, facilityType]);
+  }, [category, roadMode, roadPathMode, roadUpgradeMode, zoneType, zonePaintMode, brushSize, facilityType]);
 
   const handleSelectCategory = useCallback(
     (nextCat: DockCategory) => {
+      if (nextCat !== 'info' && nextCat !== 'bulldoze') {
+        prevBuildCategoryRef.current = nextCat;
+      }
       setCategory(nextCat);
-      if (nextCat === 'utilities' || nextCat === 'services' || nextCat === 'parks') {
-        if (FACILITY_DEFS[facilityType].category !== nextCat) {
-          const first = VALID_FACILITY_TYPES.find((t) => FACILITY_DEFS[t].category === nextCat);
+      if (nextCat !== 'info' && hud.overlayMode !== 'none') {
+        // Keep overlay if user just selected a build tool unless exiting explicitly, or let user keep inspecting
+      }
+      if (isFacilityDockCategory(nextCat)) {
+        if (FACILITY_DEFS[facilityType].uiCategory !== nextCat) {
+          const first = VALID_FACILITY_TYPES.find((t) => FACILITY_DEFS[t].uiCategory === nextCat);
           if (first) setFacilityType(first);
         }
       }
     },
-    [facilityType]
+    [facilityType, hud.overlayMode]
   );
 
-  const handleStart = useCallback((chosenMode: GameMode, chosenSandbox: boolean) => {
+  const handleToggleBulldoze = useCallback(() => {
+    setCategory((curr) => (curr === 'bulldoze' ? prevBuildCategoryRef.current : 'bulldoze'));
+  }, []);
+
+  const handleEnterInfoView = useCallback(
+    (initialOverlay?: OverlayMode) => {
+      setCategory('info');
+      if (initialOverlay) {
+        engineRef.current?.setOverlayMode(initialOverlay);
+      } else if (hud.overlayMode === 'none') {
+        engineRef.current?.setOverlayMode('power');
+      }
+    },
+    [hud.overlayMode]
+  );
+
+  const handleExitInfoView = useCallback(() => {
+    engineRef.current?.setOverlayMode('none');
+    engineRef.current?.clearInspectedInfo();
+    setCategory(prevBuildCategoryRef.current === 'info' ? 'roads' : prevBuildCategoryRef.current);
+  }, []);
+
+  const handleContinue = useCallback(() => {
     engineRef.current?.audio.unlockAndStart();
-    engineRef.current?.setModeAndSandbox(chosenMode, chosenSandbox);
+    engineRef.current?.continueSavedCity();
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
     setPhase('playing');
   }, []);
+
+  const handleStart = useCallback(
+    (chosenSeed: string, chosenMode: GameMode, chosenSandbox: boolean) => {
+      engineRef.current?.audio.unlockAndStart();
+      engineRef.current?.startNewCityFromTitle(chosenSeed, chosenMode, chosenSandbox);
+      if (document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur();
+      }
+      setPhase('playing');
+    },
+    []
+  );
 
   const handleExportJson = useCallback(() => {
     const jsonText = engineRef.current?.exportJson();
@@ -180,7 +251,11 @@ export default function App() {
       if (phase === 'title') {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
-          handleStart(hud.mode, hud.sandbox);
+          if (hud.hasSavedCity) {
+            handleContinue();
+          } else {
+            handleStart(hud.seed, hud.mode, hud.sandbox);
+          }
         }
         return;
       }
@@ -223,7 +298,7 @@ export default function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [phase, hud.simSpeed, hud.mode, hud.sandbox, handleStart]);
+  }, [phase, hud.simSpeed, hud.seed, hud.mode, hud.sandbox, hud.hasSavedCity, handleStart, handleContinue]);
 
   return (
     <main className="relative w-full h-full overflow-hidden">
@@ -238,6 +313,8 @@ export default function App() {
         webglError={webglError}
         category={category}
         roadMode={roadMode}
+        roadPathMode={roadPathMode}
+        roadUpgradeMode={roadUpgradeMode}
         zoneType={zoneType}
         zonePaintMode={zonePaintMode}
         brushSize={brushSize}
@@ -255,6 +332,7 @@ export default function App() {
         metrics={hud.metrics}
         taxRates={hud.taxRates}
         serviceBudgetPct={hud.serviceBudgetPct}
+        loanPrincipal={hud.loanPrincipal}
         budgetHistory={hud.budgetHistory}
         unlockedMilestones={hud.unlockedMilestones}
         milestoneBanner={hud.milestoneBanner}
@@ -262,12 +340,20 @@ export default function App() {
         advisorTips={hud.advisorTips}
         advisorDismissed={hud.advisorDismissed}
         seed={hud.seed}
+        hasSavedCity={hud.hasSavedCity}
+        savedCityMeta={hud.savedCityMeta}
         canUndo={hud.canUndo}
         canRedo={hud.canRedo}
         buildingCount={hud.buildingCount}
         facilityCount={hud.facilityCount}
         roadCount={hud.roadCount}
         zonedCount={hud.zonedCount}
+        categoryCoverage={hud.categoryCoverage}
+        camYawRad={hud.camYawRad}
+        camFocusCell={hud.camFocusCell}
+        minimapGrid={hud.minimapGrid}
+        minimapVersion={hud.minimapVersion}
+        worldCallouts={hud.worldCallouts}
         livePreviewCost={hud.livePreviewCost}
         livePreviewCount={hud.livePreviewCount}
         livePreviewValid={hud.livePreviewValid}
@@ -283,9 +369,15 @@ export default function App() {
         loadingState={loadingState}
         assetIcons={hud.assetIcons}
         assetFiles={hud.assetFiles}
+        onContinue={handleContinue}
         onStart={handleStart}
         onSelectCategory={handleSelectCategory}
+        onToggleBulldoze={handleToggleBulldoze}
+        onEnterInfoView={handleEnterInfoView}
+        onExitInfoView={handleExitInfoView}
         onSelectRoadMode={setRoadMode}
+        onSelectRoadPathMode={setRoadPathMode}
+        onToggleRoadUpgradeMode={() => setRoadUpgradeMode((v) => !v)}
         onSelectZoneType={setZoneType}
         onSelectZonePaintMode={setZonePaintMode}
         onSelectBrushSize={setBrushSize}
@@ -299,6 +391,9 @@ export default function App() {
         onSetModeAndSandbox={(mode, sandbox) => engineRef.current?.setModeAndSandbox(mode, sandbox)}
         onSetTaxRates={(rates) => engineRef.current?.setTaxRates(rates)}
         onSetServiceBudgetPct={(pct) => engineRef.current?.setServiceBudgetPct(pct)}
+        onTakeLoan={(amount) => engineRef.current?.takeLoan(amount)}
+        onRepayLoan={(amount) => engineRef.current?.repayLoan(amount)}
+        onFocusMinimapCell={(gx, gz) => engineRef.current?.focusMinimapCell(gx, gz)}
         onDismissAdvisor={() => engineRef.current?.dismissAdvisor()}
         onDismissMilestoneBanner={() => engineRef.current?.dismissMilestoneBanner()}
         onExportJson={handleExportJson}
