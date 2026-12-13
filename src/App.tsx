@@ -2,8 +2,15 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { CityUI } from './components/CityUI';
 import { AssetLoadingState } from './game/assetManager';
 import { GameMode } from './game/cityModel';
-import { DEFAULT_CITY_SETTINGS, GRID_SIZE, INITIAL_DEMAND, STARTING_TREASURY, TOTAL_CELLS } from './game/constants';
-import { CityEngine, CityHudSnapshot } from './game/engine';
+import {
+  DEFAULT_CITY_POLICIES,
+  DEFAULT_CITY_SETTINGS,
+  GRID_SIZE,
+  INITIAL_DEMAND,
+  STARTING_TREASURY,
+  TOTAL_CELLS,
+} from './game/constants';
+import { CityEngine, CityHudSnapshot, CursorPreviewState } from './game/engine';
 import { FACILITY_DEFS, FacilityType, FacilityUiCategory, VALID_FACILITY_TYPES } from './game/facilities';
 import { DockCategory, isFacilityDockCategory } from './game/input';
 import { OverlayMode } from './game/overlays';
@@ -20,15 +27,79 @@ const INITIAL_CATEGORY_COVERAGE: Record<FacilityUiCategory, string> = {
   fire: 'Coverage: 100%',
   police: 'Coverage: 100%',
   education: 'Coverage: 100%',
+  transit: 'Coverage: 0%',
   parks: 'Coverage: 100%',
   landmarks: 'Coverage: 0%',
 };
+
+const CursorPreviewPill = React.memo(function CursorPreviewPill({
+  subscribe,
+  category,
+  roadMode,
+  facilityType,
+  sandbox,
+}: {
+  subscribe: (fn: (preview: CursorPreviewState) => void) => () => void;
+  category: DockCategory;
+  roadMode: RoadToolMode;
+  facilityType: FacilityType;
+  sandbox: boolean;
+}) {
+  const [preview, setPreview] = useState<CursorPreviewState>({
+    cost: null,
+    count: 0,
+    valid: true,
+    hint: null,
+    cursorPos: null,
+  });
+
+  useEffect(() => subscribe(setPreview), [subscribe]);
+
+  if (preview.count <= 0 || !preview.cursorPos || typeof window === 'undefined') {
+    return null;
+  }
+
+  const left = Math.max(12, Math.min(window.innerWidth - 240, preview.cursorPos.x + 18));
+  const top = Math.max(66, Math.min(window.innerHeight - 110, preview.cursorPos.y - 38));
+
+  let label = `${preview.count} ${preview.count === 1 ? 'cell' : 'cells'}${preview.hint ? ` (${preview.hint})` : ''}`;
+  if (category === 'roads' && preview.cost !== null) {
+    const lengthPart = `${roadMode === 'flyover' ? 'Flyover' : 'Length'} ${preview.count} ${preview.count === 1 ? 'cell' : 'cells'}, $${sandbox ? 0 : preview.cost.toLocaleString()}`;
+    label = preview.hint ? `${lengthPart} (${preview.hint})` : preview.valid ? lengthPart : `${lengthPart} (Blocked)`;
+  } else if (category === 'sea_lanes' && preview.cost !== null) {
+    const lanePart = `Sea lane · ${preview.count} ${preview.count === 1 ? 'cell' : 'cells'}, $${sandbox ? 0 : preview.cost.toLocaleString()}`;
+    label = preview.hint ? `${lanePart} (${preview.hint})` : preview.valid ? lanePart : `${lanePart} (Water only)`;
+  } else if (category === 'bulldoze') {
+    label = `Bulldoze ${preview.count} ${preview.count === 1 ? 'cell' : 'cells'}`;
+  } else if (isFacilityDockCategory(category)) {
+    label = `${preview.hint ?? FACILITY_DEFS[facilityType].label} · $${sandbox ? 0 : (preview.cost ?? 0).toLocaleString()}`;
+  }
+
+  return (
+    <div
+      data-testid="cursor-cost-pill"
+      style={{ left, top }}
+      className={`fixed z-30 pointer-events-none px-3 py-1 rounded-[6px] bg-panel-base/95 shadow-[0_8px_24px_rgba(10,16,26,0.5)] border ${
+        preview.valid ? 'border-selection/70 text-text-title' : 'border-negative/70 text-negative'
+      }`}
+    >
+      <span className="text-[12px] font-semibold tabular-nums whitespace-nowrap">{label}</span>
+    </div>
+  );
+});
 
 export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<CityEngine | null>(null);
   const initialSave = useRef(loadCitySaveFromStorage());
-  const prevBuildCategoryRef = useRef<DockCategory>('roads');
+  const prevBuildCategoryRef = useRef<DockCategory>('select');
+  const previewListenersRef = useRef<Set<(preview: CursorPreviewState) => void>>(new Set());
+  const subscribeCursorPreview = useCallback((fn: (preview: CursorPreviewState) => void) => {
+    previewListenersRef.current.add(fn);
+    return () => {
+      previewListenersRef.current.delete(fn);
+    };
+  }, []);
 
   const [phase, setPhase] = useState<'title' | 'playing'>(() => {
     const params = new URLSearchParams(window.location.search);
@@ -44,7 +115,7 @@ export default function App() {
     backgroundUrl: null,
   });
 
-  const [category, setCategory] = useState<DockCategory>('roads');
+  const [category, setCategory] = useState<DockCategory>('select');
   const [roadMode, setRoadMode] = useState<RoadToolMode>('street');
   const [roadPathMode, setRoadPathMode] = useState<RoadPathMode>('l_shaped');
   const [roadUpgradeMode, setRoadUpgradeMode] = useState<boolean>(false);
@@ -110,9 +181,13 @@ export default function App() {
     settings: initialSave.current.settings
       ? { ...initialSave.current.settings }
       : { ...DEFAULT_CITY_SETTINGS },
+    policies: initialSave.current.sim.policies
+      ? { ...DEFAULT_CITY_POLICIES, ...initialSave.current.sim.policies }
+      : { ...DEFAULT_CITY_POLICIES },
     trafficStats: {
       activeVehicles: 0,
       activePedestrians: 0,
+      activeShips: 0,
       pathRequestsPerFrame: 0,
       pathComputeMs: 0,
       avgCommuteRatio: 1,
@@ -138,6 +213,11 @@ export default function App() {
 
     const engine = new CityEngine(container, {
       onHudSync: (snap) => setHud(snap),
+      onCursorPreviewChange: (preview) => {
+        for (const fn of previewListenersRef.current) {
+          fn(preview);
+        }
+      },
       onWebGLUnavailable: () => setWebglError(true),
       onLoadingStateChange: (st) => setLoadingState(st),
     });
@@ -206,7 +286,7 @@ export default function App() {
   const handleExitInfoView = useCallback(() => {
     engineRef.current?.setOverlayMode('none');
     engineRef.current?.clearInspectedInfo();
-    setCategory(prevBuildCategoryRef.current === 'info' ? 'roads' : prevBuildCategoryRef.current);
+    setCategory(prevBuildCategoryRef.current === 'info' ? 'select' : prevBuildCategoryRef.current);
   }, []);
 
   const handleContinue = useCallback(() => {
@@ -354,16 +434,17 @@ export default function App() {
         minimapGrid={hud.minimapGrid}
         minimapVersion={hud.minimapVersion}
         worldCallouts={hud.worldCallouts}
-        livePreviewCost={hud.livePreviewCost}
-        livePreviewCount={hud.livePreviewCount}
-        livePreviewValid={hud.livePreviewValid}
-        livePreviewHint={hud.livePreviewHint}
-        previewCursorPos={hud.previewCursorPos}
+        livePreviewCost={null}
+        livePreviewCount={0}
+        livePreviewValid={true}
+        livePreviewHint={null}
+        previewCursorPos={null}
         inspectedInfo={hud.inspectedInfo}
         noticeMessage={hud.noticeMessage}
         muted={hud.muted}
         volume={hud.volume}
         settings={hud.settings}
+        policies={hud.policies}
         trafficStats={hud.trafficStats}
         devStats={hud.devStats}
         loadingState={loadingState}
@@ -401,9 +482,22 @@ export default function App() {
         onToggleMute={() => engineRef.current?.setMuted(!hud.muted)}
         onSetVolume={(v) => engineRef.current?.setVolume(v)}
         onUpdateSettings={(partial) => engineRef.current?.setSettings(partial)}
+        onSetPolicyEnabled={(id, enabled) => engineRef.current?.setPolicyEnabled(id, enabled)}
+        onToggleFacilityEnabled={(id) => engineRef.current?.toggleFacilityEnabled(id)}
+        onBulldozeInspected={() => engineRef.current?.bulldozeInspectedCell()}
         onClearInspected={() => engineRef.current?.clearInspectedInfo()}
         onPlayUiSound={() => engineRef.current?.audio.playUiTick()}
       />
+
+      {phase === 'playing' && !webglError && !loadingState.active && (
+        <CursorPreviewPill
+          subscribe={subscribeCursorPreview}
+          category={category}
+          roadMode={roadMode}
+          facilityType={facilityType}
+          sandbox={hud.sandbox}
+        />
+      )}
     </main>
   );
 }

@@ -6,8 +6,10 @@ import { TerrainRenderer, isValidCell, worldToCell } from './terrain';
 import { ZonePaintMode, ZoneType } from './zones';
 
 export type DockCategory =
+  | 'select'
   | 'zones'
   | 'roads'
+  | 'sea_lanes'
   | 'electricity'
   | 'water'
   | 'garbage'
@@ -15,6 +17,7 @@ export type DockCategory =
   | 'fire'
   | 'police'
   | 'education'
+  | 'transit'
   | 'parks'
   | 'landmarks'
   | 'bulldoze'
@@ -29,6 +32,7 @@ export function isFacilityDockCategory(cat: DockCategory): boolean {
     cat === 'fire' ||
     cat === 'police' ||
     cat === 'education' ||
+    cat === 'transit' ||
     cat === 'parks' ||
     cat === 'landmarks'
   );
@@ -72,7 +76,7 @@ export class CityInputController {
 
   private isEnabled = false;
   private activeTool: ActiveToolState = {
-    category: 'roads',
+    category: 'select',
     roadMode: 'street',
     roadPathMode: 'l_shaped',
     roadUpgradeMode: false,
@@ -120,6 +124,16 @@ export class CityInputController {
   }
 
   public cancelActiveDrag(): void {
+    const releaseId = this.activePointerId ?? this.tapPointerId;
+    if (releaseId !== null) {
+      try {
+        if (this.domElement.hasPointerCapture(releaseId)) {
+          this.domElement.releasePointerCapture(releaseId);
+        }
+      } catch {
+        // Ignore if pointer capture already released
+      }
+    }
     this.tapPointerId = null;
     this.tapKind = null;
     if (!this.isDragging && this.activePointerId === null) return;
@@ -138,12 +152,7 @@ export class CityInputController {
     this.pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
     this.raycaster.setFromCamera(this.pointerNdc, this.camera.camera);
 
-    const chunkHits = this.raycaster.intersectObjects(this.terrainRenderer.chunkMeshes, false);
-    const point =
-      chunkHits.length > 0
-        ? chunkHits[0].point
-        : this.raycaster.intersectObject(this.terrainRenderer.waterRaycastPlane, false)[0]?.point;
-
+    const point = this.terrainRenderer.raycastTerrain(this.raycaster);
     if (!point) return null;
     const { gx, gz } = worldToCell(point.x, point.z);
     if (!isValidCell(gx, gz)) return null;
@@ -152,6 +161,24 @@ export class CityInputController {
 
   private bindEvents(): void {
     const canvas = this.domElement;
+
+    const capturePointer = (pointerId: number) => {
+      try {
+        canvas.setPointerCapture(pointerId);
+      } catch {
+        // Ignore synthetic or non-capturable pointer events
+      }
+    };
+
+    const releasePointer = (pointerId: number) => {
+      try {
+        if (canvas.hasPointerCapture(pointerId)) {
+          canvas.releasePointerCapture(pointerId);
+        }
+      } catch {
+        // Ignore if pointer capture already released
+      }
+    };
 
     const onContextMenu = (e: MouseEvent) => e.preventDefault();
 
@@ -179,11 +206,12 @@ export class CityInputController {
       this.callbacks.onPointerScreenPos?.({ x: e.clientX, y: e.clientY });
       this.callbacks.onHoverCell(cell);
 
-      if (this.activeTool.category === 'info') {
+      if (this.activeTool.category === 'info' || this.activeTool.category === 'select') {
         this.tapPointerId = e.pointerId;
         this.tapStartX = e.clientX;
         this.tapStartY = e.clientY;
         this.tapKind = 'info';
+        capturePointer(e.pointerId);
         return;
       }
 
@@ -192,6 +220,7 @@ export class CityInputController {
         this.tapStartX = e.clientX;
         this.tapStartY = e.clientY;
         this.tapKind = 'facility';
+        capturePointer(e.pointerId);
         return;
       }
 
@@ -199,6 +228,7 @@ export class CityInputController {
       this.isDragging = true;
       this.dragStartCell = { ...cell };
       this.dragCurrentCell = { ...cell };
+      capturePointer(e.pointerId);
       this.callbacks.onDragUpdate(this.dragStartCell, this.dragCurrentCell, true);
     };
 
@@ -209,6 +239,13 @@ export class CityInputController {
         this.callbacks.onPointerScreenPos?.({ x: e.clientX, y: e.clientY });
         const cell = this.raycastCell(e.clientX, e.clientY);
         if (!cell) return;
+        if (
+          this.dragCurrentCell &&
+          cell.gx === this.dragCurrentCell.gx &&
+          cell.gz === this.dragCurrentCell.gz
+        ) {
+          return;
+        }
         this.dragCurrentCell = { ...cell };
         this.callbacks.onHoverCell(cell);
         this.callbacks.onDragUpdate(this.dragStartCell, this.dragCurrentCell, false);
@@ -229,6 +266,7 @@ export class CityInputController {
         const kind = this.tapKind;
         this.tapPointerId = null;
         this.tapKind = null;
+        releasePointer(e.pointerId);
         if (dist <= 10) {
           const cell = this.raycastCell(e.clientX, e.clientY);
           if (cell) {
@@ -244,17 +282,19 @@ export class CityInputController {
 
       if (!this.isDragging || e.pointerId !== this.activePointerId) return;
       const start = this.dragStartCell;
-      const end = this.dragCurrentCell ?? start;
+      const end = this.raycastCell(e.clientX, e.clientY) ?? this.dragCurrentCell ?? start;
       this.isDragging = false;
       this.activePointerId = null;
       this.dragStartCell = null;
       this.dragCurrentCell = null;
+      releasePointer(e.pointerId);
       if (start && end) {
         this.callbacks.onDragCommit(start, end);
       }
     };
 
     const onPointerCancel = (e: PointerEvent) => {
+      releasePointer(e.pointerId);
       if (e.pointerId === this.tapPointerId) {
         this.tapPointerId = null;
         this.tapKind = null;

@@ -18,11 +18,13 @@ export type OverlayMode =
   | 'clinic'
   | 'school'
   | 'garbage'
+  | 'transit'
   | 'parks';
 
 export const OVERLAY_OPTIONS: ReadonlyArray<{ id: OverlayMode; label: string }> = [
   { id: 'none', label: 'None' },
   { id: 'traffic', label: 'Traffic' },
+  { id: 'transit', label: 'Transit' },
   { id: 'power', label: 'Power' },
   { id: 'water', label: 'Water' },
   { id: 'pollution', label: 'Pollution' },
@@ -106,6 +108,10 @@ export class OverlayRenderer {
   private abandonedMat: THREE.SpriteMaterial;
   private badgePool: THREE.Sprite[] = [];
   private currentMode: OverlayMode = 'none';
+  private meshDirty = true;
+  private cachedHeights: Float32Array | null = null;
+  private overlayPosBuf = new Float32Array(TOTAL_CELLS * 6 * 3);
+  private overlayUvBuf = new Float32Array(TOTAL_CELLS * 6 * 2);
   private lastBadgeSyncSec = -10;
   private activeBadgeCount = 0;
   private disposables: Array<{ dispose: () => void }> = [];
@@ -175,10 +181,18 @@ export class OverlayRenderer {
   }
 
   public rebuildMeshForTerrain(heights: Float32Array): void {
-    const vertsPerCell = 6;
-    const totalVerts = TOTAL_CELLS * vertsPerCell;
-    const positions = new Float32Array(totalVerts * 3);
-    const uvs = new Float32Array(totalVerts * 2);
+    this.cachedHeights = heights;
+    this.meshDirty = true;
+    if (this.currentMode === 'none') {
+      return;
+    }
+    this.flushMeshRebuild(heights);
+  }
+
+  private flushMeshRebuild(heights: Float32Array): void {
+    this.meshDirty = false;
+    const positions = this.overlayPosBuf;
+    const uvs = this.overlayUvBuf;
     const half = CELL_SIZE * 0.5;
 
     let vp = 0;
@@ -210,8 +224,15 @@ export class OverlayRenderer {
       }
     }
 
-    this.overlayGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    this.overlayGeo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    const posAttr = this.overlayGeo.getAttribute('position') as THREE.BufferAttribute | undefined;
+    const uvAttr = this.overlayGeo.getAttribute('uv') as THREE.BufferAttribute | undefined;
+    if (posAttr && uvAttr) {
+      posAttr.needsUpdate = true;
+      uvAttr.needsUpdate = true;
+    } else {
+      this.overlayGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      this.overlayGeo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    }
     this.overlayGeo.computeBoundingSphere();
   }
 
@@ -227,6 +248,10 @@ export class OverlayRenderer {
       this.overlayMesh.visible = false;
       fieldState.overlayDirty = false;
       return;
+    }
+
+    if (this.meshDirty) {
+      this.flushMeshRebuild(this.cachedHeights ?? heights);
     }
 
     this.overlayMesh.visible = true;
@@ -316,7 +341,9 @@ export class OverlayRenderer {
                     ? fieldState.school
                     : mode === 'garbage'
                       ? fieldState.garbage
-                      : fieldState.park;
+                      : mode === 'transit'
+                        ? fieldState.transit
+                        : fieldState.park;
           const v = field[idx];
           if (v > 0.03) {
             if (mode === 'fire') { r = 239; g = 68; b = 68; }
@@ -324,6 +351,7 @@ export class OverlayRenderer {
             else if (mode === 'clinic') { r = 20; g = 184; b = 166; }
             else if (mode === 'school') { r = 245; g = 158; b = 11; }
             else if (mode === 'garbage') { r = 101; g = 163; b = 13; }
+            else if (mode === 'transit') { r = 14; g = 165; b = 233; }
             else { r = 34; g = 197; b = 94; }
             a = Math.round(36 + v * 165);
           }

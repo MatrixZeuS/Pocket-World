@@ -8,6 +8,8 @@ export interface CitySnapshot {
   treeGrid: Uint8Array;
   trees: TreeInstance[];
   roads: Uint8Array;
+  flyovers: Uint8Array;
+  seaLanes: Uint8Array;
   zones: Uint8Array;
   buildings: BuildingRecord[];
   facilities: FacilityRecord[];
@@ -22,6 +24,8 @@ export function cloneCitySnapshot(snap: CitySnapshot): CitySnapshot {
     treeGrid: new Uint8Array(snap.treeGrid),
     trees: snap.trees.map((t) => ({ ...t })),
     roads: new Uint8Array(snap.roads),
+    flyovers: new Uint8Array(snap.flyovers),
+    seaLanes: new Uint8Array(snap.seaLanes),
     zones: new Uint8Array(snap.zones),
     buildings: snap.buildings.map((b) => ({ ...b })),
     facilities: snap.facilities.map((f) => ({ ...f })),

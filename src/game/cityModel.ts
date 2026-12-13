@@ -2,6 +2,8 @@ import { BuildingRecord, getBuildingCells } from './buildings';
 import {
   CLASSIC_ABANDON_TICKS,
   CLASSIC_NEGATIVE_MONTHS_LIMIT,
+  CityPolicies,
+  DEFAULT_CITY_POLICIES,
   GRID_SIZE,
   MILESTONES,
   MilestoneDef,
@@ -15,12 +17,14 @@ import {
   FacilityRecord,
   FacilityUiCategory,
   ServiceKind,
+  isFacilityOperational,
 } from './facilities';
 import {
   ROAD_AVENUE,
   ROAD_BRIDGE_AVENUE,
   ROAD_HIGHWAY,
   ROAD_NONE,
+  computeFlyoverAndSeaLaneUpkeep,
   computeRoadUpkeep,
   isBridgeCode,
 } from './roads';
@@ -67,7 +71,9 @@ export interface CityMetricsSummary {
   expenseRoads: number;
   expenseUtilities: number;
   expenseServices: number;
+  expensePolicies: number;
   expenseLoanInterest: number;
+  transitCoveragePct: number;
   serviceActiveFactor: number; // 0..1 (reduced in Classic crisis)
   abandonedCount: number;
   unpoweredCount: number;
@@ -78,17 +84,17 @@ export interface CityMetricsSummary {
 }
 
 export interface CityFieldState {
-  roadComponents: Int16Array; // -1 if not road, >=0 component id
+  roadComponents: Int32Array; // -1 if not road, >=0 component id
   componentCount: number;
   bfsDirty: boolean;
-  bfsQueue: Int16Array;
+  bfsQueue: Int32Array;
   bfsHead: number;
   bfsTail: number;
   bfsScanIdx: number;
   bfsInProgress: boolean;
   bfsNextCompId: number;
 
-  // Time-sliced 64x64 fields (0..1 normalized)
+  // Time-sliced GRID_SIZE x GRID_SIZE fields (0..1 normalized)
   pollution: Float32Array;
   noise: Float32Array;
   landValue: Float32Array;
@@ -99,6 +105,7 @@ export interface CityFieldState {
   clinic: Float32Array;
   school: Float32Array;
   garbage: Float32Array;
+  transit: Float32Array;
   park: Float32Array;
   landmark: Float32Array;
 
@@ -113,13 +120,13 @@ export interface CityFieldState {
 }
 
 export function createCityFieldState(): CityFieldState {
-  const roadComponents = new Int16Array(TOTAL_CELLS);
+  const roadComponents = new Int32Array(TOTAL_CELLS);
   roadComponents.fill(-1);
   return {
     roadComponents,
     componentCount: 0,
     bfsDirty: true,
-    bfsQueue: new Int16Array(TOTAL_CELLS),
+    bfsQueue: new Int32Array(TOTAL_CELLS),
     bfsHead: 0,
     bfsTail: 0,
     bfsScanIdx: 0,
@@ -136,6 +143,7 @@ export function createCityFieldState(): CityFieldState {
     clinic: new Float32Array(TOTAL_CELLS),
     school: new Float32Array(TOTAL_CELLS),
     garbage: new Float32Array(TOTAL_CELLS),
+    transit: new Float32Array(TOTAL_CELLS),
     park: new Float32Array(TOTAL_CELLS),
     landmark: new Float32Array(TOTAL_CELLS),
 
@@ -144,7 +152,7 @@ export function createCityFieldState(): CityFieldState {
 
     waterProximity: null,
     fieldCursorRow: 0,
-    sliceRowsPerStep: 8,
+    sliceRowsPerStep: 12,
     overlayDirty: true,
   };
 }
@@ -168,6 +176,7 @@ export function resetCityFieldState(state: CityFieldState): void {
   state.clinic.fill(0);
   state.school.fill(0);
   state.garbage.fill(0);
+  state.transit.fill(0);
   state.park.fill(0);
   state.landmark.fill(0);
   state.powerCoverage.fill(0);
@@ -280,35 +289,65 @@ export function ensureRoadComponentsComplete(roads: Uint8Array, state: CityField
   }
 }
 
+const _waterBfsQueue = new Int32Array(TOTAL_CELLS);
+const _waterBfsOrigin = new Int32Array(TOTAL_CELLS);
+const _waterBfsBestSq = new Int16Array(TOTAL_CELLS);
+
 export function computeWaterProximityField(heights: Float32Array): Float32Array {
   const out = new Float32Array(TOTAL_CELLS);
-  const waterCells: Array<{ gx: number; gz: number }> = [];
+  const maxDist = 7;
+  const maxDistSq = maxDist * maxDist;
+  _waterBfsBestSq.fill(maxDistSq + 1);
+  _waterBfsOrigin.fill(-1);
+
+  let qHead = 0;
+  let qTail = 0;
   for (let gz = 0; gz < GRID_SIZE; gz++) {
     for (let gx = 0; gx < GRID_SIZE; gx++) {
       if (isWaterCell(heights, gx, gz)) {
-        waterCells.push({ gx, gz });
+        const idx = cellIndex(gx, gz);
+        _waterBfsBestSq[idx] = 0;
+        _waterBfsOrigin[idx] = idx;
+        _waterBfsQueue[qTail++] = idx;
+        out[idx] = 1;
       }
     }
   }
-  if (waterCells.length === 0) return out;
+  if (qTail === 0) return out;
 
-  const maxDist = 7;
-  for (let gz = 0; gz < GRID_SIZE; gz++) {
-    for (let gx = 0; gx < GRID_SIZE; gx++) {
-      if (isWaterCell(heights, gx, gz)) {
-        out[cellIndex(gx, gz)] = 1;
-        continue;
+  while (qHead < qTail) {
+    const cIdx = _waterBfsQueue[qHead++];
+    const orig = _waterBfsOrigin[cIdx];
+    const ox = orig % GRID_SIZE;
+    const oz = (orig / GRID_SIZE) | 0;
+    const cx = cIdx % GRID_SIZE;
+    const cz = (cIdx / GRID_SIZE) | 0;
+
+    for (let dz = -1; dz <= 1; dz++) {
+      const nz = cz + dz;
+      if (nz < 0 || nz >= GRID_SIZE) continue;
+      for (let dx = -1; dx <= 1; dx++) {
+        if (dx === 0 && dz === 0) continue;
+        const nx = cx + dx;
+        if (nx < 0 || nx >= GRID_SIZE) continue;
+        const nIdx = cellIndex(nx, nz);
+        if (_waterBfsBestSq[nIdx] === 0) continue;
+        const odx = nx - ox;
+        const odz = nz - oz;
+        const dSq = odx * odx + odz * odz;
+        if (dSq <= maxDistSq && dSq < _waterBfsBestSq[nIdx]) {
+          _waterBfsBestSq[nIdx] = dSq;
+          _waterBfsOrigin[nIdx] = orig;
+          _waterBfsQueue[qTail++] = nIdx;
+        }
       }
-      let bestSq = maxDist * maxDist + 1;
-      for (let i = 0; i < waterCells.length; i++) {
-        const dx = waterCells[i].gx - gx;
-        const dz = waterCells[i].gz - gz;
-        const dSq = dx * dx + dz * dz;
-        if (dSq < bestSq) bestSq = dSq;
-      }
-      if (bestSq <= maxDist * maxDist) {
-        out[cellIndex(gx, gz)] = Math.max(0, 1 - Math.sqrt(bestSq) / maxDist);
-      }
+    }
+  }
+
+  for (let i = 0; i < TOTAL_CELLS; i++) {
+    const bSq = _waterBfsBestSq[i];
+    if (bSq > 0 && bSq <= maxDistSq) {
+      out[i] = Math.max(0, 1 - Math.sqrt(bSq) / maxDist);
     }
   }
   return out;
@@ -319,7 +358,7 @@ export function computeWaterProximityField(heights: Float32Array): Float32Array 
  */
 export function findConnectedRoadComponents(
   roads: Uint8Array,
-  roadComponents: Int16Array,
+  roadComponents: Int32Array,
   gx: number,
   gz: number,
   footprint: 1 | 2
@@ -409,7 +448,8 @@ export function distributeUtilities(
   nightFactor: number,
   mode: GameMode,
   state: CityFieldState,
-  advanceTicks: boolean
+  advanceTicks: boolean,
+  policies: CityPolicies = DEFAULT_CITY_POLICIES
 ): {
   powerCapacity: number;
   powerDemand: number;
@@ -422,6 +462,7 @@ export function distributeUtilities(
   ensureRoadComponentsComplete(roads, state);
 
   const solarMult = getSolarOutputMultiplier(nightFactor);
+  const powerPolicyMult = policies.cleanEnergy ? 0.88 : 1.0;
   let totalPowerCap = 0;
   let totalWaterCap = 0;
 
@@ -432,7 +473,7 @@ export function distributeUtilities(
 
   for (let i = 0; i < facilities.length; i++) {
     const f = facilities[i];
-    if (!f.active) continue;
+    if (!isFacilityOperational(f)) continue;
     const def = FACILITY_DEFS[f.type];
     const pOut = def.powerOutput > 0 ? Math.round(def.powerOutput * (def.solarScaled ? solarMult : 1)) : 0;
     const wOut = def.waterOutput;
@@ -440,7 +481,11 @@ export function distributeUtilities(
     totalWaterCap += wOut;
 
     if (pOut <= 0 && wOut <= 0) continue;
-    const cids = findConnectedRoadComponents(roads, state.roadComponents, f.gx, f.gz, f.footprint);
+    let cids = findConnectedRoadComponents(roads, state.roadComponents, f.gx, f.gz, f.footprint);
+    // Offshore wind turbines connect via underwater subsea cable to the primary/nearest road network if any exists
+    if (cids.length === 0 && def.requiresWater && state.componentCount > 0) {
+      cids = [0];
+    }
     for (let k = 0; k < cids.length; k++) {
       const cid = cids[k];
       if (pOut > 0) {
@@ -469,7 +514,7 @@ export function distributeUtilities(
     const b = buildings[i];
     b.hasPower = false;
     b.hasWater = false;
-    totalPowerDemand += getBuildingPowerDemand(b);
+    totalPowerDemand += Math.round(getBuildingPowerDemand(b) * powerPolicyMult);
     totalWaterDemand += getBuildingWaterDemand(b);
 
     const cids = findConnectedRoadComponents(roads, state.roadComponents, b.gx, b.gz, b.footprint);
@@ -506,7 +551,7 @@ export function distributeUtilities(
       for (let i = 0; i < sorted.length; i++) {
         const b = sorted[i];
         if (b.hasPower) continue;
-        const need = getBuildingPowerDemand(b);
+        const need = Math.round(getBuildingPowerDemand(b) * powerPolicyMult);
         if (remPower >= need) {
           remPower -= need;
           b.hasPower = true;
@@ -612,6 +657,18 @@ export function distributeUtilities(
   };
 }
 
+interface FieldEmitter {
+  gx: number;
+  gz: number;
+  pollution: number;
+  noise: number;
+  serviceKind?: ServiceKind;
+  radius: number;
+}
+
+const _fieldEmittersScratch: FieldEmitter[] = [];
+const _rowEmittersScratch: FieldEmitter[] = [];
+
 /**
  * Time-sliced update of pollution, noise, traffic, service coverage, landValue & happiness fields.
  */
@@ -625,7 +682,8 @@ export function stepCityFieldsSlice(
   lastFrameMs: number,
   state: CityFieldState,
   explicitRowBudget?: number,
-  liveCellCongestion?: Float32Array
+  liveCellCongestion?: Float32Array,
+  policies: CityPolicies = DEFAULT_CITY_POLICIES
 ): boolean {
   if (!state.waterProximity) {
     state.waterProximity = computeWaterProximityField(heights);
@@ -637,40 +695,36 @@ export function stepCityFieldsSlice(
   } else {
     // Adaptive slice budget: reduce rows per tick if frame exceeded 18ms
     if (lastFrameMs > SIM_FRAME_BUDGET_MS) {
-      state.sliceRowsPerStep = Math.max(2, state.sliceRowsPerStep - 2);
+      state.sliceRowsPerStep = Math.max(3, state.sliceRowsPerStep - 2);
     } else {
-      state.sliceRowsPerStep = Math.min(16, state.sliceRowsPerStep + 1);
+      state.sliceRowsPerStep = Math.min(24, state.sliceRowsPerStep + 1);
     }
     rows = Math.max(1, Math.min(GRID_SIZE, state.sliceRowsPerStep));
   }
   const budgetScale = Math.max(0.45, Math.min(1.5, (serviceBudgetPct / 100) * serviceActiveFactor));
 
-  // Pre-collect emitters once before row loop
-  const emitters: Array<{
-    gx: number;
-    gz: number;
-    pollution: number;
-    noise: number;
-    serviceKind?: ServiceKind;
-    radius: number;
-  }> = [];
+  // Pre-collect emitters once before row loop using reusable module-level buffers
+  const emitters = _fieldEmittersScratch;
+  emitters.length = 0;
 
   for (let i = 0; i < facilities.length; i++) {
     const f = facilities[i];
+    const op = isFacilityOperational(f);
+    if (!op) continue;
     const def = FACILITY_DEFS[f.type];
     const cx = f.gx + (f.footprint === 2 ? 0.5 : 0);
     const cz = f.gz + (f.footprint === 2 ? 0.5 : 0);
-    const activeMult = f.active ? 1 : 0.15;
     emitters.push({
       gx: cx,
       gz: cz,
-      pollution: def.pollution * activeMult,
-      noise: def.noise * activeMult,
+      pollution: def.pollution,
+      noise: def.noise,
       serviceKind: def.serviceKind,
       radius: def.serviceRadius > 0 ? def.serviceRadius * Math.sqrt(budgetScale) : 7,
     });
   }
 
+  const indPolMult = policies.recyclingDrive ? 0.72 : 1.0;
   for (let i = 0; i < buildings.length; i++) {
     const b = buildings[i];
     if (b.abandoned) continue;
@@ -679,7 +733,7 @@ export function stepCityFieldsSlice(
       emitters.push({
         gx: b.gx + (b.footprint === 2 ? 0.5 : 0),
         gz: b.gz + (b.footprint === 2 ? 0.5 : 0),
-        pollution: (0.34 + b.level * 0.16) * highBonus,
+        pollution: (0.34 + b.level * 0.16) * highBonus * indPolMult,
         noise: (0.25 + b.level * 0.1) * (b.zoneCode === ZONE_IND_HIGH ? 1.2 : 1),
         radius: (6 + b.level * 1.5) * (b.zoneCode === ZONE_IND_HIGH ? 1.18 : 1),
       });
@@ -687,18 +741,27 @@ export function stepCityFieldsSlice(
       emitters.push({
         gx: b.gx + (b.footprint === 2 ? 0.5 : 0),
         gz: b.gz + (b.footprint === 2 ? 0.5 : 0),
-        pollution: 0.05,
+        pollution: 0.05 * indPolMult,
         noise: 0.22 + b.level * 0.08,
         radius: 4.5,
       });
     }
   }
 
+  const rowEmitters = _rowEmittersScratch;
   let wrapped = false;
   for (let r = 0; r < rows; r++) {
     const gz = state.fieldCursorRow;
     state.fieldCursorRow = (state.fieldCursorRow + 1) % GRID_SIZE;
     if (state.fieldCursorRow === 0) wrapped = true;
+
+    rowEmitters.length = 0;
+    for (let e = 0; e < emitters.length; e++) {
+      const em = emitters[e];
+      if (Math.abs(gz - em.gz) <= em.radius) {
+        rowEmitters.push(em);
+      }
+    }
 
     for (let gx = 0; gx < GRID_SIZE; gx++) {
       const idx = cellIndex(gx, gz);
@@ -727,20 +790,22 @@ export function stepCityFieldsSlice(
 
       let pol = traffic * 0.16;
       let noi = traffic * 0.65;
-      let fire = 0;
+      let fire = policies.smokeDetectors ? 0.14 : 0;
       let police = 0;
       let clinic = 0;
       let school = 0;
-      let garbage = 0;
+      let garbage = policies.recyclingDrive ? 0.12 : 0;
+      let transit = policies.freeTransit ? 0.08 : 0;
       let park = 0;
       let landmark = 0;
 
-      for (let e = 0; e < emitters.length; e++) {
-        const em = emitters[e];
+      for (let e = 0; e < rowEmitters.length; e++) {
+        const em = rowEmitters[e];
         const dx = gx - em.gx;
+        const rad = em.radius;
+        if (dx > rad || dx < -rad) continue;
         const dz = gz - em.gz;
         const distSq = dx * dx + dz * dz;
-        const rad = em.radius;
         if (distSq > rad * rad) continue;
         const dist = Math.sqrt(distSq);
         const falloff = Math.max(0, 1 - dist / rad);
@@ -770,6 +835,9 @@ export function stepCityFieldsSlice(
             case 'garbage':
               garbage = Math.max(garbage, sVal);
               break;
+            case 'transit':
+              transit = Math.max(transit, sVal * (policies.freeTransit ? 1.2 : 1.0));
+              break;
             case 'park':
               park = Math.max(park, sVal);
               break;
@@ -780,17 +848,21 @@ export function stepCityFieldsSlice(
         }
       }
 
+      if (policies.cleanEnergy) pol *= 0.88;
       pol = Math.max(0, Math.min(1, pol));
       noi = Math.max(0, Math.min(1, noi));
       const waterBonus = (state.waterProximity[idx] ?? 0) * 0.28;
       const serviceBonus =
-        fire * 0.12 +
-        police * 0.12 +
-        clinic * 0.12 +
-        school * 0.12 +
+        fire * 0.11 +
+        police * 0.11 +
+        clinic * 0.11 +
+        school * 0.11 +
         garbage * 0.08 +
-        park * 0.24 +
-        landmark * 0.25;
+        transit * 0.14 +
+        park * 0.22 +
+        landmark * 0.24 +
+        (policies.highTechHousing ? 0.08 : 0) +
+        (policies.cleanEnergy ? 0.03 : 0);
 
       const lv = Math.max(
         0.05,
@@ -801,15 +873,16 @@ export function stepCityFieldsSlice(
         0.08,
         Math.min(
           1,
-          0.45 +
-            fire * 0.1 +
-            police * 0.1 +
-            clinic * 0.1 +
+          0.44 +
+            fire * 0.09 +
+            police * 0.09 +
+            clinic * 0.09 +
             school * 0.08 +
             garbage * 0.08 +
+            transit * 0.09 +
             park * 0.18 +
             landmark * 0.12 -
-            pol * 0.35 -
+            pol * 0.34 -
             noi * 0.2
         )
       );
@@ -822,6 +895,7 @@ export function stepCityFieldsSlice(
       state.clinic[idx] = clinic;
       state.school[idx] = school;
       state.garbage[idx] = garbage;
+      state.transit[idx] = Math.min(1, transit);
       state.park[idx] = park;
       state.landmark[idx] = landmark;
       state.landValue[idx] = lv;
@@ -886,7 +960,10 @@ export function evaluateCityEconomyAndDemand(
   state: CityFieldState,
   allowLevelChanges: boolean,
   commutePenalty = 0,
-  loanPrincipal = 0
+  loanPrincipal = 0,
+  policies: CityPolicies = DEFAULT_CITY_POLICIES,
+  flyovers?: Uint8Array,
+  seaLanes?: Uint8Array
 ): {
   metrics: CityMetricsSummary;
   demand: { residential: number; commercial: number; industrial: number };
@@ -900,6 +977,29 @@ export function evaluateCityEconomyAndDemand(
     const over = negativeMonths - CLASSIC_NEGATIVE_MONTHS_LIMIT;
     serviceActiveFactor = Math.max(0.2, 1 - (over + 1) * 0.25);
   }
+
+  let cargoHarborCount = 0;
+  let cruisePortCount = 0;
+  let obsTowerCount = 0;
+  for (let i = 0; i < facilities.length; i++) {
+    const f = facilities[i];
+    if (!isFacilityOperational(f)) continue;
+    if (f.type === 'cargo_harbor') cargoHarborCount++;
+    else if (f.type === 'cruise_port') cruisePortCount++;
+    else if (f.type === 'observation_tower') obsTowerCount++;
+  }
+  const harborTradeBoost = 1 + Math.min(0.32, cargoHarborCount * 0.14);
+  const tourismBoost = 1 + Math.min(0.28, cruisePortCount * 0.12 + obsTowerCount * 0.08);
+  const comPolicyMult = (policies.smallBusinessBoost ? 1.12 : 1.0) * tourismBoost;
+  const resPolicyMult = policies.highTechHousing ? 1.05 : 1.0;
+
+  let transitSum = 0;
+  for (let i = 0; i < buildings.length; i++) {
+    transitSum += state.transit[cellIndex(buildings[i].gx, buildings[i].gz)] ?? 0;
+  }
+  const avgTransit = buildings.length > 0 ? transitSum / buildings.length : 0;
+  const transitRelief = Math.min(0.65, avgTransit * 0.45 + (policies.freeTransit ? 0.22 : 0));
+  const effectiveCommutePenalty = Math.max(0, commutePenalty * (1 - transitRelief));
 
   // Per-component jobs and residents for reachable-job unemployment calculation
   const compJobs = new Map<number, number>();
@@ -940,9 +1040,20 @@ export function evaluateCityEconomyAndDemand(
           : taxRates.industrial;
     const taxAdj = (9 - zoneTaxRate) * 1.8;
 
-    const commuteHapHit = Math.round(Math.max(0, Math.min(1, commutePenalty)) * 16);
+    const commuteHapHit = Math.round(Math.max(0, Math.min(1, effectiveCommutePenalty)) * 16);
     const rawHap = Math.round(
-      Math.max(5, Math.min(100, fieldHap * 68 + utilityScore + taxAdj + (b.abandoned ? -40 : 12) - commuteHapHit))
+      Math.max(
+        5,
+        Math.min(
+          100,
+          fieldHap * 68 +
+            utilityScore +
+            taxAdj +
+            (b.abandoned ? -40 : 12) +
+            Math.min(6, cruisePortCount * 3) -
+            commuteHapHit
+        )
+      )
     );
     b.happiness = rawHap;
 
@@ -958,9 +1069,9 @@ export function evaluateCityEconomyAndDemand(
       b.residents = Math.max(1, Math.round(cap.residents * Math.min(1, occRatio)));
       totalResCap += cap.residents;
       totalResidents += b.residents;
-      incomeRes += b.residents * (taxRates.residential * 0.11) * (0.7 + b.level * 0.15);
+      incomeRes += b.residents * (taxRates.residential * 0.11) * (0.7 + b.level * 0.15) * resPolicyMult;
     } else {
-      const ciOutputMult = 1 - Math.max(0, Math.min(1, commutePenalty)) * 0.28;
+      const ciOutputMult = 1 - Math.max(0, Math.min(1, effectiveCommutePenalty)) * 0.28;
       const occRatio =
         ((b.hasPower ? 0.5 : 0.22) +
           (b.hasWater ? 0.35 : 0.12) +
@@ -973,9 +1084,9 @@ export function evaluateCityEconomyAndDemand(
         compJobs.set(cids[k], (compJobs.get(cids[k]) ?? 0) + b.jobs);
       }
       if (b.zoneCode === ZONE_IND || b.zoneCode === ZONE_IND_HIGH) {
-        incomeInd += b.jobs * (taxRates.industrial * 0.14) * (0.75 + b.level * 0.15) * ciOutputMult;
+        incomeInd += b.jobs * (taxRates.industrial * 0.14) * (0.75 + b.level * 0.15) * ciOutputMult * harborTradeBoost;
       } else {
-        incomeCom += b.jobs * (taxRates.commercial * 0.15) * (0.75 + b.level * 0.15) * ciOutputMult;
+        incomeCom += b.jobs * (taxRates.commercial * 0.15) * (0.75 + b.level * 0.15) * ciOutputMult * comPolicyMult;
       }
     }
 
@@ -984,8 +1095,10 @@ export function evaluateCityEconomyAndDemand(
     hapWeight += weight;
 
     // Slow land-value / happiness level progression & regression
+    const lvNeed1 = policies.highTechHousing ? 0.45 : 0.5;
+    const lvNeed2 = policies.highTechHousing ? 0.65 : 0.72;
     if (allowLevelChanges && !b.abandoned && b.spawnElapsed >= 2.9) {
-      if (b.hasPower && b.hasWater && lv >= (b.level === 1 ? 0.5 : 0.72) && b.happiness >= 62 && b.level < 3) {
+      if (b.hasPower && b.hasWater && lv >= (b.level === 1 ? lvNeed1 : lvNeed2) && b.happiness >= 62 && b.level < 3) {
         if ((b.id + b.gx) % 5 === 0) {
           b.level = (b.level + 1) as 1 | 2 | 3;
           buildingsChanged = true;
@@ -1037,14 +1150,14 @@ export function evaluateCityEconomyAndDemand(
       : Math.max(45, Math.min(92, Math.round(72 - avgTaxPenalty)));
 
   // Expenses calculation
-  const expenseRoads = computeRoadUpkeep(roads);
+  const expenseRoads = computeRoadUpkeep(roads) + computeFlyoverAndSeaLaneUpkeep(flyovers, seaLanes);
   const serviceBudgetMult = Math.max(0.5, Math.min(1.5, serviceBudgetPct / 100));
   let expenseUtilities = 0;
   let expenseServices = 0;
 
   for (let i = 0; i < facilities.length; i++) {
     const f = facilities[i];
-    if (!f.active) continue;
+    if (!isFacilityOperational(f)) continue;
     const def = FACILITY_DEFS[f.type];
     if (def.category === 'utilities') {
       expenseUtilities += def.upkeep;
@@ -1054,10 +1167,20 @@ export function evaluateCityEconomyAndDemand(
   }
   expenseUtilities = Math.round(expenseUtilities);
   expenseServices = Math.round(expenseServices);
+
+  let expensePolicies = 0;
+  if (policies.freeTransit) expensePolicies += 65 + Math.round(totalResidents * 0.05);
+  if (policies.recyclingDrive) expensePolicies += 45;
+  if (policies.cleanEnergy) expensePolicies += 55;
+  if (policies.smokeDetectors) expensePolicies += 35;
+  if (policies.highTechHousing) expensePolicies += 75;
+  if (policies.smallBusinessBoost) expensePolicies += 60;
+
   const expenseLoanInterest = Math.round(Math.max(0, loanPrincipal) * 0.01);
 
   const monthlyIncome = Math.round(incomeRes + incomeCom + incomeInd);
-  const monthlyExpenses = expenseRoads + expenseUtilities + expenseServices + expenseLoanInterest;
+  const monthlyExpenses =
+    expenseRoads + expenseUtilities + expenseServices + expensePolicies + expenseLoanInterest;
 
   // R/C/I Demand (-1 .. +1)
   const workersNeeded = Math.round(totalResidents * 0.62);
@@ -1086,7 +1209,15 @@ export function evaluateCityEconomyAndDemand(
     totalResidents === 0 ? 0.22 : (targetComJobs - totalJobs * 0.45) / Math.max(20, targetComJobs);
   const demandCom = Math.max(
     -1,
-    Math.min(1, 0.22 + comRatio * 0.48 + hapBonus * 0.25 + comTaxFactor)
+    Math.min(
+      1,
+      0.22 +
+        comRatio * 0.48 +
+        hapBonus * 0.25 +
+        comTaxFactor +
+        (policies.smallBusinessBoost ? 0.12 : 0) +
+        Math.min(0.14, cruisePortCount * 0.07)
+    )
   );
 
   const targetIndJobs = Math.max(18, totalResidents * 0.36);
@@ -1094,7 +1225,14 @@ export function evaluateCityEconomyAndDemand(
     totalResidents === 0 ? 0.45 : (targetIndJobs - totalJobs * 0.55) / Math.max(20, targetIndJobs);
   const demandInd = Math.max(
     -1,
-    Math.min(1, 0.34 + indRatio * 0.48 + indTaxFactor + (unemploymentPct > 15 ? 0.22 : 0))
+    Math.min(
+      1,
+      0.34 +
+        indRatio * 0.48 +
+        indTaxFactor +
+        (unemploymentPct > 15 ? 0.22 : 0) +
+        Math.min(0.16, cargoHarborCount * 0.08)
+    )
   );
 
   return {
@@ -1117,7 +1255,9 @@ export function evaluateCityEconomyAndDemand(
       expenseRoads,
       expenseUtilities,
       expenseServices,
+      expensePolicies,
       expenseLoanInterest,
+      transitCoveragePct: Math.round(avgTransit * 100),
       serviceActiveFactor,
       abandonedCount: buildings.filter((b) => b.abandoned).length,
       unpoweredCount: utilityTotals.unpoweredCount,
@@ -1177,6 +1317,7 @@ export function computeCategoryCoverageStats(
     fire: fieldPct(fields.fire),
     police: fieldPct(fields.police),
     education: fieldPct(fields.school),
+    transit: fieldPct(fields.transit),
     parks: fieldPct(fields.park),
     landmarks: fieldPct(fields.landmark),
   };

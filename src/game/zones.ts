@@ -3,6 +3,7 @@ import {
   CELL_SIZE,
   GRID_SIZE,
   PALETTE,
+  SLOPE_LIMIT,
   TOTAL_CELLS,
   ZONE_ROAD_RANGE,
 } from './constants';
@@ -11,9 +12,11 @@ import {
   TerrainState,
   cellIndex,
   cellToWorld,
+  getBuildableSlope,
   getCellHeight,
   isCellBuildable,
   isValidCell,
+  isWaterCell,
   removeTreesAtCells,
   softFlattenCell,
 } from './terrain';
@@ -218,6 +221,21 @@ export function previewZoneCells(
   });
 }
 
+function hasNearbyNonBridgeRoad(roads: Uint8Array, gx: number, gz: number): boolean {
+  for (let dz = -ZONE_ROAD_RANGE; dz <= ZONE_ROAD_RANGE; dz++) {
+    for (let dx = -ZONE_ROAD_RANGE; dx <= ZONE_ROAD_RANGE; dx++) {
+      const nx = gx + dx;
+      const nz = gz + dz;
+      if (!isValidCell(nx, nz)) continue;
+      const code = roads[cellIndex(nx, nz)];
+      if (code !== ROAD_NONE && !isBridgeCode(code)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 export function applyZoneCells(
   terrain: TerrainState,
   roads: Uint8Array,
@@ -228,10 +246,12 @@ export function applyZoneCells(
   changed: boolean;
   affectedCells: Array<{ gx: number; gz: number }>;
   changedZoneCells: Array<{ gx: number; gz: number }>;
+  dirtyTerrainCells: Array<{ gx: number; gz: number }>;
 } {
   const roadMask = computeRoadProximityMask(terrain.heights, roads);
   const affectedCells: Array<{ gx: number; gz: number }> = [];
   const changedZoneCells: Array<{ gx: number; gz: number }> = [];
+  const dirtyTerrainCells: Array<{ gx: number; gz: number }> = [];
   let changed = false;
 
   for (let i = 0; i < cells.length; i++) {
@@ -240,8 +260,29 @@ export function applyZoneCells(
     const idx = cellIndex(gx, gz);
     if (roads[idx] !== ROAD_NONE) continue;
 
+    let terrainTouched = false;
     if (targetCode !== ZONE_NONE) {
-      if (roadMask[idx] !== 1 || !isCellBuildable(terrain.heights, gx, gz)) continue;
+      if (roadMask[idx] !== 1) {
+        if (
+          isWaterCell(terrain.heights, gx, gz) ||
+          !hasNearbyNonBridgeRoad(roads, gx, gz) ||
+          getBuildableSlope(terrain.heights, gx, gz) > SLOPE_LIMIT * 1.5
+        ) {
+          continue;
+        }
+        // Mild roadside foothill slope: gently grade toward neighbors before verifying buildability
+        if (softFlattenCell(terrain.heights, gx, gz, 0.72)) terrainTouched = true;
+        if (!isCellBuildable(terrain.heights, gx, gz)) {
+          if (softFlattenCell(terrain.heights, gx, gz, 0.72)) terrainTouched = true;
+        }
+        if (!isCellBuildable(terrain.heights, gx, gz)) {
+          if (terrainTouched) {
+            dirtyTerrainCells.push({ gx, gz });
+            changed = true;
+          }
+          continue;
+        }
+      }
     }
 
     if (zones[idx] !== targetCode) {
@@ -252,9 +293,14 @@ export function applyZoneCells(
 
     if (targetCode !== ZONE_NONE) {
       if (softFlattenCell(terrain.heights, gx, gz, 0.48)) {
+        terrainTouched = true;
         changed = true;
       }
       affectedCells.push({ gx, gz });
+    }
+    if (terrainTouched) {
+      dirtyTerrainCells.push({ gx, gz });
+      changed = true;
     }
   }
 
@@ -264,7 +310,7 @@ export function applyZoneCells(
     }
   }
 
-  return { changed, affectedCells, changedZoneCells };
+  return { changed, affectedCells, changedZoneCells, dirtyTerrainCells };
 }
 
 export function bulldozeZoneCell(zones: Uint8Array, gx: number, gz: number): boolean {
@@ -366,8 +412,11 @@ export class ZoneRenderer {
       }
     }
     this.zoneMesh.count = count;
-    this.zoneMesh.instanceMatrix.needsUpdate = true;
-    if (this.zoneMesh.instanceColor) this.zoneMesh.instanceColor.needsUpdate = true;
+    this.zoneMesh.visible = count > 0;
+    if (count > 0) {
+      this.zoneMesh.instanceMatrix.needsUpdate = true;
+      if (this.zoneMesh.instanceColor) this.zoneMesh.instanceColor.needsUpdate = true;
+    }
   }
 
   public syncAllowedOverlay(
@@ -377,6 +426,7 @@ export class ZoneRenderer {
   ): void {
     if (!show || !roadMask) {
       this.allowedMesh.count = 0;
+      this.allowedMesh.visible = false;
       return;
     }
     let count = 0;
@@ -394,7 +444,10 @@ export class ZoneRenderer {
       }
     }
     this.allowedMesh.count = count;
-    this.allowedMesh.instanceMatrix.needsUpdate = true;
+    this.allowedMesh.visible = count > 0;
+    if (count > 0) {
+      this.allowedMesh.instanceMatrix.needsUpdate = true;
+    }
   }
 
   public setPreview(
@@ -417,8 +470,11 @@ export class ZoneRenderer {
       this.previewMesh.setColorAt(i, _color);
     }
     this.previewMesh.count = count;
-    this.previewMesh.instanceMatrix.needsUpdate = true;
-    if (this.previewMesh.instanceColor) this.previewMesh.instanceColor.needsUpdate = true;
+    this.previewMesh.visible = count > 0;
+    if (count > 0) {
+      this.previewMesh.instanceMatrix.needsUpdate = true;
+      if (this.previewMesh.instanceColor) this.previewMesh.instanceColor.needsUpdate = true;
+    }
   }
 
   public dispose(): void {

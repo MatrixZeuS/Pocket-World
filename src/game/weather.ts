@@ -3,15 +3,19 @@ import type { AssetManager } from './assetManager';
 import { estimateTextureGpuBytes } from './assetManager';
 import { WeatherType } from './constants';
 
-const RAIN_STREAK_COUNT = 380;
-const RAIN_RIPPLE_COUNT = 72;
-const CLOUD_COUNT = 20;
-const AMBIENT_PARTICLE_COUNT = 44;
+const RAIN_STREAK_COUNT = 420;
+const RAIN_RIPPLE_COUNT = 84;
+const CLOUD_COUNT = 28;
+const AMBIENT_PARTICLE_COUNT = 52;
 const CONFETTI_COUNT = 64;
 const SPARKLE_COUNT = 24;
 
 const _dummy = new THREE.Object3D();
 const _color = new THREE.Color();
+const _topDay = new THREE.Color(0x3a84de);
+const _topNight = new THREE.Color(0x091224);
+const _topRain = new THREE.Color(0x526474);
+const _topCol = new THREE.Color();
 
 interface RainDropState {
   ox: number;
@@ -182,10 +186,10 @@ export class WeatherAndSkyRenderer {
     scene.add(this.group);
 
     // 1. Smooth sky gradient dome (zenith to horizon)
-    const skyGeo = new THREE.SphereGeometry(175, 24, 14);
+    const skyGeo = new THREE.SphereGeometry(320, 28, 16);
     this.skyMat = new THREE.ShaderMaterial({
       uniforms: {
-        uTopColor: { value: new THREE.Color(0x6fa8dc) },
+        uTopColor: { value: new THREE.Color(0x4b8fd1) },
         uHorizonColor: { value: new THREE.Color(0xcde7f7) },
         uBottomColor: { value: new THREE.Color(0x9ab5c7) },
       },
@@ -200,7 +204,7 @@ export class WeatherAndSkyRenderer {
     this.group.add(this.skyMesh);
 
     // 2. Night stars sphere layer
-    const starsGeo = new THREE.SphereGeometry(165, 20, 12);
+    const starsGeo = new THREE.SphereGeometry(300, 20, 12);
     this.starsMat = new THREE.MeshBasicMaterial({
       color: 0xffffff,
       transparent: true,
@@ -223,7 +227,7 @@ export class WeatherAndSkyRenderer {
       fog: false,
     });
     this.sunMesh = new THREE.Mesh(celGeo, this.sunMat);
-    this.sunMesh.scale.setScalar(26);
+    this.sunMesh.scale.setScalar(42);
     this.sunMesh.renderOrder = -9;
     this.group.add(this.sunMesh);
 
@@ -235,7 +239,7 @@ export class WeatherAndSkyRenderer {
       fog: false,
     });
     this.moonMesh = new THREE.Mesh(celGeo, this.moonMat);
-    this.moonMesh.scale.setScalar(14);
+    this.moonMesh.scale.setScalar(22);
     this.moonMesh.renderOrder = -9;
     this.group.add(this.moonMesh);
 
@@ -254,12 +258,12 @@ export class WeatherAndSkyRenderer {
       const col = i % 4;
       const row = Math.floor(i / 4) % 2;
       this.clouds.push({
-        x: (Math.random() - 0.5) * 120,
-        y: 17 + (i % 5) * 2.4 + Math.random() * 1.4,
-        z: (Math.random() - 0.5) * 110,
+        x: (Math.random() - 0.5) * 210,
+        y: 22 + (i % 6) * 2.5 + Math.random() * 1.6,
+        z: (Math.random() - 0.5) * 190,
         speed: 0.45 + (i % 4) * 0.18,
-        scaleX: 7.5 + (i % 3) * 2.6,
-        scaleY: 5.2 + (i % 3) * 1.5,
+        scaleX: 10.5 + (i % 3) * 3.8,
+        scaleY: 6.8 + (i % 3) * 2.1,
         col,
         row,
       });
@@ -541,15 +545,12 @@ export class WeatherAndSkyRenderer {
     if (Math.abs(targetFog - this.fogFactor) < 0.004) this.fogFactor = targetFog;
 
     // 1. Sky dome + Stars
-    const topDay = new THREE.Color(0x5b9bd5);
-    const topNight = new THREE.Color(0x0a1326);
-    const topRain = new THREE.Color(0x566878);
-    const topCol = topDay
-      .clone()
-      .lerp(topRain, this.rainFactor * 0.75 + this.fogFactor * 0.35)
-      .lerp(topNight, nightFactor);
+    _topCol
+      .copy(_topDay)
+      .lerp(_topRain, this.rainFactor * 0.75 + this.fogFactor * 0.35)
+      .lerp(_topNight, nightFactor);
 
-    this.skyMat.uniforms.uTopColor.value.copy(topCol);
+    this.skyMat.uniforms.uTopColor.value.copy(_topCol);
     this.skyMat.uniforms.uHorizonColor.value.copy(horizonColor);
     this.skyMat.uniforms.uBottomColor.value.copy(horizonColor).multiplyScalar(0.84);
     this.skyMesh.position.set(targetX, 0, targetZ);
@@ -573,15 +574,15 @@ export class WeatherAndSkyRenderer {
     const sunVis = Math.max(0, 1 - nightFactor * 1.45) * (1 - this.rainFactor * 0.75 - this.fogFactor * 0.55);
     this.sunMesh.visible = sunVis > 0.02;
     this.sunMat.opacity = Math.max(0, sunVis) * 0.92;
-    this.sunMesh.position.set(targetX + sx * 136, Math.max(-8, sy * 136), targetZ + sz * 136);
+    this.sunMesh.position.set(targetX + sx * 240, Math.max(-14, sy * 240), targetZ + sz * 240);
 
     const moonVis = Math.max(0, (nightFactor - 0.15) / 0.85) * (1 - this.rainFactor * 0.75 - this.fogFactor * 0.5);
     this.moonMesh.visible = moonVis > 0.02;
     this.moonMat.opacity = Math.max(0, moonVis) * 0.9;
     this.moonMesh.position.set(
-      targetX - sx * 130,
-      Math.max(24, -sy * 70 + 68),
-      targetZ - sz * 130
+      targetX - sx * 230,
+      Math.max(40, -sy * 115 + 110),
+      targetZ - sz * 230
     );
 
     // 3. Drifting Billboard Clouds (1 draw call)
@@ -597,7 +598,7 @@ export class WeatherAndSkyRenderer {
     for (let i = 0; i < CLOUD_COUNT; i++) {
       const c = this.clouds[i];
       c.x += c.speed * motionDt;
-      if (c.x > 64) c.x = -64;
+      if (c.x > 105) c.x = -105;
       _dummy.position.set(targetX + c.x, c.y, targetZ + c.z);
       if (cameraQuaternion) {
         _dummy.quaternion.copy(cameraQuaternion);

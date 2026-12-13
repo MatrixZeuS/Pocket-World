@@ -1,7 +1,9 @@
 import { BuildingRecord } from './buildings';
 import { GameMode, MonthlyBudgetRecord, TaxRates } from './cityModel';
 import {
+  CityPolicies,
   CitySettings,
+  DEFAULT_CITY_POLICIES,
   DEFAULT_CITY_SETTINGS,
   DEFAULT_TAX_RATES,
   DriveSide,
@@ -35,6 +37,8 @@ import { ZONE_IND_HIGH, ZONE_RES_LOW } from './zones';
 export interface CityWorldData {
   terrain: TerrainState;
   roads: Uint8Array;
+  flyovers: Uint8Array;
+  seaLanes: Uint8Array;
   zones: Uint8Array;
   buildings: BuildingRecord[];
   facilities: FacilityRecord[];
@@ -54,6 +58,7 @@ export interface SerializedFacilityRow {
   gz: number;
   yaw: number;
   active: boolean;
+  manualDisabled?: boolean;
 }
 
 export interface CompactCitySave {
@@ -73,6 +78,7 @@ export interface CompactCitySave {
   negativeMonths: number;
   taxRates: TaxRates;
   serviceBudgetPct: number;
+  policies?: Partial<CityPolicies>;
   loanPrincipal?: number;
   budgetHistory: MonthlyBudgetRecord[];
   unlockedMilestones: MilestoneId[];
@@ -81,6 +87,8 @@ export interface CompactCitySave {
   settings?: Partial<CitySettings>;
   heightsB64: string;
   roadsB64: string;
+  flyoversB64?: string;
+  seaLanesB64?: string;
   zonesB64: string;
   treeGridB64: string;
   buildings: number[][];
@@ -127,6 +135,8 @@ export function createNewCityWorld(
   return {
     terrain: generateTerrain(seed),
     roads: new Uint8Array(TOTAL_CELLS),
+    flyovers: new Uint8Array(TOTAL_CELLS),
+    seaLanes: new Uint8Array(TOTAL_CELLS),
     zones: new Uint8Array(TOTAL_CELLS),
     buildings: [],
     facilities: [],
@@ -165,6 +175,7 @@ export function serializeCitySave(data: CityWorldData): CompactCitySave {
     negativeMonths: data.sim.negativeMonths,
     taxRates: { ...data.sim.taxRates },
     serviceBudgetPct: data.sim.serviceBudgetPct,
+    policies: { ...data.sim.policies },
     loanPrincipal: Math.round(data.sim.loanPrincipal),
     budgetHistory: data.sim.budgetHistory.slice(-12),
     unlockedMilestones: [...data.sim.unlockedMilestones],
@@ -173,6 +184,8 @@ export function serializeCitySave(data: CityWorldData): CompactCitySave {
     settings: { ...data.settings },
     heightsB64: bytesToBase64(heightBytes),
     roadsB64: bytesToBase64(data.roads),
+    flyoversB64: bytesToBase64(data.flyovers),
+    seaLanesB64: bytesToBase64(data.seaLanes),
     zonesB64: bytesToBase64(data.zones),
     treeGridB64: bytesToBase64(data.terrain.treeGrid),
     buildings: data.buildings.map((b) => [
@@ -201,6 +214,7 @@ export function serializeCitySave(data: CityWorldData): CompactCitySave {
       gz: f.gz,
       yaw: Number(f.yaw.toFixed(3)),
       active: f.active,
+      ...(f.manualDisabled ? { manualDisabled: true } : {}),
     })),
   };
 }
@@ -235,9 +249,14 @@ export function validateAndDecodeCitySave(rawObj: unknown): CityWorldData | null
   const zonesBytes = base64ToBytes(raw.zonesB64 ?? '');
   const treeBytes = base64ToBytes(raw.treeGridB64 ?? '');
 
-  if (!heightBytes || !roadsBytes || !zonesBytes || !treeBytes) return null;
+  const flyoversBytes = raw.flyoversB64 ? base64ToBytes(raw.flyoversB64) : new Uint8Array(TOTAL_CELLS);
+  const seaLanesBytes = raw.seaLanesB64 ? base64ToBytes(raw.seaLanesB64) : new Uint8Array(TOTAL_CELLS);
+
+  if (!heightBytes || !roadsBytes || !zonesBytes || !treeBytes || !flyoversBytes || !seaLanesBytes) return null;
   if (heightBytes.byteLength !== TOTAL_CELLS * 2) return null;
   if (roadsBytes.length !== TOTAL_CELLS) return null;
+  if (flyoversBytes.length !== TOTAL_CELLS) return null;
+  if (seaLanesBytes.length !== TOTAL_CELLS) return null;
   if (zonesBytes.length !== TOTAL_CELLS) return null;
   if (treeBytes.length !== TOTAL_CELLS) return null;
 
@@ -251,6 +270,8 @@ export function validateAndDecodeCitySave(rawObj: unknown): CityWorldData | null
 
   for (let i = 0; i < TOTAL_CELLS; i++) {
     if (roadsBytes[i] > ROAD_HIGHWAY) return null;
+    if (flyoversBytes[i] > 2) return null;
+    if (seaLanesBytes[i] > 1) return null;
     if (zonesBytes[i] > ZONE_IND_HIGH) return null;
     if (treeBytes[i] !== 0 && treeBytes[i] !== 1) return null;
   }
@@ -356,6 +377,7 @@ export function validateAndDecodeCitySave(rawObj: unknown): CityWorldData | null
       footprint: def.footprint,
       yaw: row.yaw,
       active: row.active !== false,
+      manualDisabled: Boolean(row.manualDisabled),
     });
     if (row.id > maxFacId) maxFacId = row.id;
   }
@@ -405,6 +427,16 @@ export function validateAndDecodeCitySave(rawObj: unknown): CityWorldData | null
   }
   if (typeof raw.serviceBudgetPct === 'number' && Number.isFinite(raw.serviceBudgetPct)) {
     sim.serviceBudgetPct = Math.max(50, Math.min(150, Math.round(raw.serviceBudgetPct)));
+  }
+  if (raw.policies && typeof raw.policies === 'object') {
+    sim.policies = {
+      freeTransit: Boolean(raw.policies.freeTransit ?? DEFAULT_CITY_POLICIES.freeTransit),
+      recyclingDrive: Boolean(raw.policies.recyclingDrive ?? DEFAULT_CITY_POLICIES.recyclingDrive),
+      cleanEnergy: Boolean(raw.policies.cleanEnergy ?? DEFAULT_CITY_POLICIES.cleanEnergy),
+      smokeDetectors: Boolean(raw.policies.smokeDetectors ?? DEFAULT_CITY_POLICIES.smokeDetectors),
+      highTechHousing: Boolean(raw.policies.highTechHousing ?? DEFAULT_CITY_POLICIES.highTechHousing),
+      smallBusinessBoost: Boolean(raw.policies.smallBusinessBoost ?? DEFAULT_CITY_POLICIES.smallBusinessBoost),
+    };
   }
   if (typeof raw.loanPrincipal === 'number' && Number.isFinite(raw.loanPrincipal)) {
     sim.loanPrincipal = Math.max(0, Math.min(200_000, Math.round(raw.loanPrincipal)));
@@ -474,6 +506,8 @@ export function validateAndDecodeCitySave(rawObj: unknown): CityWorldData | null
       treeGrid: new Uint8Array(treeBytes),
     },
     roads: new Uint8Array(roadsBytes),
+    flyovers: new Uint8Array(flyoversBytes),
+    seaLanes: new Uint8Array(seaLanesBytes),
     zones: new Uint8Array(zonesBytes),
     buildings,
     facilities,

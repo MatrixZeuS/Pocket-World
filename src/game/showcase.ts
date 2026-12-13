@@ -4,6 +4,7 @@ import {
   BUILD_SPAWN_DURATION_SEC,
   GRID_SIZE,
   MAX_HEIGHT,
+  MAX_TREES,
   MIN_HEIGHT,
   STARTING_TREASURY,
 } from './constants';
@@ -11,9 +12,13 @@ import { FACILITY_DEFS, FacilityRecord, FacilityType } from './facilities';
 import {
   ROAD_NONE,
   RoadToolMode,
+  applyFlyoverPlan,
   applyRoadPlan,
+  applySeaLanePlan,
   computeRoadLineCells,
+  planFlyoverStroke,
   planRoadStroke,
+  planSeaLaneStroke,
 } from './roads';
 import { CityWorldData, createNewCityWorld } from './save';
 import { recomputeCitySimulationNow } from './sim';
@@ -58,63 +63,73 @@ function sculptShowcaseTerrain(world: CityWorldData): void {
 
   for (let gz = 0; gz < GRID_SIZE; gz++) {
     for (let gx = 0; gx < GRID_SIZE; gx++) {
-      const nLow = fbm2D(gx * 0.052, gz * 0.052, seedInt, 4);
+      const nLow = fbm2D(gx * 0.036, gz * 0.036, seedInt, 4);
+      const nMountain = fbm2D(gx * 0.075 + 21.3, gz * 0.075 - 11.4, seedInt + 17, 4);
       const nDetail = fbm2D(gx * 0.14 + 13.7, gz * 0.14 - 8.2, seedInt + 41, 2);
 
-      // Gentle rolling valley with slightly elevated scenic north ridge & flat urban terraces
-      const ridgeBoost = gz < 17 ? (17 - gz) * 0.11 : 0;
-      const outerFade = Math.max(
-        0,
-        Math.hypot(gx - 32, gz - 32) / 32 - 0.55
-      ) * 1.1;
-
-      let h =
-        0.48 +
-        (nLow - 0.45) * 0.65 +
-        (nDetail - 0.5) * 0.14 +
-        ridgeBoost +
-        outerFade;
-
-      // Scenic river flowing east-west near the middle of the valley (gz ~ 32..36)
-      const riverCenter = 33.5 + Math.sin(gx * 0.095 + 0.4) * 1.35;
-      const distRiver = Math.abs(gz - riverCenter);
-      const riverHalf = 1.65;
-      const riverBank = 3.2;
-      if (distRiver < riverHalf + riverBank) {
-        const bankT = Math.max(0, Math.min(1, (distRiver - riverHalf) / riverBank));
-        const smooth = bankT * bankT * (3 - 2 * bankT);
-        const bed = -0.92;
-        h = bed + (Math.max(h, 0.36) - bed) * smooth;
+      // Dramatic alpine peaks across the northern rim (gz < 28) & gentle flanking foothills
+      let mountainBoost = 0;
+      if (gz < 32) {
+        const northT = Math.max(0, (32 - gz) / 32);
+        const ridgeWeight = northT * northT;
+        const crest = Math.max(0, 1 - Math.abs(nMountain - 0.52) * 3.1);
+        mountainBoost = ridgeWeight * (5.5 + crest * 8.2 + nLow * 3.4);
       }
 
-      // Small serene harbor cove / lake in southwest corner
-      const lDist = Math.hypot((gx - 12) / 4.4, (gz - 46) / 3.8);
-      if (lDist < 1.45) {
-        const lt = Math.max(0, Math.min(1, (lDist - 0.72) / 0.73));
-        const smoothL = lt * lt * (3 - 2 * lt);
-        h = Math.min(h, -1.15 + (Math.max(h, 0.35) - -1.15) * smoothL);
+      const westSlope = gx < 18 ? ((18 - gx) / 18) ** 2 * (3.2 + nMountain * 3.8) : 0;
+      const eastSlope = gx > 110 ? ((gx - 110) / 18) ** 2 * (3.0 + nMountain * 3.5) : 0;
+
+      let h =
+        0.52 +
+        (nLow - 0.45) * 0.55 +
+        (nDetail - 0.5) * 0.12 +
+        mountainBoost +
+        westSlope +
+        eastSlope;
+
+      // Scenic winding river flowing east-west across the central valley (gz ~ 64..68)
+      const riverCenter = 65.5 + Math.sin(gx * 0.055 + 0.3) * 2.1;
+      const distRiver = Math.abs(gz - riverCenter);
+      const riverHalf = 2.0;
+      const riverBank = 3.6;
+      if (distRiver < riverHalf + riverBank && gz < 92) {
+        const bankT = Math.max(0, Math.min(1, (distRiver - riverHalf) / riverBank));
+        const smooth = bankT * bankT * (3 - 2 * bankT);
+        const bed = -1.05;
+        h = bed + (Math.max(h, 0.38) - bed) * smooth;
+      }
+
+      // Broad navigable southern coastal bay (gz >= 94) with deep shipping channel
+      if (gz >= 90) {
+        const bayCurve = 95 + Math.sin(gx * 0.055 + 1.1) * 2.4;
+        const bayT = Math.max(0, Math.min(1, (gz - (bayCurve - 4.0)) / 7.0));
+        const smoothBay = bayT * bayT * (3 - 2 * bayT);
+        const bayBed = -1.85 - nLow * 0.65;
+        h = h + (bayBed - h) * smoothBay;
       }
 
       terrain.heights[cellIndex(gx, gz)] = Math.max(MIN_HEIGHT, Math.min(MAX_HEIGHT, h));
     }
   }
 
-  // Prune any pre-scattered trees that landed in water
-  const waterCells: Array<{ gx: number; gz: number }> = [];
+  // Prune any pre-scattered trees that landed in water or high alpine snow
+  const pruneCells: Array<{ gx: number; gz: number }> = [];
   for (let gz = 0; gz < GRID_SIZE; gz++) {
     for (let gx = 0; gx < GRID_SIZE; gx++) {
-      if (isWaterCell(terrain.heights, gx, gz)) {
-        waterCells.push({ gx, gz });
+      const h = terrain.heights[cellIndex(gx, gz)];
+      if (isWaterCell(terrain.heights, gx, gz) || h > 6.6) {
+        pruneCells.push({ gx, gz });
       }
     }
   }
-  removeTreesAtCells(terrain, waterCells);
+  removeTreesAtCells(terrain, pruneCells);
 }
 
 /**
- * Generates a deterministic, showcase-ready 3D city diorama for the Home Screen
- * showcasing bridges over the river, upgraded suburban houses, downtown towers,
- * civic landmarks, wind turbines, and live traffic. Never persisted to user save storage.
+ * Generates a deterministic, showcase-ready 128x128 3D city diorama for the Home Screen
+ * featuring snow-capped northern mountains, river bridges, an elevated downtown flyover,
+ * coastal harbors with navigable sea lanes & offshore wind, civic landmarks, and live traffic.
+ * Never persisted to user save storage.
  */
 export function createShowcaseCityWorld(): CityWorldData {
   const world = createNewCityWorld('harbor-204', 'relaxed', false);
@@ -140,33 +155,62 @@ export function createShowcaseCityWorld(): CityWorldData {
     applyRoadPlan(world.terrain, world.roads, world.zones, plan);
   };
 
-  // Main N-S Avenue + River Bridge + Downtown East-West Boulevard
-  layRoadLine(32, 17, 32, 49, 'avenue');
-  layRoadLine(20, 24, 48, 24, 'avenue');
-  layRoadLine(20, 29, 46, 29, 'avenue');
+  // Main N-S Highway/Avenue Spine + Bridges across the River + Coastal Boulevard
+  layRoadLine(64, 38, 64, 88, 'avenue');
+  layRoadLine(44, 48, 84, 48, 'avenue');
+  layRoadLine(44, 57, 84, 57, 'avenue');
+  layRoadLine(44, 88, 84, 88, 'avenue');
 
-  // Secondary Street Bridge & Loop
-  layRoadLine(44, 20, 44, 46, 'street');
-  layRoadLine(20, 19, 46, 19, 'street');
-  layRoadLine(24, 19, 24, 29, 'street');
-  layRoadLine(28, 19, 28, 29, 'street');
-  layRoadLine(36, 19, 36, 29, 'street');
-  layRoadLine(40, 19, 40, 29, 'street');
-  layRoadLine(48, 24, 48, 29, 'street');
+  // Downtown North Bank Grid (gz: 42..57, gx: 44..84)
+  layRoadLine(44, 42, 80, 42, 'street');
+  layRoadLine(48, 42, 48, 57, 'street');
+  layRoadLine(53, 42, 53, 57, 'street');
+  layRoadLine(59, 42, 59, 57, 'street');
+  layRoadLine(70, 42, 70, 57, 'street');
+  layRoadLine(76, 42, 76, 57, 'street');
+  layRoadLine(80, 42, 80, 88, 'street'); // East bridge across river to waterfront
 
-  // North Ridge Utility Road
-  layRoadLine(20, 14, 44, 14, 'street');
-  layRoadLine(32, 14, 32, 17, 'street');
+  // Northern Foothill Utility Spur
+  layRoadLine(48, 35, 76, 35, 'street');
+  layRoadLine(64, 35, 64, 38, 'street');
 
-  // South Bank Suburban Street Grid (riverfront cottages & townhouses)
-  layRoadLine(21, 39, 46, 39, 'street');
-  layRoadLine(21, 44, 46, 44, 'street');
-  layRoadLine(24, 49, 44, 49, 'street');
-  layRoadLine(21, 39, 21, 46, 'street');
-  layRoadLine(26, 39, 26, 49, 'street');
-  layRoadLine(37, 39, 37, 49, 'street');
+  // South Bank Suburban & Coastal Harbor Road Network (gz: 73..88)
+  layRoadLine(44, 73, 80, 73, 'street');
+  layRoadLine(44, 79, 80, 79, 'street');
+  layRoadLine(44, 84, 80, 84, 'street');
+  layRoadLine(44, 73, 44, 88, 'street');
+  layRoadLine(50, 73, 50, 88, 'street');
+  layRoadLine(57, 73, 57, 88, 'street');
+  layRoadLine(71, 73, 71, 88, 'street');
 
-  // Place Scenic Landmarks, Utilities & Services
+  // Elevated Downtown Flyover Expressway crossing over Downtown Boulevard & connecting to River Approach
+  const flyLine = computeRoadLineCells(44, 52, 84, 52, 'l_shaped');
+  const flyPlan = planFlyoverStroke(
+    world.terrain.heights,
+    world.flyovers,
+    flyLine,
+    STARTING_TREASURY,
+    true
+  );
+  applyFlyoverPlan(world.terrain, world.roads, world.flyovers, flyPlan);
+
+  // Navigable Coastal Sea Lanes in Southern Bay (gz ~ 102..116)
+  const laySeaLane = (ax: number, az: number, bx: number, bz: number) => {
+    const line = computeRoadLineCells(ax, az, bx, bz, 'l_shaped');
+    const plan = planSeaLaneStroke(
+      world.terrain.heights,
+      world.seaLanes,
+      line,
+      STARTING_TREASURY,
+      true
+    );
+    applySeaLanePlan(world.seaLanes, plan);
+  };
+  laySeaLane(24, 108, 104, 108);
+  laySeaLane(52, 98, 52, 108);
+  laySeaLane(74, 98, 74, 108);
+
+  // Place Scenic Landmarks, Utilities, Transit & Maritime Facilities
   const occupied = new Set<number>();
   const markOccupied = (gx: number, gz: number, footprint: 1 | 2) => {
     const cells: Array<{ gx: number; gz: number }> = [];
@@ -176,7 +220,9 @@ export function createShowcaseCityWorld(): CityWorldData {
         const cz = gz + dz;
         occupied.add(cellIndex(cx, cz));
         cells.push({ gx: cx, gz: cz });
-        softFlattenCell(world.terrain.heights, cx, cz, 0.45);
+        if (!isWaterCell(world.terrain.heights, cx, cz)) {
+          softFlattenCell(world.terrain.heights, cx, cz, 0.45);
+        }
       }
     }
     removeTreesAtCells(world.terrain, cells);
@@ -201,58 +247,83 @@ export function createShowcaseCityWorld(): CityWorldData {
     world.facilities.push(rec);
   };
 
-  // Landmarks & Civic Centerpieces (north bank waterfront & downtown)
-  addFacility('city_hall', 29, 25);
-  addFacility('large_park', 33, 25);
-  addFacility('university', 21, 20);
-  addFacility('stadium', 41, 20);
-  addFacility('hospital', 21, 25);
-  addFacility('police_station', 27, 25);
-  addFacility('fire_station', 37, 25);
+  // Civic Centerpieces & New Landmarks
+  addFacility('city_hall', 60, 49);
+  addFacility('large_park', 65, 49);
+  addFacility('botanical_plaza', 60, 54);
+  addFacility('observation_tower', 65, 54);
+  addFacility('university', 49, 43);
+  addFacility('stadium', 71, 43);
+  addFacility('hospital', 49, 49);
+  addFacility('police_station', 55, 49);
+  addFacility('fire_station', 71, 49);
+  addFacility('bus_depot', 58, 74);
+  addFacility('metro_station', 66, 58);
 
-  // Clean Hillside Utilities (wind turbines, solar farms, water towers, riverbank pump)
-  addFacility('wind_turbine', 21, 12);
-  addFacility('wind_turbine', 24, 12);
-  addFacility('wind_turbine', 27, 12);
-  addFacility('wind_turbine', 30, 12);
-  addFacility('wind_turbine', 34, 12);
-  addFacility('wind_turbine', 38, 12);
-  addFacility('wind_turbine', 41, 12);
-  addFacility('solar_farm', 22, 15);
-  addFacility('solar_farm', 25, 15);
-  addFacility('solar_farm', 28, 15);
-  addFacility('solar_farm', 36, 12);
-  addFacility('solar_farm', 36, 15);
-  addFacility('solar_farm', 39, 15);
-  addFacility('solar_farm', 42, 15);
-  addFacility('water_tower', 28, 12);
-  addFacility('water_tower', 34, 15);
-  addFacility('water_tower', 43, 12);
-  addFacility('water_tower', 20, 15);
-  addFacility('water_tower', 24, 15);
-  addFacility('water_tower', 31, 15);
-  addFacility('garbage_depot', 47, 25);
+  // Foothill Clean Power & Water Utilities (touching utility road at gz = 35)
+  addFacility('wind_turbine', 48, 34);
+  addFacility('wind_turbine', 52, 34);
+  addFacility('wind_turbine', 56, 34);
+  addFacility('wind_turbine', 72, 34);
+  addFacility('wind_turbine', 76, 34);
+  addFacility('geothermal_plant', 60, 33);
+  addFacility('solar_farm', 49, 36);
+  addFacility('solar_farm', 53, 36);
+  addFacility('solar_farm', 68, 36);
+  addFacility('solar_farm', 72, 36);
+  addFacility('water_tower', 56, 36);
+  addFacility('water_treatment', 60, 36);
+  addFacility('water_tower', 65, 36);
+  addFacility('water_tower', 76, 36);
+  addFacility('recycling_center', 81, 49);
 
-  // Place a riverbank water pump adjacent to the Avenue Bridge (gx = 32) so it always connects
-  let pumpPlaced = false;
-  for (let gz = 35; gz <= 39 && !pumpPlaced; gz++) {
-    for (const gx of [31, 33, 30, 34]) {
-      const idx = cellIndex(gx, gz);
-      if (isWaterCell(world.terrain.heights, gx, gz) || world.roads[idx] !== ROAD_NONE) continue;
-      const touchesRiver =
-        isWaterCell(world.terrain.heights, gx, gz - 1) ||
-        isWaterCell(world.terrain.heights, gx, gz + 1);
-      if (touchesRiver) {
-        addFacility('water_pump', gx, gz);
-        pumpPlaced = true;
-        break;
-      }
+  // Offshore Wind Farm in Southern Bay
+  addFacility('offshore_wind', 34, 102);
+  addFacility('offshore_wind', 38, 104);
+  addFacility('offshore_wind', 90, 102);
+  addFacility('offshore_wind', 94, 104);
+
+  // Coastal Cargo Harbor & Cruise Port along Bay Shoreline
+  for (let gz = 89; gz <= 97; gz++) {
+    if (!isWaterCell(world.terrain.heights, 52, gz) && isWaterCell(world.terrain.heights, 52, gz + 2)) {
+      addFacility('cargo_harbor', 51, gz);
+      break;
+    }
+  }
+  for (let gz = 89; gz <= 97; gz++) {
+    if (!isWaterCell(world.terrain.heights, 74, gz) && isWaterCell(world.terrain.heights, 74, gz + 2)) {
+      addFacility('cruise_port', 73, gz);
+      break;
     }
   }
 
-  // South-bank neighborhood park & school
-  addFacility('small_park', 30, 41);
-  addFacility('school', 34, 41);
+  // Riverbank water pump adjacent to the Avenue Bridge (gx = 64)
+  for (let gz = 66; gz <= 71; gz++) {
+    let placed = false;
+    for (const gx of [62, 66, 61, 67]) {
+      const idx = cellIndex(gx, gz);
+      if (isWaterCell(world.terrain.heights, gx, gz) || world.roads[idx] !== ROAD_NONE) continue;
+      if (isWaterCell(world.terrain.heights, gx, gz - 1) || isWaterCell(world.terrain.heights, gx, gz + 1)) {
+        addFacility('water_pump', gx, gz);
+        placed = true;
+        break;
+      }
+    }
+    if (placed) break;
+  }
+
+  // South-bank neighborhood park, library, and high school
+  addFacility('small_park', 61, 75);
+  addFacility('library', 66, 75);
+  addFacility('high_school', 72, 74);
+
+  // Waterfront parks flanking the main river bridges
+  for (const [px, pz] of [[56, 59], [60, 59], [68, 59], [73, 59], [58, 70], [67, 70]] as Array<[number, number]>) {
+    const idx = cellIndex(px, pz);
+    if (!isWaterCell(world.terrain.heights, px, pz) && world.roads[idx] === ROAD_NONE && world.flyovers[idx] === 0 && !occupied.has(idx)) {
+      addFacility('small_park', px, pz);
+    }
+  }
 
   const spawnBuilding = (
     zoneCode: number,
@@ -270,6 +341,7 @@ export function createShowcaseCityWorld(): CityWorldData {
         const idx = cellIndex(cx, cz);
         if (
           world.roads[idx] !== ROAD_NONE ||
+          world.flyovers[idx] !== 0 ||
           occupied.has(idx) ||
           isWaterCell(world.terrain.heights, cx, cz)
         ) {
@@ -321,112 +393,126 @@ export function createShowcaseCityWorld(): CityWorldData {
     world.buildings.push(rec);
   };
 
-  // South Bank Suburban Houses (Craftsman cottages, Bungalows, Family Homes, Townhouses, Estate Manors, Villas)
+  // South Bank Suburban Houses & Coastal Cottages
   const suburbanRows: Array<{ gx: number; gz: number; lvl: 1 | 2 | 3; v: number; z: number }> = [
-    { gx: 22, gz: 40, lvl: 1, v: 0, z: ZONE_RES_LOW },
-    { gx: 23, gz: 40, lvl: 1, v: 1, z: ZONE_RES_LOW },
-    { gx: 24, gz: 40, lvl: 2, v: 0, z: ZONE_RES_LOW },
-    { gx: 25, gz: 40, lvl: 2, v: 1, z: ZONE_RES_LOW },
-    { gx: 27, gz: 40, lvl: 1, v: 2, z: ZONE_RES_LOW },
-    { gx: 28, gz: 40, lvl: 2, v: 3, z: ZONE_RES_LOW },
-    { gx: 29, gz: 40, lvl: 3, v: 0, z: ZONE_RES_LOW },
-    { gx: 30, gz: 40, lvl: 1, v: 1, z: ZONE_COM_LOW },
-    { gx: 31, gz: 40, lvl: 2, v: 0, z: ZONE_COM_LOW },
-    { gx: 33, gz: 40, lvl: 2, v: 1, z: ZONE_COM_LOW },
-    { gx: 34, gz: 40, lvl: 1, v: 0, z: ZONE_RES_LOW },
-    { gx: 35, gz: 40, lvl: 3, v: 1, z: ZONE_RES_LOW },
-    { gx: 36, gz: 40, lvl: 2, v: 2, z: ZONE_RES_LOW },
-    { gx: 38, gz: 40, lvl: 1, v: 0, z: ZONE_RES_LOW },
-    { gx: 39, gz: 40, lvl: 1, v: 1, z: ZONE_RES_LOW },
-    { gx: 40, gz: 40, lvl: 2, v: 0, z: ZONE_RES_LOW },
-    { gx: 41, gz: 40, lvl: 3, v: 1, z: ZONE_RES_LOW },
-    { gx: 42, gz: 40, lvl: 2, v: 3, z: ZONE_RES_LOW },
-    { gx: 43, gz: 40, lvl: 1, v: 2, z: ZONE_RES_LOW },
-
-    // Mid suburban row (gz = 43 facing gz = 44 street)
-    { gx: 22, gz: 43, lvl: 2, v: 1, z: ZONE_RES_LOW },
-    { gx: 23, gz: 43, lvl: 3, v: 0, z: ZONE_RES_LOW },
-    { gx: 24, gz: 43, lvl: 1, v: 0, z: ZONE_RES_LOW },
-    { gx: 25, gz: 43, lvl: 2, v: 3, z: ZONE_RES_LOW },
-    { gx: 27, gz: 43, lvl: 3, v: 1, z: ZONE_RES_LOW },
-    { gx: 28, gz: 43, lvl: 1, v: 1, z: ZONE_RES_LOW },
-    { gx: 29, gz: 43, lvl: 2, v: 0, z: ZONE_RES_LOW },
-    { gx: 31, gz: 43, lvl: 2, v: 0, z: ZONE_COM_LOW },
-    { gx: 33, gz: 43, lvl: 1, v: 1, z: ZONE_RES_LOW },
-    { gx: 34, gz: 43, lvl: 2, v: 1, z: ZONE_RES_LOW },
-    { gx: 35, gz: 43, lvl: 3, v: 0, z: ZONE_RES_LOW },
-    { gx: 36, gz: 43, lvl: 1, v: 2, z: ZONE_RES_LOW },
-    { gx: 38, gz: 43, lvl: 2, v: 0, z: ZONE_RES_LOW },
-    { gx: 39, gz: 43, lvl: 3, v: 1, z: ZONE_RES_LOW },
-    { gx: 40, gz: 43, lvl: 1, v: 1, z: ZONE_RES_LOW },
-    { gx: 41, gz: 43, lvl: 2, v: 1, z: ZONE_RES_LOW },
-    { gx: 42, gz: 43, lvl: 1, v: 0, z: ZONE_RES_LOW },
-    { gx: 43, gz: 43, lvl: 2, v: 2, z: ZONE_RES_LOW },
-
-    // South edge row (gz = 45 & 48)
-    { gx: 27, gz: 45, lvl: 1, v: 0, z: ZONE_RES_LOW },
-    { gx: 28, gz: 45, lvl: 2, v: 1, z: ZONE_RES_LOW },
-    { gx: 29, gz: 45, lvl: 3, v: 1, z: ZONE_RES_LOW },
-    { gx: 30, gz: 45, lvl: 2, v: 0, z: ZONE_RES_LOW },
-    { gx: 33, gz: 45, lvl: 1, v: 1, z: ZONE_RES_LOW },
-    { gx: 34, gz: 45, lvl: 2, v: 2, z: ZONE_RES_LOW },
-    { gx: 35, gz: 45, lvl: 3, v: 0, z: ZONE_RES_LOW },
-    { gx: 38, gz: 45, lvl: 2, v: 1, z: ZONE_RES_LOW },
-    { gx: 39, gz: 45, lvl: 1, v: 0, z: ZONE_RES_LOW },
-    { gx: 40, gz: 45, lvl: 2, v: 3, z: ZONE_RES_LOW },
-    { gx: 28, gz: 48, lvl: 3, v: 1, z: ZONE_RES_LOW },
-    { gx: 30, gz: 48, lvl: 2, v: 0, z: ZONE_RES_LOW },
-    { gx: 34, gz: 48, lvl: 1, v: 1, z: ZONE_RES_LOW },
-    { gx: 36, gz: 48, lvl: 2, v: 1, z: ZONE_RES_LOW },
-    { gx: 39, gz: 48, lvl: 3, v: 0, z: ZONE_RES_LOW },
+    { gx: 45, gz: 74, lvl: 1, v: 0, z: ZONE_RES_LOW },
+    { gx: 46, gz: 74, lvl: 2, v: 1, z: ZONE_RES_LOW },
+    { gx: 47, gz: 74, lvl: 2, v: 2, z: ZONE_RES_LOW },
+    { gx: 48, gz: 74, lvl: 3, v: 0, z: ZONE_RES_LOW },
+    { gx: 51, gz: 74, lvl: 1, v: 1, z: ZONE_RES_LOW },
+    { gx: 52, gz: 74, lvl: 2, v: 3, z: ZONE_RES_LOW },
+    { gx: 53, gz: 74, lvl: 3, v: 1, z: ZONE_RES_LOW },
+    { gx: 54, gz: 74, lvl: 2, v: 0, z: ZONE_COM_LOW },
+    { gx: 55, gz: 74, lvl: 2, v: 1, z: ZONE_COM_LOW },
+    { gx: 45, gz: 78, lvl: 2, v: 0, z: ZONE_RES_LOW },
+    { gx: 46, gz: 78, lvl: 3, v: 1, z: ZONE_RES_LOW },
+    { gx: 47, gz: 78, lvl: 1, v: 2, z: ZONE_RES_LOW },
+    { gx: 48, gz: 78, lvl: 2, v: 3, z: ZONE_RES_LOW },
+    { gx: 51, gz: 78, lvl: 3, v: 0, z: ZONE_RES_LOW },
+    { gx: 52, gz: 78, lvl: 2, v: 1, z: ZONE_RES_LOW },
+    { gx: 53, gz: 78, lvl: 1, v: 0, z: ZONE_RES_LOW },
+    { gx: 54, gz: 78, lvl: 2, v: 2, z: ZONE_RES_LOW },
+    { gx: 55, gz: 78, lvl: 3, v: 1, z: ZONE_RES_LOW },
+    { gx: 58, gz: 78, lvl: 2, v: 0, z: ZONE_RES_LOW },
+    { gx: 59, gz: 78, lvl: 3, v: 1, z: ZONE_RES_LOW },
+    { gx: 60, gz: 78, lvl: 2, v: 2, z: ZONE_COM_LOW },
+    { gx: 66, gz: 78, lvl: 2, v: 1, z: ZONE_COM_LOW },
+    { gx: 67, gz: 78, lvl: 3, v: 0, z: ZONE_RES_LOW },
+    { gx: 68, gz: 78, lvl: 2, v: 1, z: ZONE_RES_LOW },
+    { gx: 69, gz: 78, lvl: 1, v: 0, z: ZONE_RES_LOW },
+    { gx: 72, gz: 78, lvl: 2, v: 1, z: ZONE_RES_LOW },
+    { gx: 73, gz: 78, lvl: 3, v: 0, z: ZONE_RES_LOW },
+    { gx: 74, gz: 78, lvl: 2, v: 2, z: ZONE_RES_LOW },
+    { gx: 75, gz: 78, lvl: 1, v: 1, z: ZONE_RES_LOW },
+    { gx: 76, gz: 78, lvl: 2, v: 0, z: ZONE_RES_LOW },
+    { gx: 51, gz: 80, lvl: 2, v: 1, z: ZONE_RES_LOW },
+    { gx: 52, gz: 80, lvl: 3, v: 0, z: ZONE_RES_LOW },
+    { gx: 53, gz: 80, lvl: 2, v: 2, z: ZONE_RES_LOW },
+    { gx: 59, gz: 80, lvl: 3, v: 1, z: ZONE_RES_LOW },
+    { gx: 61, gz: 80, lvl: 2, v: 0, z: ZONE_RES_LOW },
+    { gx: 67, gz: 80, lvl: 1, v: 1, z: ZONE_RES_LOW },
+    { gx: 69, gz: 80, lvl: 2, v: 0, z: ZONE_RES_LOW },
+    { gx: 73, gz: 80, lvl: 3, v: 1, z: ZONE_RES_LOW },
+    { gx: 75, gz: 80, lvl: 2, v: 2, z: ZONE_RES_LOW },
   ];
 
   for (const h of suburbanRows) {
     spawnBuilding(h.z, h.lvl, h.gx, h.gz, 1, h.v);
   }
 
-  // Downtown Skyline & High-Density Residential + Commercial (north bank)
+  // Downtown Skyline Towers & Mixed-Use Core (north bank)
   const downtownLots: Array<{ gx: number; gz: number; z: number; lvl: 1 | 2 | 3; fp: 1 | 2; v: number }> = [
-    // Office towers & mixed retail along central core
-    { gx: 25, gz: 20, z: ZONE_COM_HIGH, lvl: 3, fp: 2, v: 0 },
-    { gx: 29, gz: 20, z: ZONE_COM_HIGH, lvl: 3, fp: 2, v: 1 },
-    { gx: 33, gz: 20, z: ZONE_COM_HIGH, lvl: 2, fp: 2, v: 2 },
-    { gx: 37, gz: 20, z: ZONE_RES_HIGH, lvl: 3, fp: 2, v: 0 },
-    { gx: 25, gz: 22, z: ZONE_RES_HIGH, lvl: 2, fp: 1, v: 1 },
-    { gx: 26, gz: 22, z: ZONE_COM_HIGH, lvl: 2, fp: 1, v: 0 },
-    { gx: 29, gz: 22, z: ZONE_COM_HIGH, lvl: 3, fp: 1, v: 1 },
-    { gx: 30, gz: 22, z: ZONE_RES_HIGH, lvl: 3, fp: 1, v: 0 },
-    { gx: 33, gz: 22, z: ZONE_COM_LOW, lvl: 3, fp: 1, v: 1 },
-    { gx: 34, gz: 22, z: ZONE_COM_HIGH, lvl: 2, fp: 1, v: 0 },
-    { gx: 37, gz: 22, z: ZONE_RES_HIGH, lvl: 2, fp: 1, v: 1 },
-    { gx: 38, gz: 22, z: ZONE_RES_HIGH, lvl: 3, fp: 1, v: 2 },
-
-    // Mid-downtown blocks flanking City Hall & Large Park
-    { gx: 25, gz: 25, z: ZONE_RES_HIGH, lvl: 3, fp: 2, v: 1 },
-    { gx: 25, gz: 27, z: ZONE_COM_LOW, lvl: 2, fp: 1, v: 0 },
-    { gx: 26, gz: 27, z: ZONE_RES_HIGH, lvl: 2, fp: 1, v: 0 },
-    { gx: 29, gz: 27, z: ZONE_COM_LOW, lvl: 3, fp: 1, v: 1 },
-    { gx: 30, gz: 27, z: ZONE_COM_LOW, lvl: 2, fp: 1, v: 0 },
-    { gx: 37, gz: 26, z: ZONE_RES_HIGH, lvl: 3, fp: 2, v: 0 },
-    { gx: 37, gz: 28, z: ZONE_COM_HIGH, lvl: 2, fp: 1, v: 1 },
-    { gx: 38, gz: 28, z: ZONE_RES_HIGH, lvl: 2, fp: 1, v: 0 },
-    { gx: 41, gz: 25, z: ZONE_RES_HIGH, lvl: 2, fp: 2, v: 1 },
-    { gx: 41, gz: 27, z: ZONE_COM_LOW, lvl: 2, fp: 1, v: 0 },
-    { gx: 42, gz: 27, z: ZONE_RES_LOW, lvl: 3, fp: 1, v: 1 },
-
-    // Eastside clean workshops / light industry
-    { gx: 45, gz: 25, z: ZONE_IND, lvl: 2, fp: 1, v: 0 },
-    { gx: 46, gz: 25, z: ZONE_IND_HIGH, lvl: 2, fp: 1, v: 1 },
-    { gx: 45, gz: 27, z: ZONE_IND, lvl: 1, fp: 1, v: 1 },
-    { gx: 46, gz: 27, z: ZONE_IND_HIGH, lvl: 3, fp: 1, v: 0 },
+    { gx: 54, gz: 43, z: ZONE_COM_HIGH, lvl: 3, fp: 2, v: 0 },
+    { gx: 57, gz: 43, z: ZONE_COM_HIGH, lvl: 3, fp: 2, v: 1 },
+    { gx: 60, gz: 43, z: ZONE_COM_HIGH, lvl: 3, fp: 2, v: 2 },
+    { gx: 66, gz: 43, z: ZONE_RES_HIGH, lvl: 3, fp: 2, v: 0 },
+    { gx: 68, gz: 43, z: ZONE_COM_HIGH, lvl: 2, fp: 2, v: 1 },
+    { gx: 54, gz: 45, z: ZONE_RES_HIGH, lvl: 3, fp: 1, v: 0 },
+    { gx: 55, gz: 45, z: ZONE_COM_HIGH, lvl: 2, fp: 1, v: 1 },
+    { gx: 60, gz: 45, z: ZONE_RES_HIGH, lvl: 3, fp: 1, v: 2 },
+    { gx: 61, gz: 45, z: ZONE_COM_HIGH, lvl: 3, fp: 1, v: 0 },
+    { gx: 66, gz: 45, z: ZONE_COM_LOW, lvl: 3, fp: 1, v: 1 },
+    { gx: 69, gz: 45, z: ZONE_RES_HIGH, lvl: 3, fp: 1, v: 0 },
+    { gx: 71, gz: 45, z: ZONE_RES_HIGH, lvl: 2, fp: 1, v: 1 },
+    { gx: 72, gz: 45, z: ZONE_COM_HIGH, lvl: 3, fp: 1, v: 2 },
+    { gx: 54, gz: 49, z: ZONE_RES_HIGH, lvl: 3, fp: 2, v: 1 },
+    { gx: 57, gz: 49, z: ZONE_COM_HIGH, lvl: 3, fp: 2, v: 0 },
+    { gx: 74, gz: 49, z: ZONE_RES_HIGH, lvl: 3, fp: 2, v: 1 },
+    { gx: 77, gz: 49, z: ZONE_COM_HIGH, lvl: 2, fp: 2, v: 0 },
+    { gx: 55, gz: 54, z: ZONE_COM_LOW, lvl: 3, fp: 1, v: 0 },
+    { gx: 56, gz: 56, z: ZONE_RES_HIGH, lvl: 3, fp: 1, v: 1 },
+    { gx: 71, gz: 54, z: ZONE_RES_HIGH, lvl: 2, fp: 1, v: 0 },
+    { gx: 72, gz: 54, z: ZONE_COM_HIGH, lvl: 3, fp: 1, v: 1 },
+    // Eastside clean tech & maritime workshops
+    { gx: 56, gz: 45, z: ZONE_COM_HIGH, lvl: 3, fp: 2, v: 1 },
+    { gx: 58, gz: 45, z: ZONE_COM_HIGH, lvl: 2, fp: 1, v: 0 },
+    { gx: 62, gz: 43, z: ZONE_COM_HIGH, lvl: 3, fp: 2, v: 1 },
+    { gx: 62, gz: 45, z: ZONE_COM_HIGH, lvl: 3, fp: 2, v: 0 },
+    { gx: 67, gz: 45, z: ZONE_COM_HIGH, lvl: 3, fp: 2, v: 1 },
+    { gx: 77, gz: 54, z: ZONE_IND, lvl: 2, fp: 1, v: 0 },
+    { gx: 78, gz: 54, z: ZONE_IND_HIGH, lvl: 3, fp: 1, v: 1 },
+    { gx: 77, gz: 55, z: ZONE_IND_HIGH, lvl: 2, fp: 1, v: 0 },
+    { gx: 78, gz: 55, z: ZONE_IND, lvl: 2, fp: 1, v: 1 },
   ];
 
   for (const b of downtownLots) {
     spawnBuilding(b.z, b.lvl, b.gx, b.gz, b.fp, b.v);
   }
 
-  // Morning golden daylight for crisp shadows and water shimmer
-  world.sim.dayTime = 0.36;
+  // Enrich green riverbanks (gz: 58..72) with crisp pine & broadleaf trees between bridges and parks
+  for (let gz = 58; gz <= 72 && world.terrain.trees.length < MAX_TREES; gz++) {
+    for (let gx = 36; gx <= 90 && world.terrain.trees.length < MAX_TREES; gx++) {
+      const idx = cellIndex(gx, gz);
+      if (
+        world.terrain.treeGrid[idx] !== 0 ||
+        world.roads[idx] !== ROAD_NONE ||
+        world.flyovers[idx] !== 0 ||
+        occupied.has(idx) ||
+        isWaterCell(world.terrain.heights, gx, gz)
+      ) {
+        continue;
+      }
+      const h = world.terrain.heights[idx];
+      if (h < 0.18 || h > 2.2) continue;
+      const hash = ((gx * 73856093) ^ (gz * 19349663)) >>> 0;
+      if ((hash % 100) < 38) {
+        world.terrain.treeGrid[idx] = 1;
+        world.terrain.trees.push({
+          gx,
+          gz,
+          species: (hash % 5) === 0 ? 'broad' : 'pine',
+          offsetX: (((hash >> 4) % 100) / 100 - 0.5) * 0.44,
+          offsetZ: (((hash >> 11) % 100) / 100 - 0.5) * 0.44,
+          scale: 0.82 + (((hash >> 17) % 100) / 100) * 0.48,
+          yaw: (((hash >> 23) % 100) / 100) * Math.PI * 2,
+          tint: ((hash >> 3) % 100) / 100,
+        });
+      }
+    }
+  }
+
+  // Morning golden daylight for crisp mountain & skyline shadows and water shimmer
+  world.sim.dayTime = 0.39;
   world.sim.speed = 1;
   world.sim.unlockedMilestones = ['hamlet', 'village', 'town', 'city', 'metropolis'];
   world.sim.year = 3;

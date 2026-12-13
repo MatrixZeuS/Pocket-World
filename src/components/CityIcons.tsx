@@ -8,12 +8,15 @@ import { ZoneType } from '../game/zones';
 export function getFacilityThumbId(type: FacilityType): string {
   switch (type) {
     case 'coal_plant':
+    case 'geothermal_plant':
       return 'thumb-coal-plant';
     case 'wind_turbine':
+    case 'offshore_wind':
       return 'thumb-wind-turbine';
     case 'solar_farm':
       return 'thumb-solar-farm';
     case 'water_pump':
+    case 'water_treatment':
       return 'thumb-water-pump';
     case 'water_tower':
       return 'thumb-water-tower';
@@ -26,18 +29,27 @@ export function getFacilityThumbId(type: FacilityType): string {
     case 'medical_center':
       return 'thumb-clinic';
     case 'school':
+    case 'library':
+    case 'high_school':
       return 'thumb-school';
     case 'garbage_depot':
+    case 'recycling_center':
       return 'thumb-garbage';
     case 'small_park':
+    case 'botanical_plaza':
       return 'thumb-small-park';
     case 'large_park':
       return 'thumb-large-park';
     case 'city_hall':
+    case 'bus_depot':
+    case 'metro_station':
+    case 'cargo_harbor':
+    case 'cruise_port':
       return 'thumb-city-hall';
     case 'university':
       return 'thumb-university';
     case 'stadium':
+    case 'observation_tower':
       return 'thumb-stadium';
   }
 }
@@ -45,12 +57,15 @@ export function getFacilityThumbId(type: FacilityType): string {
 export function getFacilityIconName(type: FacilityType): string {
   switch (type) {
     case 'coal_plant':
+    case 'geothermal_plant':
       return 'coal-plant';
     case 'wind_turbine':
+    case 'offshore_wind':
       return 'wind-turbine';
     case 'solar_farm':
       return 'solar-farm';
     case 'water_pump':
+    case 'water_treatment':
       return 'water-pump';
     case 'water_tower':
       return 'water-tower';
@@ -63,13 +78,22 @@ export function getFacilityIconName(type: FacilityType): string {
     case 'medical_center':
       return 'clinic';
     case 'school':
+    case 'library':
+    case 'high_school':
     case 'university':
       return 'school';
     case 'garbage_depot':
+    case 'recycling_center':
       return 'garbage';
     case 'small_park':
+    case 'botanical_plaza':
     case 'city_hall':
+    case 'bus_depot':
+    case 'metro_station':
+    case 'cargo_harbor':
+    case 'cruise_port':
     case 'stadium':
+    case 'observation_tower':
       return 'small-park';
     case 'large_park':
       return 'large-park';
@@ -174,6 +198,36 @@ export function AssetThumb({
   );
 }
 
+export function SelectCursorIcon({ className = 'w-6 h-6' }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M5 3l14 7-6 2-2 6L5 3z" />
+    </svg>
+  );
+}
+
+export function SeaLanesIcon({ className = 'w-6 h-6' }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M4 15l8-3 8 3-2 4H6l-2-4z" />
+      <path d="M8 12V7h8v5" />
+      <path d="M3 20c3-1.5 6-1.5 9 0s6 1.5 9 0" className="text-cat-sea" stroke="currentColor" />
+    </svg>
+  );
+}
+
+export function MinimizeHudIcon({ minimized, className = 'w-4 h-4' }: { minimized: boolean; className?: string }) {
+  return minimized ? (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
+    </svg>
+  ) : (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7" />
+    </svg>
+  );
+}
+
 export function DockCategorySvg({
   category,
   className = 'w-6 h-6',
@@ -182,6 +236,8 @@ export function DockCategorySvg({
   className?: string;
 }) {
   switch (category) {
+    case 'select':
+      return <SelectCursorIcon className={className} />;
     case 'zones':
       return (
         <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -197,6 +253,8 @@ export function DockCategorySvg({
           <path d="M12 6v3M12 12v3M12 18v2" className="text-cat-roads" stroke="currentColor" />
         </svg>
       );
+    case 'sea_lanes':
+      return <SeaLanesIcon className={className} />;
     case 'electricity':
       return (
         <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -245,6 +303,16 @@ export function DockCategorySvg({
         <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <path d="M3 10l9-5 9 5-9 5-9-5z" />
           <path d="M7 12.5v4.5c0 1.5 2.2 2.5 5 2.5s5-1 5-2.5v-4.5" className="text-cat-education" stroke="currentColor" />
+        </svg>
+      );
+    case 'transit':
+      return (
+        <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <rect x="5" y="4" width="14" height="13" rx="3" />
+          <path d="M5 11h14" className="text-cat-transit" stroke="currentColor" />
+          <circle cx="8.5" cy="14.5" r="1" fill="currentColor" />
+          <circle cx="15.5" cy="14.5" r="1" fill="currentColor" />
+          <path d="M7 17l-2 3M17 17l2 3" />
         </svg>
       );
     case 'parks':
@@ -298,6 +366,13 @@ export function OverlayMenuIcon({ mode, className = 'w-4 h-4 shrink-0' }: { mode
       return (
         <svg className={`${className} text-cat-roads`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
           <path d="M5 20L9 4M19 20L15 4" />
+        </svg>
+      );
+    case 'transit':
+      return (
+        <svg className={`${className} text-cat-transit`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+          <rect x="5" y="4" width="14" height="13" rx="3" />
+          <path d="M5 11h14" />
         </svg>
       );
     case 'land_value':
@@ -388,6 +463,18 @@ export function RoadCrossSectionSvg({ mode }: { mode: RoadToolMode }) {
       </svg>
     );
   }
+  if (mode === 'flyover') {
+    return (
+      <svg className="w-full h-10 rounded-[4px] bg-panel-base/80" viewBox="0 0 180 40" fill="none" aria-hidden="true">
+        <rect x="12" y="13" width="156" height="5" rx="1" fill="#64748B" />
+        <rect x="16" y="14" width="148" height="2.5" fill="#334155" />
+        <line x1="28" y1="15" x2="152" y2="15" stroke="#F2C94C" strokeWidth="1" strokeDasharray="3 2" />
+        <rect x="54" y="18" width="6" height="16" fill="#9AA5B4" />
+        <rect x="120" y="18" width="6" height="16" fill="#9AA5B4" />
+        <rect x="44" y="32" width="92" height="4" fill="#273241" />
+      </svg>
+    );
+  }
   return (
     <svg className="w-full h-10 rounded-[4px] bg-panel-base/80" viewBox="0 0 180 40" fill="none" aria-hidden="true">
       <rect x="8" y="26" width="164" height="6" fill="#273241" />
@@ -408,7 +495,16 @@ export function FacilityIsoSvg({
   accentColor: string;
 }) {
   const isHealthcare = type === 'clinic' || type === 'hospital' || type === 'medical_center';
-  const isLarge = type === 'hospital' || type === 'medical_center' || type === 'large_park' || type === 'city_hall' || type === 'university' || type === 'stadium';
+  const isLarge =
+    type === 'hospital' ||
+    type === 'medical_center' ||
+    type === 'large_park' ||
+    type === 'botanical_plaza' ||
+    type === 'city_hall' ||
+    type === 'university' ||
+    type === 'stadium' ||
+    type === 'cargo_harbor' ||
+    type === 'cruise_port';
   return (
     <svg className="w-11 h-11 flex-shrink-0" viewBox="0 0 48 48" fill="none" aria-hidden="true">
       <polygon

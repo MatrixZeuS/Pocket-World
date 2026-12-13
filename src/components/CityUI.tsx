@@ -9,10 +9,15 @@ import {
   isMilestoneUnlocked,
 } from '../game/cityModel';
 import {
+  CITY_POLICY_DEFS,
   COST_AVENUE,
   COST_BRIDGE,
+  COST_FLYOVER,
   COST_HIGHWAY,
+  COST_SEA_LANE,
   COST_STREET,
+  CityPolicies,
+  CityPolicyId,
   CitySettings,
   DriveSide,
   GAME_NAME,
@@ -50,10 +55,12 @@ import {
   FacilityIsoSvg,
   HappinessFaceIcon,
   InfoIcon,
+  MinimizeHudIcon,
   OverlayMenuIcon,
   PowerBoltIcon,
   RedoIcon,
   RoadCrossSectionSvg,
+  SeaLanesIcon,
   SettingsIcon,
   TrendArrowIcon,
   UndoIcon,
@@ -124,6 +131,7 @@ export interface CityUIProps {
   muted: boolean;
   volume: number;
   settings: CitySettings;
+  policies: CityPolicies;
   trafficStats: TrafficStatsSnapshot;
   devStats: DevDebugStats | null;
   loadingState: AssetLoadingState;
@@ -162,6 +170,9 @@ export interface CityUIProps {
   onToggleMute: () => void;
   onSetVolume: (volume: number) => void;
   onUpdateSettings: (partial: Partial<CitySettings>) => void;
+  onSetPolicyEnabled: (id: CityPolicyId, enabled: boolean) => void;
+  onToggleFacilityEnabled: (id: number) => void;
+  onBulldozeInspected: () => void;
   onClearInspected: () => void;
   onPlayUiSound?: () => void;
 }
@@ -171,17 +182,20 @@ const TOOLBAR_CATEGORIES: Array<{
   label: string;
   mobileLabel: string;
 }> = [
+  { id: 'select', label: 'Select', mobileLabel: 'Select' },
   { id: 'zones', label: 'Zones', mobileLabel: 'Zones' },
   { id: 'roads', label: 'Roads', mobileLabel: 'Roads' },
-  { id: 'electricity', label: 'Electricity', mobileLabel: 'Power' },
+  { id: 'sea_lanes', label: 'Sea', mobileLabel: 'Sea' },
+  { id: 'electricity', label: 'Power', mobileLabel: 'Power' },
   { id: 'water', label: 'Water', mobileLabel: 'Water' },
-  { id: 'garbage', label: 'Garbage', mobileLabel: 'Garbage' },
-  { id: 'healthcare', label: 'Healthcare', mobileLabel: 'Health' },
+  { id: 'garbage', label: 'Trash', mobileLabel: 'Trash' },
+  { id: 'healthcare', label: 'Health', mobileLabel: 'Health' },
   { id: 'fire', label: 'Fire', mobileLabel: 'Fire' },
   { id: 'police', label: 'Police', mobileLabel: 'Police' },
-  { id: 'education', label: 'Education', mobileLabel: 'Educate' },
+  { id: 'education', label: 'School', mobileLabel: 'School' },
+  { id: 'transit', label: 'Transit', mobileLabel: 'Transit' },
   { id: 'parks', label: 'Parks', mobileLabel: 'Parks' },
-  { id: 'landmarks', label: 'Landmarks', mobileLabel: 'Landmarks' },
+  { id: 'landmarks', label: 'Civic', mobileLabel: 'Civic' },
 ];
 
 const FACILITY_CATEGORY_META: Record<
@@ -195,6 +209,7 @@ const FACILITY_CATEGORY_META: Record<
   fire: { title: 'Fire protection', dotClass: 'bg-cat-fire', hex: '#F5823D' },
   police: { title: 'Police protection', dotClass: 'bg-cat-police', hex: '#5AA9F5' },
   education: { title: 'Education & research', dotClass: 'bg-cat-education', hex: '#A97DF5' },
+  transit: { title: 'Mass transit & harbors', dotClass: 'bg-cat-transit', hex: '#38BDF8' },
   parks: { title: 'Parks & plazas', dotClass: 'bg-cat-parks', hex: '#6DD16F' },
   landmarks: { title: 'Civic landmarks', dotClass: 'bg-cat-landmarks', hex: '#E8C547' },
 };
@@ -239,6 +254,14 @@ const ROAD_OPTIONS: Array<{
     specRight: '6,000 veh/h',
     milestone: 'city',
   },
+  {
+    id: 'flyover',
+    label: 'Flyover',
+    cost: COST_FLYOVER,
+    specLeft: 'Elevated viaduct + ramps',
+    specRight: '6,500 veh/h',
+    milestone: 'city',
+  },
 ];
 
 const INFO_VIEW_ITEMS: Array<{ id: OverlayMode; label: string }> = [
@@ -247,6 +270,7 @@ const INFO_VIEW_ITEMS: Array<{ id: OverlayMode; label: string }> = [
   { id: 'pollution', label: 'Pollution' },
   { id: 'noise', label: 'Noise' },
   { id: 'traffic', label: 'Traffic' },
+  { id: 'transit', label: 'Transit' },
   { id: 'land_value', label: 'Land value' },
   { id: 'happiness', label: 'Happiness' },
   { id: 'clinic', label: 'Health' },
@@ -257,7 +281,7 @@ const INFO_VIEW_ITEMS: Array<{ id: OverlayMode; label: string }> = [
   { id: 'parks', label: 'Parks' },
 ];
 
-type EconomyTab = 'overview' | 'taxes' | 'services' | 'loans';
+type EconomyTab = 'overview' | 'taxes' | 'services' | 'policies' | 'loans';
 
 function getMilestoneRequirementLabel(id: MilestoneId): string {
   const m = MILESTONES.find((item) => item.id === id);
@@ -349,7 +373,7 @@ function AnimatedCounter({
   );
 }
 
-function MinimapCanvas({
+const MinimapCanvas = React.memo(function MinimapCanvas({
   grid,
   version,
   focusCell,
@@ -363,6 +387,9 @@ function MinimapCanvas({
   onFocusCell: (gx: number, gz: number) => void;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const imgRef = useRef<ImageData | null>(null);
+  const lastGridVerRef = useRef<number>(-1);
+  const lastGridRef = useRef<Uint8Array | null>(null);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -371,43 +398,53 @@ function MinimapCanvas({
     if (!ctx) return;
 
     const size = GRID_SIZE;
-    const img = ctx.createImageData(size, size);
-    const data = img.data;
-    for (let i = 0; i < size * size; i++) {
-      const code = grid[i] ?? 0;
-      const off = i * 4;
-      let r = 42;
-      let g = 54;
-      let b = 71;
-      if (code === 1) {
-        r = 59;
-        g = 121;
-        b = 184;
-      } else if (code === 2) {
-        r = 100;
-        g = 116;
-        b = 139;
-      } else if (code === 3) {
-        r = 109;
-        g = 209;
-        b = 111;
-      } else if (code === 4) {
-        r = 90;
-        g = 169;
-        b = 245;
-      } else if (code === 5) {
-        r = 242;
-        g = 201;
-        b = 76;
-      } else if (code === 6) {
-        r = 226;
-        g = 232;
-        b = 240;
+    let img = imgRef.current;
+    if (!img || img.width !== size || img.height !== size) {
+      img = ctx.createImageData(size, size);
+      imgRef.current = img;
+      lastGridVerRef.current = -1;
+    }
+
+    if (lastGridVerRef.current !== version || lastGridRef.current !== grid) {
+      lastGridVerRef.current = version;
+      lastGridRef.current = grid;
+      const data = img.data;
+      for (let i = 0; i < size * size; i++) {
+        const code = grid[i] ?? 0;
+        const off = i * 4;
+        let r = 42;
+        let g = 54;
+        let b = 71;
+        if (code === 1) {
+          r = 59;
+          g = 121;
+          b = 184;
+        } else if (code === 2) {
+          r = 100;
+          g = 116;
+          b = 139;
+        } else if (code === 3) {
+          r = 109;
+          g = 209;
+          b = 111;
+        } else if (code === 4) {
+          r = 90;
+          g = 169;
+          b = 245;
+        } else if (code === 5) {
+          r = 242;
+          g = 201;
+          b = 76;
+        } else if (code === 6) {
+          r = 226;
+          g = 232;
+          b = 240;
+        }
+        data[off] = r;
+        data[off + 1] = g;
+        data[off + 2] = b;
+        data[off + 3] = 255;
       }
-      data[off] = r;
-      data[off + 1] = g;
-      data[off + 2] = b;
-      data[off + 3] = 255;
     }
     ctx.putImageData(img, 0, 0);
 
@@ -455,7 +492,7 @@ function MinimapCanvas({
       </div>
     </div>
   );
-}
+});
 
 function EconomyLineChartSvg({ history }: { history: MonthlyBudgetRecord[] }) {
   const width = 440;
@@ -648,6 +685,16 @@ function buildLegendData(
             ? `${trafficStats.overloadedStreetCount} congested road segments.`
             : null,
       };
+    case 'transit':
+      return {
+        title: 'Transit & sea routes',
+        statText: `${metrics.transitCoveragePct}% riders · ${trafficStats.activeShips} ships`,
+        statColor: 'text-cat-transit',
+        lowLabel: 'Uncovered',
+        highLabel: 'Connected',
+        gradientClass: 'from-panel-nested via-cat-transit to-positive',
+        alertText: null,
+      };
     case 'pollution':
       return {
         title: 'Air quality legend',
@@ -764,6 +811,224 @@ function buildLegendData(
   }
 }
 
+const EntityPopupCard = React.memo(function EntityPopupCard({
+  info,
+  assetFiles,
+  onClose,
+  onToggleFacilityEnabled,
+  onFocusCell,
+  onBulldoze,
+  playTick,
+  compact = false,
+}: {
+  info: InspectedCellInfo;
+  assetFiles: Record<string, string>;
+  onClose: () => void;
+  onToggleFacilityEnabled: (id: number) => void;
+  onFocusCell: (gx: number, gz: number) => void;
+  onBulldoze: () => void;
+  playTick: () => void;
+  compact?: boolean;
+}) {
+  return (
+    <motion.aside
+      initial={{ opacity: 0, y: 8, scale: 0.98 }}
+      animate={{ opacity: 1, y: 0, scale: 1 }}
+      exit={{ opacity: 0, y: 8, scale: 0.98 }}
+      transition={{ duration: 0.16 }}
+      data-testid="entity-popup"
+      aria-label="Structure inspection pop-up"
+      className={`${compact ? 'w-full' : 'w-80'} pointer-events-auto rounded-[8px] bg-panel-base/95 border border-white/[0.12] shadow-[0_12px_32px_rgba(10,16,26,0.62)] overflow-hidden`}
+    >
+      <header className="px-3 py-2 bg-panel-header border-b border-white/[0.08] flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2.5 min-w-0">
+          {info.thumbId && (
+            <AssetThumb
+              id={info.thumbId}
+              assetFiles={assetFiles}
+              alt={info.title}
+              className="w-9 h-9 rounded-[5px]"
+            />
+          )}
+          <div className="min-w-0">
+            <span className="text-[11px] font-medium text-selection block truncate">
+              {info.subtitle}
+            </span>
+            <h3 className="text-[13px] font-semibold text-text-title truncate">
+              {info.title}
+            </h3>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            playTick();
+            onClose();
+          }}
+          aria-label="Close inspection card"
+          className="w-7 h-7 rounded-[4px] bg-panel-nested text-text-muted hover:text-text-title flex items-center justify-center cursor-pointer shrink-0"
+        >
+          <CloseIcon className="w-3.5 h-3.5" />
+        </button>
+      </header>
+
+      <div className="p-3 space-y-2 text-[12px]">
+        <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+          <div className="px-2 py-1 rounded-[4px] bg-panel-nested border border-white/[0.06] flex justify-between">
+            <span className="text-text-muted">Type</span>
+            <span className="text-text-title font-medium truncate ml-1">{info.zoneLabel}</span>
+          </div>
+          <div className="px-2 py-1 rounded-[4px] bg-panel-nested border border-white/[0.06] flex justify-between">
+            <span className="text-text-muted">Elev</span>
+            <span className="text-text-title font-medium tabular-nums">{info.elevation.toFixed(1)}m</span>
+          </div>
+          {info.residents !== undefined && info.residents > 0 && (
+            <div className="px-2 py-1 rounded-[4px] bg-panel-nested border border-white/[0.06] flex justify-between">
+              <span className="text-text-muted">Residents</span>
+              <span className="text-text-title font-semibold tabular-nums">{info.residents}</span>
+            </div>
+          )}
+          {info.jobs !== undefined && info.jobs > 0 && (
+            <div className="px-2 py-1 rounded-[4px] bg-panel-nested border border-white/[0.06] flex justify-between">
+              <span className="text-text-muted">Jobs</span>
+              <span className="text-text-title font-semibold tabular-nums">{info.jobs}</span>
+            </div>
+          )}
+          {info.happiness !== undefined && (
+            <div className="px-2 py-1 rounded-[4px] bg-panel-nested border border-white/[0.06] flex justify-between">
+              <span className="text-text-muted">Happiness</span>
+              <span className="text-text-title font-semibold tabular-nums">{info.happiness}%</span>
+            </div>
+          )}
+          {info.landValue !== undefined && (
+            <div className="px-2 py-1 rounded-[4px] bg-panel-nested border border-white/[0.06] flex justify-between">
+              <span className="text-text-muted">Land Val</span>
+              <span className="text-cat-landmarks font-semibold tabular-nums">{info.landValue}</span>
+            </div>
+          )}
+          {info.transitPct !== undefined && info.transitPct > 0 && (
+            <div className="px-2 py-1 rounded-[4px] bg-panel-nested border border-white/[0.06] flex justify-between">
+              <span className="text-text-muted">Transit</span>
+              <span className="text-cat-transit font-semibold tabular-nums">{info.transitPct}%</span>
+            </div>
+          )}
+          {info.upkeep !== undefined && info.upkeep > 0 && (
+            <div className="px-2 py-1 rounded-[4px] bg-panel-nested border border-white/[0.06] flex justify-between">
+              <span className="text-text-muted">Upkeep</span>
+              <span className="text-negative font-semibold tabular-nums">-${info.upkeep}/mo</span>
+            </div>
+          )}
+        </div>
+
+        {(info.hasPower !== undefined || info.outputLabel || info.isOperational !== undefined || info.abandoned) && (
+          <div className="flex flex-wrap gap-1.5 items-center">
+            {info.hasPower !== undefined && (
+              <span
+                className={`px-1.5 py-0.5 rounded-[4px] text-[11px] font-medium border ${
+                  info.hasPower
+                    ? 'bg-positive/20 text-positive border-positive/40'
+                    : 'bg-negative/20 text-negative border-negative/40'
+                }`}
+              >
+                {info.hasPower ? 'Power OK' : 'No Power'}
+              </span>
+            )}
+            {info.hasWater !== undefined && (
+              <span
+                className={`px-1.5 py-0.5 rounded-[4px] text-[11px] font-medium border ${
+                  info.hasWater
+                    ? 'bg-cat-water/20 text-cat-water border-cat-water/40'
+                    : 'bg-negative/20 text-negative border-negative/40'
+                }`}
+              >
+                {info.hasWater ? 'Water OK' : 'No Water'}
+              </span>
+            )}
+            {info.isOperational !== undefined && (
+              <span
+                className={`px-1.5 py-0.5 rounded-[4px] text-[11px] font-medium border ${
+                  info.manualDisabled
+                    ? 'bg-warning/20 text-warning border-warning/40'
+                    : info.isOperational
+                      ? 'bg-positive/20 text-positive border-positive/40'
+                      : 'bg-negative/20 text-negative border-negative/40'
+                }`}
+              >
+                {info.manualDisabled ? 'Turned Off' : info.isOperational ? 'Active' : 'Offline'}
+              </span>
+            )}
+            {info.outputLabel && (
+              <span className="px-1.5 py-0.5 rounded-[4px] text-[11px] font-medium border border-white/[0.10] bg-panel-nested text-text-title">
+                {info.outputLabel}
+              </span>
+            )}
+            {info.abandoned && (
+              <span className="px-1.5 py-0.5 rounded-[4px] text-[11px] font-medium border border-negative/50 bg-negative/20 text-negative">
+                Abandoned
+              </span>
+            )}
+          </div>
+        )}
+
+        {info.serviceSummary && (
+          <div className="px-2 py-1.5 rounded-[5px] bg-panel-nested border border-white/[0.06] text-[11px] text-text-body">
+            {info.serviceSummary}
+          </div>
+        )}
+
+        {info.fixHint && (
+          <p className="p-2 rounded-[6px] bg-panel-nested border border-warning/30 text-[11px] text-text-body leading-snug">
+            {info.fixHint}
+          </p>
+        )}
+
+        <div className="pt-1 flex items-center gap-1.5">
+          {info.canToggle && info.entityId !== undefined && (
+            <button
+              type="button"
+              data-testid="popup-toggle-facility-btn"
+              onClick={() => {
+                playTick();
+                onToggleFacilityEnabled(info.entityId!);
+              }}
+              className={`flex-1 py-1.5 px-2.5 rounded-[6px] border text-[11px] font-semibold cursor-pointer transition ${
+                info.manualDisabled
+                  ? 'bg-positive/20 border-positive/50 text-positive hover:bg-positive/30'
+                  : 'bg-warning/15 border-warning/40 text-warning hover:bg-warning/25'
+              }`}
+            >
+              {info.manualDisabled ? 'Turn On' : 'Turn Off'}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              playTick();
+              onFocusCell(info.gx, info.gz);
+            }}
+            className="py-1.5 px-2.5 rounded-[6px] border border-white/[0.10] bg-panel-nested text-[11px] font-medium text-text-title hover:bg-white/10 cursor-pointer transition"
+          >
+            Focus
+          </button>
+          {info.entityType && info.entityType !== 'terrain' && (
+            <button
+              type="button"
+              data-testid="popup-bulldoze-btn"
+              onClick={() => {
+                playTick();
+                onBulldoze();
+              }}
+              className="py-1.5 px-2.5 rounded-[6px] border border-negative/45 bg-negative/15 text-[11px] font-semibold text-negative hover:bg-negative/25 cursor-pointer transition"
+            >
+              Bulldoze
+            </button>
+          )}
+        </div>
+      </div>
+    </motion.aside>
+  );
+});
+
 export function CityUI(props: CityUIProps) {
   const {
     phase,
@@ -819,6 +1084,7 @@ export function CityUI(props: CityUIProps) {
     muted,
     volume,
     settings,
+    policies,
     trafficStats,
     devStats,
     loadingState,
@@ -854,6 +1120,9 @@ export function CityUI(props: CityUIProps) {
     onToggleMute,
     onSetVolume,
     onUpdateSettings,
+    onSetPolicyEnabled,
+    onToggleFacilityEnabled,
+    onBulldozeInspected,
     onClearInspected,
     onPlayUiSound,
   } = props;
@@ -862,7 +1131,8 @@ export function CityUI(props: CityUIProps) {
   const effectiveReducedMotion = settings.reduceMotion || systemReducedMotion;
 
   const [drawerOpen, setDrawerOpen] = useState(true);
-  const [townTalkOpen, setTownTalkOpen] = useState(true);
+  const [hudMinimized, setHudMinimized] = useState(false);
+  const [townTalkOpen, setTownTalkOpen] = useState(false);
   const [infoViewMenuOpen, setInfoViewMenuOpen] = useState(false);
   const [economyOpen, setEconomyOpen] = useState(false);
   const [economyTab, setEconomyTab] = useState<EconomyTab>('taxes');
@@ -979,8 +1249,12 @@ export function CityUI(props: CityUIProps) {
 
   const previewPillLabel = (() => {
     if (category === 'roads' && livePreviewCost !== null) {
-      const lengthPart = `Length ${livePreviewCount} ${livePreviewCount === 1 ? 'cell' : 'cells'}, $${sandbox ? 0 : livePreviewCost.toLocaleString()}`;
+      const lengthPart = `${roadMode === 'flyover' ? 'Flyover' : 'Length'} ${livePreviewCount} ${livePreviewCount === 1 ? 'cell' : 'cells'}, $${sandbox ? 0 : livePreviewCost.toLocaleString()}`;
       return livePreviewHint ? `${lengthPart} (${livePreviewHint})` : livePreviewValid ? lengthPart : `${lengthPart} (Blocked)`;
+    }
+    if (category === 'sea_lanes' && livePreviewCost !== null) {
+      const lanePart = `Sea lane · ${livePreviewCount} ${livePreviewCount === 1 ? 'cell' : 'cells'}, $${sandbox ? 0 : livePreviewCost.toLocaleString()}`;
+      return livePreviewHint ? `${lanePart} (${livePreviewHint})` : livePreviewValid ? lanePart : `${lanePart} (Water only)`;
     }
     if (category === 'bulldoze') {
       return `Bulldoze ${livePreviewCount} ${livePreviewCount === 1 ? 'cell' : 'cells'}`;
@@ -1360,22 +1634,22 @@ export function CityUI(props: CityUIProps) {
         {/* ================== DESKTOP HUD (>=768px) ================== */}
         <div className="hidden md:block">
           {/* TOP LEFT: Vertical R/C/I Bars OR Info View Menu */}
-          {!infoViewActive ? (
+          {!hudMinimized && (!infoViewActive ? (
             <aside className="pointer-events-auto absolute top-4 left-4 z-20 flex flex-col gap-2">
               <div
                 aria-label="Zone demand"
-                className="px-3 py-2 rounded-[8px] bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] flex items-end gap-3"
+                className="px-2.5 py-1.5 rounded-[8px] bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] flex items-end gap-2.5"
               >
                 {demandValues.map((bar) => (
                   <div key={bar.key} className="flex flex-col items-center gap-1">
-                    <div className="w-3.5 h-16 rounded-[4px] bg-panel-nested border border-white/[0.08] flex items-end p-0.5">
+                    <div className="w-3 h-14 rounded-[4px] bg-panel-nested border border-white/[0.08] flex items-end p-0.5">
                       <div
                         className={`w-full rounded-[2px] transition-all duration-200 ${bar.barBg}`}
                         style={{ height: `${bar.barPct}%` }}
                       />
                     </div>
-                    <span className={`text-[11px] font-medium leading-none ${bar.textCls}`}>{bar.key}</span>
-                    <span className="text-[12px] font-semibold text-text-body tabular-nums leading-none">
+                    <span className={`text-[10px] font-medium leading-none ${bar.textCls}`}>{bar.key}</span>
+                    <span className="text-[11px] font-semibold text-text-body tabular-nums leading-none">
                       {bar.pctDisplay}
                     </span>
                   </div>
@@ -1389,7 +1663,7 @@ export function CityUI(props: CityUIProps) {
                 >
                   <div>FPS {devStats.fps} ({devStats.frameMs}ms) · {devStats.qualityLabel}</div>
                   <div>Draws {devStats.drawCalls} · Tris {devStats.triangles.toLocaleString()}</div>
-                  <div>Veh {devStats.activeVehicles} · Ped {devStats.activePedestrians} · Sim {devStats.simTickMs}ms</div>
+                  <div>Veh {devStats.activeVehicles} · Ship {trafficStats.activeShips} · Ped {devStats.activePedestrians}</div>
                   <div>Tex {devStats.textureCount} ({devStats.textureMb}MB) · B {buildingCount} R {roadCount} Z {zonedCount}</div>
                 </div>
               )}
@@ -1427,7 +1701,7 @@ export function CityUI(props: CityUIProps) {
                 })}
               </nav>
             </aside>
-          )}
+          ))}
 
           {/* TOP CENTER: Exit info view pill (when Info View active) OR Milestone/Notice Banner */}
           <div
@@ -1641,6 +1915,25 @@ export function CityUI(props: CityUIProps) {
                 <span className="text-[16px] font-semibold text-text-title tabular-nums">{metrics.happiness}%</span>
               </button>
 
+              {/* Minimize / Restore HUD */}
+              <button
+                type="button"
+                onClick={() => {
+                  playTick();
+                  setHudMinimized((m) => !m);
+                }}
+                aria-label={hudMinimized ? 'Expand HUD' : 'Minimize HUD'}
+                data-testid="toggle-minimize-hud-btn"
+                title={hudMinimized ? 'Show Quick Pad & HUD' : 'Minimize HUD for wide view'}
+                className={`h-10 w-10 rounded-[8px] border shadow-[0_8px_24px_rgba(10,16,26,0.42)] inline-flex items-center justify-center cursor-pointer transition ${
+                  hudMinimized
+                    ? 'bg-selection/20 border-selection text-selection'
+                    : 'bg-panel-base/90 border-white/[0.08] text-text-body hover:text-text-title hover:bg-panel-header'
+                }`}
+              >
+                <MinimizeHudIcon minimized={hudMinimized} className="w-4 h-4" />
+              </button>
+
               {/* Settings Gear */}
               <button
                 type="button"
@@ -1657,8 +1950,8 @@ export function CityUI(props: CityUIProps) {
               </button>
             </header>
 
-            {/* Legend Card (Info View) OR Town talk feed card */}
-            {infoViewActive ? (
+            {/* Legend Card (Info View) OR Compact Collapsible Town Talk Card */}
+            {!hudMinimized && (infoViewActive ? (
               <article className="w-72 rounded-[8px] bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] overflow-hidden">
                 <header className="px-3 py-2 bg-panel-header border-b border-white/[0.08] flex items-center justify-between">
                   <h3 className="text-[13px] font-semibold text-text-title">{legendData.title}</h3>
@@ -1685,16 +1978,25 @@ export function CityUI(props: CityUIProps) {
             ) : (
               <article
                 data-testid="town-talk-card"
-                className="w-80 rounded-[8px] bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] overflow-hidden"
+                className={`${townTalkOpen ? 'w-72' : 'w-auto'} rounded-[8px] bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] overflow-hidden`}
               >
-                <header className="px-3 py-2 bg-panel-header border-b border-white/[0.08] flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <svg className="w-4 h-4 text-selection" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <header className="px-2.5 py-1.5 bg-panel-header border-b border-white/[0.08] flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playTick();
+                      setTownTalkOpen((v) => !v);
+                    }}
+                    className="flex items-center gap-1.5 text-left cursor-pointer"
+                  >
+                    <svg className="w-3.5 h-3.5 text-selection shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                       <path d="M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9l-5 3V6z" />
                       <path d="M8 9h8M8 12h5" />
                     </svg>
-                    <h3 className="text-[13px] font-semibold text-text-title">Town talk</h3>
-                  </div>
+                    <h3 className="text-[12px] font-semibold text-text-title whitespace-nowrap">
+                      Town talk {!townTalkOpen && advisorTips.length > 0 ? `(${advisorTips.length})` : ''}
+                    </h3>
+                  </button>
                   <button
                     type="button"
                     aria-label={townTalkOpen ? 'Collapse Town talk' : 'Expand Town talk'}
@@ -1703,10 +2005,10 @@ export function CityUI(props: CityUIProps) {
                       playTick();
                       setTownTalkOpen((v) => !v);
                     }}
-                    className="w-6 h-6 rounded-[4px] text-text-muted hover:text-text-title hover:bg-white/10 inline-flex items-center justify-center cursor-pointer"
+                    className="w-5 h-5 rounded-[4px] text-text-muted hover:text-text-title hover:bg-white/10 inline-flex items-center justify-center cursor-pointer"
                   >
                     <svg
-                      className={`w-4 h-4 transition-transform ${townTalkOpen ? '' : 'rotate-180'}`}
+                      className={`w-3.5 h-3.5 transition-transform ${townTalkOpen ? '' : 'rotate-180'}`}
                       viewBox="0 0 24 24"
                       fill="none"
                       stroke="currentColor"
@@ -1719,14 +2021,14 @@ export function CityUI(props: CityUIProps) {
                   </button>
                 </header>
                 {townTalkOpen && (
-                  <div className="p-2 flex flex-col gap-1.5 max-h-48 overflow-y-auto">
+                  <div className="p-2 flex flex-col gap-1.5 max-h-44 overflow-y-auto">
                     {townTalkItems.map((item) => (
                       <div
                         key={item.id}
                         className="p-2 rounded-[6px] bg-panel-nested border border-white/[0.06] flex items-start gap-2"
                       >
                         <div
-                          className={`w-7 h-7 rounded-full flex-shrink-0 flex items-center justify-center border ${
+                          className={`w-6 h-6 rounded-full flex-shrink-0 flex items-center justify-center border ${
                             item.tone === 'positive'
                               ? 'bg-positive/20 border-positive/50 text-text-title'
                               : item.tone === 'warning'
@@ -1734,165 +2036,93 @@ export function CityUI(props: CityUIProps) {
                                 : 'bg-selection/20 border-selection/50 text-text-title'
                           }`}
                         >
-                          <span className="text-[11px] font-medium">{item.initials}</span>
+                          <span className="text-[10px] font-medium">{item.initials}</span>
                         </div>
-                        <p className="text-[12px] leading-snug text-text-body">{item.text}</p>
+                        <p className="text-[11.5px] leading-snug text-text-body">{item.text}</p>
                       </div>
                     ))}
                   </div>
                 )}
               </article>
-            )}
+            ))}
 
-            {/* Inspected Building/Tile Card */}
+            {/* Interactive Structure Pop-up */}
             <AnimatePresence>
               {inspectedInfo && (
-                <motion.aside
-                  initial={{ opacity: 0, y: 8 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: 8 }}
-                  aria-label="Tile inspection details"
-                  className="w-80 rounded-[8px] bg-panel-base/95 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.5)] overflow-hidden"
-                >
-                  <header className="px-3 py-2 bg-panel-header border-b border-white/[0.08] flex items-center justify-between">
-                    <div className="min-w-0">
-                      <span className="text-[11px] font-medium text-selection block truncate">
-                        {inspectedInfo.subtitle}
-                      </span>
-                      <h3 className="text-[13px] font-semibold text-text-title truncate">
-                        {inspectedInfo.title}
-                      </h3>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        playTick();
-                        onClearInspected();
-                      }}
-                      aria-label="Close inspection card"
-                      className="w-7 h-7 rounded-[4px] bg-panel-nested text-text-muted hover:text-text-title flex items-center justify-center cursor-pointer"
-                    >
-                      <CloseIcon className="w-3.5 h-3.5" />
-                    </button>
-                  </header>
-                  <div className="p-3 space-y-2 text-[12px]">
-                    <div className="flex justify-between">
-                      <span className="text-text-muted">Zone / Type</span>
-                      <span className="text-text-title font-medium">{inspectedInfo.zoneLabel}</span>
-                    </div>
-                    {inspectedInfo.residents !== undefined && inspectedInfo.residents > 0 && (
-                      <div className="flex justify-between">
-                        <span className="text-text-muted">Residents</span>
-                        <span className="text-text-title font-semibold tabular-nums">{inspectedInfo.residents}</span>
-                      </div>
-                    )}
-                    {inspectedInfo.jobs !== undefined && inspectedInfo.jobs > 0 && (
-                      <div className="flex justify-between">
-                        <span className="text-text-muted">Jobs</span>
-                        <span className="text-text-title font-semibold tabular-nums">{inspectedInfo.jobs}</span>
-                      </div>
-                    )}
-                    {inspectedInfo.hasPower !== undefined && (
-                      <div className="flex justify-between items-center">
-                        <span className="text-text-muted">Utilities</span>
-                        <div className="flex gap-1.5">
-                          <span
-                            className={`px-1.5 py-0.5 rounded-[4px] text-[11px] font-medium border ${
-                              inspectedInfo.hasPower
-                                ? 'bg-positive/20 text-positive border-positive/40'
-                                : 'bg-negative/20 text-negative border-negative/40'
-                            }`}
-                          >
-                            {inspectedInfo.hasPower ? 'Power OK' : 'No Power'}
-                          </span>
-                          <span
-                            className={`px-1.5 py-0.5 rounded-[4px] text-[11px] font-medium border ${
-                              inspectedInfo.hasWater
-                                ? 'bg-cat-water/20 text-cat-water border-cat-water/40'
-                                : 'bg-negative/20 text-negative border-negative/40'
-                            }`}
-                          >
-                            {inspectedInfo.hasWater ? 'Water OK' : 'No Water'}
-                          </span>
-                        </div>
-                      </div>
-                    )}
-                    {inspectedInfo.happiness !== undefined && (
-                      <div className="flex justify-between">
-                        <span className="text-text-muted">Happiness</span>
-                        <span className="text-text-title font-semibold tabular-nums">{inspectedInfo.happiness}%</span>
-                      </div>
-                    )}
-                    {inspectedInfo.fixHint && (
-                      <p className="p-2 rounded-[6px] bg-panel-nested border border-white/[0.06] text-[11px] text-text-body leading-snug">
-                        {inspectedInfo.fixHint}
-                      </p>
-                    )}
-                  </div>
-                </motion.aside>
+                <EntityPopupCard
+                  info={inspectedInfo}
+                  assetFiles={assetFiles}
+                  onClose={onClearInspected}
+                  onToggleFacilityEnabled={onToggleFacilityEnabled}
+                  onFocusCell={onFocusMinimapCell}
+                  onBulldoze={onBulldozeInspected}
+                  playTick={playTick}
+                />
               )}
             </AnimatePresence>
           </div>
 
           {/* BOTTOM LEFT: Info views + Economy Round Buttons */}
-          <div className="pointer-events-auto absolute bottom-4 left-4 z-20 flex items-center gap-4">
-            <div className="flex flex-col items-center gap-1">
-              <button
-                type="button"
-                aria-label="Info views"
-                aria-pressed={infoViewActive}
-                onClick={() => {
-                  playTick();
-                  if (infoViewActive) {
-                    setInfoViewMenuOpen(false);
-                    onExitInfoView();
-                  } else {
-                    setInfoViewMenuOpen(true);
-                    onEnterInfoView('power');
-                  }
-                }}
-                className={`w-11 h-11 rounded-full inline-flex items-center justify-center shadow-[0_8px_24px_rgba(10,16,26,0.42)] cursor-pointer transition ${
-                  infoViewActive
-                    ? 'bg-selection/20 border border-selection text-selection shadow-[0_0_12px_rgba(79,157,255,0.35)]'
-                    : 'bg-panel-base/90 border border-white/[0.08] text-text-title hover:bg-panel-header'
-                }`}
-              >
-                <InfoIcon className="w-5 h-5" />
-              </button>
-              <span
-                className={`text-[11px] font-medium text-text-title bg-panel-base/90 px-2 py-0.5 rounded-[4px] border ${
-                  infoViewActive ? 'border-selection/60' : 'border-white/[0.08]'
-                }`}
-              >
-                Info views
-              </span>
-            </div>
+          {!hudMinimized && (
+            <div className="pointer-events-auto absolute bottom-3 left-3 z-20 flex items-center gap-3">
+              <div className="flex flex-col items-center gap-1">
+                <button
+                  type="button"
+                  aria-label="Info views"
+                  aria-pressed={infoViewActive}
+                  onClick={() => {
+                    playTick();
+                    if (infoViewActive) {
+                      setInfoViewMenuOpen(false);
+                      onExitInfoView();
+                    } else {
+                      setInfoViewMenuOpen(true);
+                      onEnterInfoView('power');
+                    }
+                  }}
+                  className={`w-10 h-10 rounded-full inline-flex items-center justify-center shadow-[0_8px_24px_rgba(10,16,26,0.42)] cursor-pointer transition ${
+                    infoViewActive
+                      ? 'bg-selection/20 border border-selection text-selection shadow-[0_0_12px_rgba(79,157,255,0.35)]'
+                      : 'bg-panel-base/90 border border-white/[0.08] text-text-title hover:bg-panel-header'
+                  }`}
+                >
+                  <InfoIcon className="w-4 h-4" />
+                </button>
+                <span
+                  className={`text-[10px] font-medium text-text-title bg-panel-base/90 px-1.5 py-0.5 rounded-[4px] border ${
+                    infoViewActive ? 'border-selection/60' : 'border-white/[0.08]'
+                  }`}
+                >
+                  Views
+                </span>
+              </div>
 
-            <div className="flex flex-col items-center gap-1">
-              <button
-                type="button"
-                aria-label="Economy"
-                aria-pressed={economyOpen}
-                onClick={() => {
-                  playTick();
-                  setEconomyOpen(true);
-                }}
-                className={`w-11 h-11 rounded-full inline-flex items-center justify-center shadow-[0_8px_24px_rgba(10,16,26,0.42)] cursor-pointer transition ${
-                  economyOpen
-                    ? 'bg-selection/20 border border-selection text-selection'
-                    : 'bg-panel-base/90 border border-white/[0.08] text-text-title hover:bg-panel-header'
-                }`}
-              >
-                <EconomyIcon className="w-5 h-5" />
-              </button>
-              <span className="text-[11px] font-medium text-text-title bg-panel-base/90 px-2 py-0.5 rounded-[4px] border border-white/[0.08]">
-                Economy
-              </span>
+              <div className="flex flex-col items-center gap-1">
+                <button
+                  type="button"
+                  aria-label="Economy"
+                  aria-pressed={economyOpen}
+                  onClick={() => {
+                    playTick();
+                    setEconomyOpen(true);
+                  }}
+                  className={`w-10 h-10 rounded-full inline-flex items-center justify-center shadow-[0_8px_24px_rgba(10,16,26,0.42)] cursor-pointer transition ${
+                    economyOpen
+                      ? 'bg-selection/20 border border-selection text-selection'
+                      : 'bg-panel-base/90 border border-white/[0.08] text-text-title hover:bg-panel-header'
+                  }`}
+                >
+                  <EconomyIcon className="w-4 h-4" />
+                </button>
+                <span className="text-[10px] font-medium text-text-title bg-panel-base/90 px-1.5 py-0.5 rounded-[4px] border border-white/[0.08]">
+                  Economy
+                </span>
+              </div>
             </div>
-          </div>
+          )}
 
-          {/* BOTTOM CENTER: Hover Coverage Tooltip + Contextual Tool Drawer + 11-Category Main Toolbar (Hidden in Info View) */}
-          {!infoViewActive && (
+          {/* BOTTOM CENTER: Compact Quick Pad + Contextual Drawer */}
+          {!hudMinimized && !infoViewActive && (
             <>
               {/* Hover Tooltip over Facility Card */}
               <AnimatePresence>
@@ -1954,19 +2184,38 @@ export function CityUI(props: CityUIProps) {
                 )}
               </AnimatePresence>
 
-              {/* Contextual Drawer above Toolbar */}
+              {/* Contextual Drawer above Quick Pad */}
               <AnimatePresence>
-                {drawerOpen && category !== 'bulldoze' && (
+                {drawerOpen && category !== 'bulldoze' && category !== 'select' && (
                   <motion.section
                     initial={{ opacity: 0, y: 10 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: 10 }}
                     transition={{ duration: 0.16 }}
                     aria-label="Tool drawer"
-                    className={`pointer-events-auto absolute bottom-28 left-1/2 -translate-x-1/2 z-20 rounded-[8px] bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] overflow-hidden ${
-                      category === 'roads' ? 'w-[min(860px,calc(100vw-280px))]' : 'w-[min(740px,calc(100vw-320px))]'
+                    className={`pointer-events-auto absolute bottom-[84px] left-1/2 -translate-x-1/2 z-20 rounded-[8px] bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] overflow-hidden ${
+                      category === 'roads' ? 'w-[min(860px,calc(100vw-240px))]' : category === 'sea_lanes' ? 'w-[min(460px,calc(100vw-280px))]' : 'w-[min(740px,calc(100vw-280px))]'
                     }`}
                   >
+                    {/* SEA LANES DRAWER */}
+                    {category === 'sea_lanes' && (
+                      <>
+                        <header className="px-4 py-2 bg-panel-header border-b border-white/[0.08] flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <SeaLanesIcon className="w-4 h-4 text-cat-sea" />
+                            <h2 className="text-[13px] font-semibold text-text-title">Maritime Sea Lanes</h2>
+                          </div>
+                          <span className="text-[11px] font-semibold text-cat-sea tabular-nums">${COST_SEA_LANE}/cell</span>
+                        </header>
+                        <div className="p-3 flex items-center justify-between gap-3 text-[12px] text-text-body">
+                          <span>Drag across open ocean or deep river cells to chart shipping lanes for Cargo Harbors and Cruise Ports.</span>
+                          <span className="text-[11px] font-medium text-text-title shrink-0 tabular-nums">
+                            {trafficStats.activeShips} ships active
+                          </span>
+                        </div>
+                      </>
+                    )}
+
                     {/* ROADS DRAWER */}
                     {category === 'roads' && (
                       <>
@@ -2031,7 +2280,7 @@ export function CityUI(props: CityUIProps) {
                             </button>
                           </div>
                         </header>
-                        <div className="p-2.5 grid grid-cols-4 gap-2.5">
+                        <div className="p-2.5 grid grid-cols-5 gap-2">
                           {ROAD_OPTIONS.map((opt) => {
                             const active = roadMode === opt.id;
                             const unlocked = isMilestoneUnlocked(unlockedMilestones, opt.milestone);
@@ -2294,12 +2543,12 @@ export function CityUI(props: CityUIProps) {
                 )}
               </AnimatePresence>
 
-              {/* Main 11-Category Build Toolbar */}
+              {/* Compact Quick Pad Build Dock */}
               <nav
                 aria-label="Build categories"
-                className="pointer-events-auto absolute bottom-4 left-1/2 -translate-x-1/2 z-20"
+                className="pointer-events-auto absolute bottom-3 left-1/2 -translate-x-1/2 z-20 max-w-[calc(100vw-310px)]"
               >
-                <div className="p-2 rounded-[8px] bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] flex items-center gap-1">
+                <div className="p-1.5 rounded-[8px] bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] flex items-center gap-0.5 overflow-x-auto no-scrollbar">
                   {TOOLBAR_CATEGORIES.map((cat) => {
                     const active = category === cat.id;
                     return (
@@ -2309,21 +2558,24 @@ export function CityUI(props: CityUIProps) {
                         aria-pressed={active}
                         onClick={() => {
                           playTick();
-                          if (category === cat.id) {
+                          if (cat.id === 'select') {
+                            onSelectCategory('select');
+                            setDrawerOpen(false);
+                          } else if (category === cat.id) {
                             setDrawerOpen((o) => !o);
                           } else {
                             onSelectCategory(cat.id);
                             setDrawerOpen(true);
                           }
                         }}
-                        className={`w-16 py-1 rounded-[6px] border flex flex-col items-center gap-1 cursor-pointer transition ${
+                        className={`w-[50px] shrink-0 py-1 rounded-[6px] border flex flex-col items-center gap-0.5 cursor-pointer transition ${
                           active
-                            ? 'bg-selection/20 border-selection shadow-[0_0_12px_rgba(79,157,255,0.35)] text-text-title'
+                            ? 'bg-selection/20 border-selection shadow-[0_0_10px_rgba(79,157,255,0.35)] text-text-title'
                             : 'border-transparent hover:bg-white/[0.06] text-text-body'
                         }`}
                       >
-                        <DockCategorySvg category={cat.id} className="w-6 h-6" />
-                        <span className={`text-[11px] font-medium leading-none ${active ? 'text-text-title' : 'text-text-body'}`}>
+                        <DockCategorySvg category={cat.id} className="w-5 h-5" />
+                        <span className={`text-[10px] font-medium leading-none ${active ? 'text-text-title' : 'text-text-body'}`}>
                           {cat.label}
                         </span>
                       </button>
@@ -2335,9 +2587,10 @@ export function CityUI(props: CityUIProps) {
           )}
 
           {/* BOTTOM RIGHT: Undo, Redo, Bulldoze + Live Minimap with Compass */}
-          <div className="pointer-events-auto absolute bottom-4 right-4 z-20 flex items-end gap-3">
+          {!hudMinimized && (
+          <div className="pointer-events-auto absolute bottom-3 right-3 z-20 flex items-end gap-2.5">
             {!infoViewActive && (
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   aria-label="Undo"
@@ -2347,7 +2600,7 @@ export function CityUI(props: CityUIProps) {
                     playTick();
                     onUndo();
                   }}
-                  className="w-10 h-10 rounded-full bg-panel-base/90 border border-white/[0.08] text-text-title shadow-[0_8px_24px_rgba(10,16,26,0.42)] inline-flex items-center justify-center hover:bg-panel-header disabled:opacity-40 cursor-pointer transition"
+                  className="w-9 h-9 rounded-full bg-panel-base/90 border border-white/[0.08] text-text-title shadow-[0_8px_24px_rgba(10,16,26,0.42)] inline-flex items-center justify-center hover:bg-panel-header disabled:opacity-40 cursor-pointer transition"
                 >
                   <UndoIcon className="w-4 h-4" />
                 </button>
@@ -2360,7 +2613,7 @@ export function CityUI(props: CityUIProps) {
                     playTick();
                     onRedo();
                   }}
-                  className="w-10 h-10 rounded-full bg-panel-base/90 border border-white/[0.08] text-text-title shadow-[0_8px_24px_rgba(10,16,26,0.42)] inline-flex items-center justify-center hover:bg-panel-header disabled:opacity-40 cursor-pointer transition"
+                  className="w-9 h-9 rounded-full bg-panel-base/90 border border-white/[0.08] text-text-title shadow-[0_8px_24px_rgba(10,16,26,0.42)] inline-flex items-center justify-center hover:bg-panel-header disabled:opacity-40 cursor-pointer transition"
                 >
                   <RedoIcon className="w-4 h-4" />
                 </button>
@@ -2373,7 +2626,7 @@ export function CityUI(props: CityUIProps) {
                     playTick();
                     onToggleBulldoze();
                   }}
-                  className={`w-10 h-10 rounded-full inline-flex items-center justify-center shadow-[0_8px_24px_rgba(10,16,26,0.42)] cursor-pointer transition ${
+                  className={`w-9 h-9 rounded-full inline-flex items-center justify-center shadow-[0_8px_24px_rgba(10,16,26,0.42)] cursor-pointer transition ${
                     category === 'bulldoze'
                       ? 'bg-negative text-on-negative border border-negative shadow-[0_0_12px_rgba(244,122,110,0.45)]'
                       : 'bg-panel-base/90 border border-negative/40 text-negative hover:bg-negative/15'
@@ -2392,6 +2645,7 @@ export function CityUI(props: CityUIProps) {
               onFocusCell={onFocusMinimapCell}
             />
           </div>
+          )}
         </div>
 
         {/* ================== MOBILE PORTRAIT HUD (<768px) ================== */}
@@ -2449,6 +2703,19 @@ export function CityUI(props: CityUIProps) {
                   type="button"
                   onClick={() => {
                     playTick();
+                    setHudMinimized((m) => !m);
+                  }}
+                  aria-label={hudMinimized ? 'Expand HUD' : 'Minimize HUD'}
+                  className={`w-7 h-7 rounded-[4px] inline-flex items-center justify-center cursor-pointer ${
+                    hudMinimized ? 'bg-selection/20 text-selection border border-selection' : 'bg-panel-nested text-text-body'
+                  }`}
+                >
+                  <MinimizeHudIcon minimized={hudMinimized} className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playTick();
                     setSettingsOpen(true);
                   }}
                   aria-label="Settings"
@@ -2459,16 +2726,18 @@ export function CityUI(props: CityUIProps) {
               </div>
             </div>
 
-            <div className="px-3 py-1.5 rounded-[8px] bg-panel-base/90 border border-white/[0.08] shadow-[0_4px_12px_rgba(10,16,26,0.35)] grid grid-cols-3 gap-2">
-              {demandValues.map((bar) => (
-                <div key={bar.key} className="flex items-center gap-1">
-                  <span className={`text-[11px] font-medium ${bar.textCls}`}>{bar.key}</span>
-                  <div className="flex-1 h-1.5 rounded-full bg-panel-nested overflow-hidden">
-                    <div className={`h-full ${bar.barBg}`} style={{ width: `${bar.barPct}%` }} />
+            {!hudMinimized && (
+              <div className="px-3 py-1.5 rounded-[8px] bg-panel-base/90 border border-white/[0.08] shadow-[0_4px_12px_rgba(10,16,26,0.35)] grid grid-cols-3 gap-2">
+                {demandValues.map((bar) => (
+                  <div key={bar.key} className="flex items-center gap-1">
+                    <span className={`text-[11px] font-medium ${bar.textCls}`}>{bar.key}</span>
+                    <div className="flex-1 h-1.5 rounded-full bg-panel-nested overflow-hidden">
+                      <div className={`h-full ${bar.barBg}`} style={{ width: `${bar.barPct}%` }} />
+                    </div>
                   </div>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            )}
 
             {noticeMessage && (
               <div className="mx-auto rounded-[6px] bg-panel-base/95 border border-white/[0.08] px-3 py-1 text-[11px] font-medium text-text-title">
@@ -2478,6 +2747,7 @@ export function CityUI(props: CityUIProps) {
           </header>
 
           {/* Floating Right-Edge Round Buttons */}
+          {!hudMinimized && (
           <div className="pointer-events-auto absolute right-3 top-32 z-20 flex flex-col gap-2">
             <button
               type="button"
@@ -2541,10 +2811,25 @@ export function CityUI(props: CityUIProps) {
               <EconomyIcon className="w-4 h-4" />
             </button>
           </div>
+          )}
 
-          {/* Mobile Bottom Sheet + Scrollable Category Toolbar */}
+          {/* Mobile Bottom Sheet + Scrollable Quick Pad */}
           <div className="pointer-events-auto absolute bottom-0 inset-x-0 z-20 px-3 pb-[max(10px,env(safe-area-inset-bottom))] flex flex-col gap-2">
-            {infoViewActive ? (
+            <AnimatePresence>
+              {inspectedInfo && (
+                <EntityPopupCard
+                  compact
+                  info={inspectedInfo}
+                  assetFiles={assetFiles}
+                  onClose={onClearInspected}
+                  onToggleFacilityEnabled={onToggleFacilityEnabled}
+                  onFocusCell={onFocusMinimapCell}
+                  onBulldoze={onBulldozeInspected}
+                  playTick={playTick}
+                />
+              )}
+            </AnimatePresence>
+            {!hudMinimized && (infoViewActive ? (
               <section aria-label="Info views sheet" className="rounded-[8px] bg-panel-base/95 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.5)] overflow-hidden">
                 <header className="px-3 py-2 bg-panel-header border-b border-white/[0.08] flex items-center justify-between">
                   <span className="text-[13px] font-semibold text-text-title">{legendData.title}</span>
@@ -2583,8 +2868,19 @@ export function CityUI(props: CityUIProps) {
               </section>
             ) : (
               <>
-                {drawerOpen && category !== 'bulldoze' && (
+                {drawerOpen && category !== 'bulldoze' && category !== 'select' && (
                   <section aria-label="Tool options sheet" className="rounded-[8px] bg-panel-base/95 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.5)] overflow-hidden">
+                    {category === 'sea_lanes' && (
+                      <>
+                        <header className="px-3 py-2 bg-panel-header border-b border-white/[0.08] flex items-center justify-between">
+                          <h2 className="text-[13px] font-semibold text-text-title">Sea Lanes</h2>
+                          <span className="text-[11px] font-semibold text-cat-sea tabular-nums">${COST_SEA_LANE}/cell</span>
+                        </header>
+                        <div className="p-2.5 text-[11.5px] text-text-body">
+                          Drag on open ocean or deep river cells to route Cargo Harbors &amp; Cruise Ports.
+                        </div>
+                      </>
+                    )}
                     {category === 'zones' && (
                       <>
                         <header className="px-3 py-2 bg-panel-header border-b border-white/[0.08] flex items-center justify-between">
@@ -2796,27 +3092,30 @@ export function CityUI(props: CityUIProps) {
                         aria-pressed={active}
                         onClick={() => {
                           playTick();
-                          if (category === cat.id) {
+                          if (cat.id === 'select') {
+                            onSelectCategory('select');
+                            setDrawerOpen(false);
+                          } else if (category === cat.id) {
                             setDrawerOpen((o) => !o);
                           } else {
                             onSelectCategory(cat.id);
                             setDrawerOpen(true);
                           }
                         }}
-                        className={`flex-shrink-0 w-14 py-1.5 rounded-[6px] flex flex-col items-center gap-0.5 cursor-pointer ${
+                        className={`flex-shrink-0 w-12 py-1 rounded-[6px] flex flex-col items-center gap-0.5 cursor-pointer ${
                           active
                             ? 'bg-selection/20 border border-selection text-text-title'
                             : 'border border-transparent text-text-body'
                         }`}
                       >
                         <DockCategorySvg category={cat.id} className="w-5 h-5" />
-                        <span className="text-[11px] font-medium leading-none">{cat.mobileLabel}</span>
+                        <span className="text-[10px] font-medium leading-none">{cat.mobileLabel}</span>
                       </button>
                     );
                   })}
                 </nav>
               </>
-            )}
+            ))}
           </div>
         </div>
 
@@ -2859,12 +3158,13 @@ export function CityUI(props: CityUIProps) {
                   </button>
                 </header>
 
-                <div role="tablist" aria-label="Economy sections" className="flex items-center gap-1 px-4 pt-2 bg-panel-header/60 border-b border-white/[0.08]">
+                <div role="tablist" aria-label="Economy sections" className="flex items-center gap-1 px-4 pt-2 bg-panel-header/60 border-b border-white/[0.08] overflow-x-auto">
                   {(
                     [
                       { id: 'overview' as EconomyTab, label: 'Overview' },
                       { id: 'taxes' as EconomyTab, label: 'Taxes' },
                       { id: 'services' as EconomyTab, label: 'Services' },
+                      { id: 'policies' as EconomyTab, label: 'Policies' },
                       { id: 'loans' as EconomyTab, label: 'Loans' },
                     ]
                   ).map((t) => (
@@ -2999,6 +3299,14 @@ export function CityUI(props: CityUIProps) {
                                   -${metrics.expenseServices.toLocaleString()}
                                 </td>
                               </tr>
+                              {metrics.expensePolicies > 0 && (
+                                <tr>
+                                  <td className="px-3 py-1.5 text-text-body">City Policies</td>
+                                  <td className="px-3 py-1.5 text-right font-semibold text-negative tabular-nums">
+                                    -${metrics.expensePolicies.toLocaleString()}
+                                  </td>
+                                </tr>
+                              )}
                               {metrics.expenseLoanInterest > 0 && (
                                 <tr>
                                   <td className="px-3 py-1.5 text-text-body">Loan interest (1%/mo)</td>
@@ -3061,8 +3369,9 @@ export function CityUI(props: CityUIProps) {
                     <div role="tabpanel" className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-[12px]">
                       {[
                         { label: 'Utilities upkeep', cost: metrics.expenseUtilities, detail: `Power ${metrics.powerCapacity}/${metrics.powerDemand} MW · Water ${metrics.waterCapacity}/${metrics.waterDemand} kL` },
-                        { label: 'Road maintenance', cost: metrics.expenseRoads, detail: `${roadCount} road tiles` },
-                        { label: 'Services & parks', cost: metrics.expenseServices, detail: `Fire ${categoryCoverage.fire} · Police ${categoryCoverage.police} · Health ${categoryCoverage.healthcare} · Parks ${categoryCoverage.parks}` },
+                        { label: 'Road & sea lane upkeep', cost: metrics.expenseRoads, detail: `${roadCount} road / lane tiles` },
+                        { label: 'Services, transit & parks', cost: metrics.expenseServices, detail: `Transit ${metrics.transitCoveragePct}% · Fire ${categoryCoverage.fire} · Health ${categoryCoverage.healthcare} · Parks ${categoryCoverage.parks}` },
+                        { label: 'Active city policies', cost: metrics.expensePolicies, detail: `${CITY_POLICY_DEFS.filter((p) => policies[p.id]).length} ordinances enacted` },
                         { label: 'Municipal loan interest', cost: metrics.expenseLoanInterest, detail: loanPrincipal > 0 ? `$${loanPrincipal.toLocaleString()} principal at 1%/mo` : 'No active municipal loans' },
                       ].map((row) => (
                         <div key={row.label} className="p-3 rounded-[6px] bg-panel-nested border border-white/[0.08] flex flex-col gap-1">
@@ -3073,6 +3382,50 @@ export function CityUI(props: CityUIProps) {
                           <div className="text-[11px] text-text-muted">{row.detail}</div>
                         </div>
                       ))}
+                    </div>
+                  )}
+
+                  {economyTab === 'policies' && (
+                    <div role="tabpanel" className="space-y-3">
+                      <div className="flex items-center justify-between text-[12px] text-text-muted">
+                        <span>Enact municipal ordinances to tune traffic, sustainability, safety, and growth.</span>
+                        <span className="font-semibold text-negative tabular-nums">
+                          -${metrics.expensePolicies.toLocaleString()}/mo
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        {CITY_POLICY_DEFS.map((p) => {
+                          const enabled = policies[p.id];
+                          return (
+                            <label
+                              key={p.id}
+                              className={`p-3 rounded-[6px] border flex items-start justify-between gap-3 cursor-pointer transition ${
+                                enabled
+                                  ? 'bg-selection/15 border-selection text-text-title'
+                                  : 'bg-panel-nested border-white/[0.08] text-text-body hover:bg-white/[0.06]'
+                              }`}
+                            >
+                              <div className="min-w-0 space-y-1">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span className="text-[13px] font-semibold text-text-title">{p.label}</span>
+                                  <span className="text-[11px] font-medium text-warning tabular-nums">{p.costPerPopOrFlat}</span>
+                                </div>
+                                <p className="text-[11px] text-text-muted leading-snug">{p.summary}</p>
+                              </div>
+                              <input
+                                type="checkbox"
+                                data-testid={`policy-toggle-${p.id}`}
+                                checked={enabled}
+                                onChange={(e) => {
+                                  playTick();
+                                  onSetPolicyEnabled(p.id, e.target.checked);
+                                }}
+                                className="mt-1 w-4 h-4 accent-selection cursor-pointer shrink-0"
+                              />
+                            </label>
+                          );
+                        })}
+                      </div>
                     </div>
                   )}
 

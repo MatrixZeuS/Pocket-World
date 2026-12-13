@@ -3,15 +3,21 @@ import assert from 'node:assert/strict';
 import {
   BULLDOZE_ROAD_REFUND_RATE,
   BUILD_SPAWN_DURATION_SEC,
+  CHUNKS_PER_AXIS,
   CLASSIC_ABANDON_TICKS,
   COST_AVENUE,
   COST_BRIDGE,
+  COST_FLYOVER,
+  COST_SEA_LANE,
   COST_STREET,
   DAY_CYCLE_DURATION_SEC,
   DAY_NIGHT_CYCLE_DURATION_SEC,
+  DEFAULT_CITY_POLICIES,
   GRID_SIZE,
   MAX_BRIDGE_LENGTH,
+  MAX_HEIGHT,
   MAX_PEDESTRIANS,
+  MAX_SHIPS,
   MAX_UNDO_STEPS,
   MAX_VEHICLES,
   PHONE_TEXTURE_MEMORY_BUDGET_MB,
@@ -51,22 +57,31 @@ import {
   FACILITY_DEFS,
   FacilityRecord,
   canPlaceFacility,
+  isFacilityOperational,
   placeFacility,
   removeFacilitiesAtCells,
 } from './facilities';
 import { CitySnapshot, UndoRedoHistory } from './history';
 import {
+  FLYOVER_DECK,
+  FLYOVER_NONE,
+  FLYOVER_RAMP,
   ROAD_AVENUE,
   ROAD_BRIDGE_STREET,
   ROAD_NONE,
   ROAD_STREET,
+  SEA_LANE_ACTIVE,
+  applyFlyoverPlan,
   applyRoadPlan,
+  applySeaLanePlan,
   bulldozeRoadCell,
   classifyRoadMask,
   computeRoadLineCells,
   getRoadNeighborMask,
   isBridgeCode,
+  planFlyoverStroke,
   planRoadStroke,
+  planSeaLaneStroke,
 } from './roads';
 import {
   createNewCityWorld,
@@ -156,8 +171,8 @@ test('seeded terrain is deterministic, creates water and land, and marks dirty c
   assert.ok(a.trees.length > 50, 'expected scattered procedural trees');
 
   const dirty = getDirtyChunksForCells([{ gx: 16, gz: 16 }]);
-  assert.ok(dirty.has(1 * 4 + 1));
-  assert.ok(dirty.has(0 * 4 + 0));
+  assert.ok(dirty.has(1 * CHUNKS_PER_AXIS + 1));
+  assert.ok(dirty.has(0 * CHUNKS_PER_AXIS + 0));
 });
 
 test('L-shaped road drag plans cost, upgrades Street to Avenue, enforces bridge limit across rivers, blocks steep slopes, and refunds 50%', () => {
@@ -371,7 +386,7 @@ test('services radial falloff, pollution, land value, budget scaling, and reacha
     { id: 2, type: 'fire_station', gx: 21, gz: 21, footprint: 1, yaw: 0, active: true },
   ];
   const fields = createCityFieldState();
-  stepCityFieldsSlice(terrain.heights, roads, [], facilities, 150, 1, 0, fields, 64);
+  stepCityFieldsSlice(terrain.heights, roads, [], facilities, 150, 1, 0, fields, GRID_SIZE);
 
   // Park and fire coverage higher near (20,21) than far away (5,5)
   assert.ok(fields.park[cellIndex(20, 22)] > 0.4);
@@ -381,7 +396,7 @@ test('services radial falloff, pollution, land value, budget scaling, and reacha
   // Higher service budget increases coverage vs lower budget
   const highFire = fields.fire[cellIndex(25, 25)];
   fields.fieldCursorRow = 0;
-  stepCityFieldsSlice(terrain.heights, roads, [], facilities, 50, 1, 0, fields, 64);
+  stepCityFieldsSlice(terrain.heights, roads, [], facilities, 50, 1, 0, fields, GRID_SIZE);
   const lowFire = fields.fire[cellIndex(25, 25)];
   assert.ok(highFire >= lowFire, 'higher service budget should yield greater or equal coverage');
 
@@ -481,6 +496,8 @@ test('undo/redo history enforces 30-step cap and restores facilities + buildings
     treeGrid: new Uint8Array(TOTAL_CELLS),
     trees: [],
     roads: new Uint8Array(TOTAL_CELLS),
+    flyovers: new Uint8Array(TOTAL_CELLS),
+    seaLanes: new Uint8Array(TOTAL_CELLS),
     zones: new Uint8Array(TOTAL_CELLS),
     buildings: [],
     facilities: [],
@@ -904,7 +921,7 @@ test('Texel-snapped shadow bounds quantize movement and stay clamped to visible 
   assert.ok(Math.abs(s1.x - s2.x) < 1e-6, 'sub-texel pan snaps to exact same world texel X');
   assert.ok(Math.abs(s1.y - s2.y) < 1e-6, 'sub-texel pan snaps to exact same world texel Y');
   assert.ok(Math.abs(s1.z - s2.z) < 1e-6, 'sub-texel pan snaps to exact same world texel Z');
-  assert.ok(s1.orthoRadius >= 18 && s1.orthoRadius <= 48, 'ortho radius remains clamped');
+  assert.ok(s1.orthoRadius >= 20 && s1.orthoRadius <= 68, 'ortho radius remains clamped');
 
   const far = computeTexelSnappedShadowTarget(20, 0, 15, 34, sunDir, 1024);
   assert.ok(Math.hypot(far.x - 20, far.z - 15) < 0.2, 'snapped target stays tightly anchored around view target');
@@ -1020,7 +1037,7 @@ test('Straight road path mode, upgrade-only road planning, high industrial zones
   });
   const fields = createCityFieldState();
   stepRoadComponentsBFS(roads, fields, TOTAL_CELLS * 8);
-  stepCityFieldsSlice(terrain.heights, roads, [indBuilding], facilities, 100, 1, 0, fields, 64);
+  stepCityFieldsSlice(terrain.heights, roads, [indBuilding], facilities, 100, 1, 0, fields, GRID_SIZE);
 
   const noLoanEval = evaluateCityEconomyAndDemand(
     roads,
@@ -1131,3 +1148,147 @@ test('day-night visual cycle lasts under 15 minutes and showcase diorama creates
     assert.ok(Number.isFinite(showcase.terrain.heights[i]), 'showcase terrain heights must be finite');
   }
 });
+
+test('Flyovers, automatic ramps, sea lanes, maritime ships, city policies, facility toggles, and v4 save roundtrip', () => {
+  const { terrain, roads, zones } = makeFlatWorld('flyover-sea');
+  const flyovers = new Uint8Array(TOTAL_CELLS);
+  const seaLanes = new Uint8Array(TOTAL_CELLS);
+
+  // Ground road avenues at x=20..30, z=20 with cross road at x=25
+  for (let x = 20; x <= 30; x++) roads[cellIndex(x, 20)] = ROAD_STREET;
+  for (let z = 18; z <= 22; z++) roads[cellIndex(25, z)] = ROAD_AVENUE;
+
+  // Plan & apply elevated flyover from (21,20) to (29,20)
+  const flyCells = computeRoadLineCells(21, 20, 29, 20, 'l_shaped');
+  const flyPlan = planFlyoverStroke(terrain.heights, flyovers, flyCells, STARTING_TREASURY);
+  assert.equal(flyPlan.allValid, true);
+  assert.equal(flyPlan.totalCost, flyCells.length * COST_FLYOVER);
+  applyFlyoverPlan(terrain, roads, flyovers, flyPlan);
+
+  assert.equal(flyovers[cellIndex(21, 20)], FLYOVER_RAMP, 'start touching ground road becomes ramp');
+  assert.equal(flyovers[cellIndex(25, 20)], FLYOVER_DECK, 'midspan over cross road stays elevated deck');
+  assert.equal(flyovers[cellIndex(29, 20)], FLYOVER_RAMP, 'end touching ground road becomes ramp');
+  assert.equal(flyovers[cellIndex(19, 20)], FLYOVER_NONE);
+
+  // 2-layer road graph routes cleanly through ramps and flyover deck
+  const graph = buildRoadGraph(roads, 1, flyovers);
+  assert.ok(graph.edges.some((e) => e.cells.some((c) => c.isFlyover)), 'flyover edges exist in 2-layer RoadGraph');
+
+  // Sea lanes: water-only validation + maritime ship spawning
+  for (let x = 40; x <= 55; x++) {
+    for (let z = 80; z <= 84; z++) {
+      terrain.heights[cellIndex(x, z)] = WATER_LEVEL - 1.2;
+    }
+  }
+  const landLanePlan = planSeaLaneStroke(terrain.heights, seaLanes, [{ gx: 10, gz: 10 }], STARTING_TREASURY);
+  assert.equal(landLanePlan.allValid, false, 'sea lanes rejected on dry land');
+
+  const seaCells = computeRoadLineCells(40, 82, 55, 82, 'l_shaped');
+  const seaPlan = planSeaLaneStroke(terrain.heights, seaLanes, seaCells, STARTING_TREASURY);
+  assert.equal(seaPlan.allValid, true);
+  assert.equal(seaPlan.totalCost, seaCells.length * COST_SEA_LANE);
+  applySeaLanePlan(seaLanes, seaPlan);
+  assert.equal(seaLanes[cellIndex(45, 82)], SEA_LANE_ACTIVE);
+
+  // Place Cargo Harbor touching bay & verify maritime ship traffic spawns
+  roads[cellIndex(42, 78)] = ROAD_AVENUE;
+  roads[cellIndex(42, 79)] = ROAD_AVENUE;
+  const harborFac: FacilityRecord = {
+    id: 10,
+    type: 'cargo_harbor',
+    gx: 42,
+    gz: 80,
+    footprint: 2,
+    yaw: 0,
+    active: true,
+  };
+  const traffic = new TrafficSimulation(roads, flyovers);
+  for (let i = 0; i < 30; i++) {
+    traffic.step(0.15, roads, terrain.heights, [], [harborFac], 120, 'right', MAX_VEHICLES, MAX_PEDESTRIANS, () => 0.4, false, seaLanes);
+  }
+  assert.ok(traffic.ships.length > 0, 'cargo/cruise ships spawn on charted sea lanes');
+
+  // Facility manual On/Off toggle stops utility & service output
+  const plant: FacilityRecord = {
+    id: 11,
+    type: 'coal_plant',
+    gx: 20,
+    gz: 19,
+    footprint: 1,
+    yaw: 0,
+    active: true,
+    manualDisabled: true,
+  };
+  assert.equal(isFacilityOperational(plant), false);
+  const home = makeBuilding({ id: 1, zoneCode: ZONE_RES_LOW, gx: 22, gz: 19, residents: 20 });
+  const fields = createCityFieldState();
+  stepRoadComponentsBFS(roads, fields, TOTAL_CELLS * 2);
+  const offUtil = distributeUtilities(roads, [home], [plant], 0, 'relaxed', fields, false);
+  assert.equal(offUtil.powerCapacity, 0, 'manually turned off plant yields 0 MW');
+  plant.manualDisabled = false;
+  assert.equal(isFacilityOperational(plant), true);
+  const onUtil = distributeUtilities(roads, [home], [plant], 0, 'relaxed', fields, false);
+  assert.equal(onUtil.powerCapacity, FACILITY_DEFS.coal_plant.powerOutput);
+
+  // City Policies impact economy expenses & land value / clean energy
+  const baseEval = evaluateCityEconomyAndDemand(
+    roads,
+    [home],
+    [plant],
+    { residential: 9, commercial: 9, industrial: 9 },
+    100,
+    0,
+    'relaxed',
+    { ...onUtil, abandonedCount: 0 },
+    fields,
+    false,
+    0,
+    0,
+    { ...DEFAULT_CITY_POLICIES },
+    flyovers,
+    seaLanes
+  );
+  const policyEval = evaluateCityEconomyAndDemand(
+    roads,
+    [home],
+    [plant],
+    { residential: 9, commercial: 9, industrial: 9 },
+    100,
+    0,
+    'relaxed',
+    { ...onUtil, abandonedCount: 0 },
+    fields,
+    false,
+    0,
+    0,
+    { ...DEFAULT_CITY_POLICIES, freeTransit: true, cleanEnergy: true, highTechHousing: true },
+    flyovers,
+    seaLanes
+  );
+  assert.ok(policyEval.metrics.expensePolicies > 0, 'enacted policies add monthly policy expenses');
+  assert.equal(baseEval.metrics.expensePolicies, 0);
+
+  // v4 Save round-trips flyovers, seaLanes, policies, and facility manualDisabled
+  const w = createNewCityWorld('v4-test', 'relaxed', false);
+  w.flyovers[cellIndex(25, 25)] = FLYOVER_DECK;
+  w.seaLanes[cellIndex(45, 95)] = SEA_LANE_ACTIVE;
+  w.sim.policies.freeTransit = true;
+  w.facilities.push({ id: 7, type: 'bus_depot', gx: 24, gz: 24, footprint: 1, yaw: 0, active: true, manualDisabled: true });
+  const encoded = serializeCitySave(w);
+  assert.equal(encoded.version, SAVE_VERSION);
+  const decoded = validateAndDecodeCitySave(encoded);
+  assert.ok(decoded !== null);
+  assert.equal(decoded.flyovers[cellIndex(25, 25)], FLYOVER_DECK);
+  assert.equal(decoded.seaLanes[cellIndex(45, 95)], SEA_LANE_ACTIVE);
+  assert.equal(decoded.sim.policies.freeTransit, true);
+  assert.equal(decoded.facilities[0].manualDisabled, true);
+
+  // Generated mountain terrain reaches elevated alpine heights while staying clamped <= MAX_HEIGHT
+  const mtn = generateTerrain('alpine-peak-check');
+  let maxH = -Infinity;
+  for (let i = 0; i < mtn.heights.length; i++) {
+    if (mtn.heights[i] > maxH) maxH = mtn.heights[i];
+  }
+  assert.ok(maxH > 5.0 && maxH <= MAX_HEIGHT, `expected mountain peak >5m and <=${MAX_HEIGHT}m, got ${maxH}`);
+});
+

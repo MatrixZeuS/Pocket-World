@@ -16,9 +16,12 @@ import {
   BUILDING_SPAWN_INTERVAL_SEC,
   BUILD_SPAWN_DURATION_SEC,
   CLASSIC_NEGATIVE_MONTHS_LIMIT,
+  CityPolicies,
   DAY_CYCLE_DURATION_SEC,
   DAY_NIGHT_CYCLE_DURATION_SEC,
+  DEFAULT_CITY_POLICIES,
   DEFAULT_TAX_RATES,
+  GRID_SIZE,
   INITIAL_DEMAND,
   MilestoneDef,
   MilestoneId,
@@ -26,7 +29,7 @@ import {
   SIM_FIXED_DT,
   TOTAL_CELLS,
 } from './constants';
-import { FACILITY_DEFS, FacilityRecord } from './facilities';
+import { FACILITY_DEFS, FacilityRecord, isFacilityOperational } from './facilities';
 import { TerrainState } from './terrain';
 
 export type SimSpeed = 0 | 1 | 2 | 3;
@@ -50,6 +53,7 @@ export interface SimState {
   negativeMonths: number;
   taxRates: TaxRates;
   serviceBudgetPct: number;
+  policies: CityPolicies;
   loanPrincipal: number;
   budgetHistory: MonthlyBudgetRecord[];
   unlockedMilestones: MilestoneId[];
@@ -106,7 +110,9 @@ export function createEmptyMetrics(): CityMetricsSummary {
     expenseRoads: 0,
     expenseUtilities: 0,
     expenseServices: 0,
+    expensePolicies: 0,
     expenseLoanInterest: 0,
+    transitCoveragePct: 0,
     serviceActiveFactor: 1,
     abandonedCount: 0,
     unpoweredCount: 0,
@@ -134,6 +140,7 @@ export function createInitialSimState(
     negativeMonths: 0,
     taxRates: { ...DEFAULT_TAX_RATES },
     serviceBudgetPct: 100,
+    policies: { ...DEFAULT_CITY_POLICIES },
     loanPrincipal: 0,
     budgetHistory: [],
     unlockedMilestones: ['hamlet'],
@@ -156,6 +163,8 @@ export function getNightFactor(dayTime: number): number {
 export interface SimWorldContext {
   terrain: TerrainState;
   roads: Uint8Array;
+  flyovers?: Uint8Array;
+  seaLanes?: Uint8Array;
   zones: Uint8Array;
   buildings: BuildingRecord[];
   facilities: FacilityRecord[];
@@ -188,10 +197,10 @@ function applyMonthlyCrisisShutdown(
       if (sim.negativeMonths >= CLASSIC_NEGATIVE_MONTHS_LIMIT) {
         // Gradually shut down active facilities (services first, then plants)
         const activeServices = world.facilities.filter(
-          (f) => f.active && FACILITY_DEFS[f.type].category !== 'utilities'
+          (f) => isFacilityOperational(f) && FACILITY_DEFS[f.type].category !== 'utilities'
         );
         const activeUtils = world.facilities.filter(
-          (f) => f.active && FACILITY_DEFS[f.type].category === 'utilities'
+          (f) => isFacilityOperational(f) && FACILITY_DEFS[f.type].category === 'utilities'
         );
         const pool = activeServices.length > 0 ? activeServices : activeUtils;
         const shutCount = Math.min(pool.length, 2);
@@ -251,7 +260,8 @@ export function recomputeCitySimulationNow(
     nightFactor,
     sim.mode,
     fields,
-    false
+    false,
+    sim.policies
   );
 
   fields.fieldCursorRow = 0;
@@ -269,8 +279,9 @@ export function recomputeCitySimulationNow(
     serviceActiveFactor,
     0,
     fields,
-    64,
-    traffic?.liveCellCongestion
+    GRID_SIZE,
+    traffic?.liveCellCongestion,
+    sim.policies
   );
 
   const evalRes = evaluateCityEconomyAndDemand(
@@ -288,7 +299,10 @@ export function recomputeCitySimulationNow(
     fields,
     false,
     traffic?.commutePenalty ?? 0,
-    sim.loanPrincipal
+    sim.loanPrincipal,
+    sim.policies,
+    world.flyovers,
+    world.seaLanes
   );
 
   sim.metrics = evalRes.metrics;
@@ -436,7 +450,8 @@ export function stepSimulation(
       lastFrameMs,
       fields,
       undefined,
-      traffic?.liveCellCongestion
+      traffic?.liveCellCongestion,
+      sim.policies
     );
 
     const nightFactor = getNightFactor(sim.dayTime);
@@ -447,7 +462,8 @@ export function stepSimulation(
       nightFactor,
       sim.mode,
       fields,
-      true
+      true,
+      sim.policies
     );
     if (utilTotals.newlyAbandoned > 0) {
       buildingsChanged = true;
@@ -469,7 +485,10 @@ export function stepSimulation(
       fields,
       allowLevelChanges,
       traffic?.commutePenalty ?? 0,
-      sim.loanPrincipal
+      sim.loanPrincipal,
+      sim.policies,
+      world.flyovers,
+      world.seaLanes
     );
     if (evalRes.buildingsChanged) {
       buildingsChanged = true;
@@ -485,21 +504,22 @@ export function stepSimulation(
       newlyUnlockedMilestone = ms.newlyUnlocked;
     }
 
-    // Demand-driven building spawning
+    // Demand-driven building spawning (up to 3 lots per cycle so large newly zoned blocks fill in briskly)
     sim.spawnCooldownSec -= fixedDt;
     if (sim.spawnCooldownSec <= 0) {
       sim.spawnCooldownSec =
         BUILDING_SPAWN_INTERVAL_SEC * (0.75 + rand() * 0.5);
-      const res = trySpawnRandomBuilding(
-        world.terrain,
-        world.roads,
-        world.zones,
-        world.buildings,
-        world.nextBuildingId,
-        rand,
-        sim.demand
-      );
-      if (res) {
+      for (let spawnAttempt = 0; spawnAttempt < 3; spawnAttempt++) {
+        const res = trySpawnRandomBuilding(
+          world.terrain,
+          world.roads,
+          world.zones,
+          world.buildings,
+          world.nextBuildingId,
+          rand,
+          sim.demand
+        );
+        if (!res) break;
         world.nextBuildingId = res.nextId;
         spawnedBuildings.push(res.building);
         buildingsAnimating = true;

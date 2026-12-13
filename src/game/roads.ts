@@ -5,8 +5,11 @@ import {
   CELL_SIZE,
   COST_AVENUE,
   COST_BRIDGE,
+  COST_FLYOVER,
   COST_HIGHWAY,
+  COST_SEA_LANE,
   COST_STREET,
+  FLYOVER_ELEVATION,
   GRID_SIZE,
   MAX_BRIDGE_LENGTH,
   PALETTE,
@@ -14,7 +17,9 @@ import {
   TOTAL_CELLS,
   UPKEEP_AVENUE,
   UPKEEP_BRIDGE,
+  UPKEEP_FLYOVER,
   UPKEEP_HIGHWAY,
+  UPKEEP_SEA_LANE,
   UPKEEP_STREET,
   WATER_LEVEL,
 } from './constants';
@@ -37,7 +42,7 @@ export type RoadKind =
   | 'bridge_street'
   | 'bridge_avenue'
   | 'highway';
-export type RoadToolMode = 'street' | 'avenue' | 'bridge' | 'highway';
+export type RoadToolMode = 'street' | 'avenue' | 'bridge' | 'highway' | 'flyover';
 export type RoadPathMode = 'straight' | 'l_shaped';
 
 export const ROAD_NONE = 0;
@@ -46,6 +51,13 @@ export const ROAD_AVENUE = 2;
 export const ROAD_BRIDGE_STREET = 3;
 export const ROAD_BRIDGE_AVENUE = 4;
 export const ROAD_HIGHWAY = 5;
+
+export const FLYOVER_NONE = 0;
+export const FLYOVER_DECK = 1;
+export const FLYOVER_RAMP = 2;
+
+export const SEA_LANE_NONE = 0;
+export const SEA_LANE_ACTIVE = 1;
 
 export function roadCodeToKind(code: number): RoadKind {
   switch (code) {
@@ -92,6 +104,24 @@ export function computeRoadUpkeep(roads: Uint8Array): number {
     else if (code === ROAD_AVENUE) sum += UPKEEP_AVENUE;
     else if (code === ROAD_BRIDGE_STREET || code === ROAD_BRIDGE_AVENUE) sum += UPKEEP_BRIDGE;
     else if (code === ROAD_HIGHWAY) sum += UPKEEP_HIGHWAY;
+  }
+  return Math.round(sum);
+}
+
+export function computeFlyoverAndSeaLaneUpkeep(
+  flyovers?: Uint8Array,
+  seaLanes?: Uint8Array
+): number {
+  let sum = 0;
+  if (flyovers) {
+    for (let i = 0; i < flyovers.length; i++) {
+      if (flyovers[i] !== FLYOVER_NONE) sum += UPKEEP_FLYOVER;
+    }
+  }
+  if (seaLanes) {
+    for (let i = 0; i < seaLanes.length; i++) {
+      if (seaLanes[i] !== SEA_LANE_NONE) sum += UPKEEP_SEA_LANE;
+    }
   }
   return Math.round(sum);
 }
@@ -322,8 +352,19 @@ export function applyRoadPlan(
   changed: boolean;
   spent: number;
   builtCells: Array<{ gx: number; gz: number }>;
+  dirtyCells: Array<{ gx: number; gz: number }>;
 } {
   const builtCells: Array<{ gx: number; gz: number }> = [];
+  const dirtyCells: Array<{ gx: number; gz: number }> = [];
+  const dirtySet = new Set<number>();
+  const markDirty = (gx: number, gz: number) => {
+    const idx = cellIndex(gx, gz);
+    if (!dirtySet.has(idx)) {
+      dirtySet.add(idx);
+      dirtyCells.push({ gx, gz });
+    }
+  };
+
   let spent = 0;
   let changed = false;
 
@@ -338,6 +379,7 @@ export function applyRoadPlan(
       changed = true;
     }
     builtCells.push({ gx: c.gx, gz: c.gz });
+    markDirty(c.gx, c.gz);
   }
 
   for (let i = 0; i < builtCells.length; i++) {
@@ -361,12 +403,202 @@ export function applyRoadPlan(
         changed = true;
       }
     }
+
+    // Gently soften mild adjacent roadside slopes so neighboring zone lots remain buildable
+    for (let dir = 0; dir < 4; dir++) {
+      const nx = c.gx + (dir === 0 ? 1 : dir === 1 ? -1 : 0);
+      const nz = c.gz + (dir === 2 ? 1 : dir === 3 ? -1 : 0);
+      if (!isValidCell(nx, nz)) continue;
+      const nIdx = cellIndex(nx, nz);
+      if (roads[nIdx] !== ROAD_NONE || isWaterCell(terrain.heights, nx, nz)) continue;
+      if (getBuildableSlope(terrain.heights, nx, nz) <= SLOPE_LIMIT * 1.7) {
+        if (softFlattenCell(terrain.heights, nx, nz, 0.35)) {
+          changed = true;
+          markDirty(nx, nz);
+        }
+      }
+    }
   }
 
   if (builtCells.length > 0) {
     removeTreesAtCells(terrain, builtCells);
   }
 
+  return { changed, spent, builtCells, dirtyCells };
+}
+
+export function planFlyoverStroke(
+  heights: Float32Array,
+  flyovers: Uint8Array,
+  pathCells: ReadonlyArray<{ gx: number; gz: number }>,
+  treasury: number,
+  unlimitedMoney = false
+): RoadPlanResult {
+  const out: RoadPreviewCell[] = [];
+  let totalCost = 0;
+  let runningTreasury = treasury;
+
+  for (let i = 0; i < pathCells.length; i++) {
+    const { gx, gz } = pathCells[i];
+    if (!isValidCell(gx, gz)) continue;
+    const idx = cellIndex(gx, gz);
+    const existing = flyovers[idx];
+    const slope = getBuildableSlope(heights, gx, gz);
+    const inWater = isWaterCell(heights, gx, gz);
+
+    let valid = inWater || slope <= SLOPE_LIMIT * 2.6;
+    const cost = existing !== FLYOVER_NONE ? 0 : COST_FLYOVER;
+    if (!unlimitedMoney && valid && cost > runningTreasury) {
+      valid = false;
+    }
+    if (valid) {
+      if (!unlimitedMoney) runningTreasury -= cost;
+      totalCost += cost;
+    }
+    out.push({
+      gx,
+      gz,
+      valid,
+      cost,
+      targetCode: FLYOVER_DECK,
+    });
+  }
+
+  return {
+    cells: out,
+    totalCost,
+    allValid: out.length > 0 && out.every((c) => c.valid),
+  };
+}
+
+export function refreshFlyoverRamps(
+  heights: Float32Array,
+  roads: Uint8Array,
+  flyovers: Uint8Array
+): void {
+  for (let gz = 0; gz < GRID_SIZE; gz++) {
+    for (let gx = 0; gx < GRID_SIZE; gx++) {
+      const idx = cellIndex(gx, gz);
+      if (flyovers[idx] === FLYOVER_NONE) continue;
+      if (isWaterCell(heights, gx, gz)) {
+        flyovers[idx] = FLYOVER_DECK;
+        continue;
+      }
+
+      const fN = isValidCell(gx, gz - 1) && flyovers[cellIndex(gx, gz - 1)] !== FLYOVER_NONE;
+      const fE = isValidCell(gx + 1, gz) && flyovers[cellIndex(gx + 1, gz)] !== FLYOVER_NONE;
+      const fS = isValidCell(gx, gz + 1) && flyovers[cellIndex(gx, gz + 1)] !== FLYOVER_NONE;
+      const fW = isValidCell(gx - 1, gz) && flyovers[cellIndex(gx - 1, gz)] !== FLYOVER_NONE;
+      const fCount = (fN ? 1 : 0) + (fE ? 1 : 0) + (fS ? 1 : 0) + (fW ? 1 : 0);
+
+      // Endpoint of a flyover segment touching ground road becomes an automatic sloped ramp
+      let isRamp = false;
+      if (fCount === 1) {
+        if (roads[idx] !== ROAD_NONE && !isBridgeCode(roads[idx])) {
+          isRamp = true;
+        } else {
+          // Check opposite or orthogonal ground road neighbor not on flyover side
+          if (fN && isValidCell(gx, gz + 1) && roads[cellIndex(gx, gz + 1)] !== ROAD_NONE) isRamp = true;
+          else if (fS && isValidCell(gx, gz - 1) && roads[cellIndex(gx, gz - 1)] !== ROAD_NONE) isRamp = true;
+          else if (fE && isValidCell(gx - 1, gz) && roads[cellIndex(gx - 1, gz)] !== ROAD_NONE) isRamp = true;
+          else if (fW && isValidCell(gx + 1, gz) && roads[cellIndex(gx + 1, gz)] !== ROAD_NONE) isRamp = true;
+        }
+      }
+      flyovers[idx] = isRamp ? FLYOVER_RAMP : FLYOVER_DECK;
+    }
+  }
+}
+
+export function applyFlyoverPlan(
+  terrain: TerrainState,
+  roads: Uint8Array,
+  flyovers: Uint8Array,
+  plan: RoadPlanResult
+): { changed: boolean; spent: number; builtCells: Array<{ gx: number; gz: number }> } {
+  const builtCells: Array<{ gx: number; gz: number }> = [];
+  let spent = 0;
+  let changed = false;
+
+  for (let i = 0; i < plan.cells.length; i++) {
+    const c = plan.cells[i];
+    if (!c.valid) continue;
+    const idx = cellIndex(c.gx, c.gz);
+    if (flyovers[idx] === FLYOVER_NONE) {
+      flyovers[idx] = FLYOVER_DECK;
+      spent += c.cost;
+      changed = true;
+    }
+    builtCells.push({ gx: c.gx, gz: c.gz });
+  }
+
+  if (changed) {
+    refreshFlyoverRamps(terrain.heights, roads, flyovers);
+  }
+  return { changed, spent, builtCells };
+}
+
+export function planSeaLaneStroke(
+  heights: Float32Array,
+  seaLanes: Uint8Array,
+  pathCells: ReadonlyArray<{ gx: number; gz: number }>,
+  treasury: number,
+  unlimitedMoney = false
+): RoadPlanResult {
+  const out: RoadPreviewCell[] = [];
+  let totalCost = 0;
+  let runningTreasury = treasury;
+
+  for (let i = 0; i < pathCells.length; i++) {
+    const { gx, gz } = pathCells[i];
+    if (!isValidCell(gx, gz)) continue;
+    const idx = cellIndex(gx, gz);
+    const inWater = isWaterCell(heights, gx, gz);
+    const existing = seaLanes[idx];
+
+    let valid = inWater;
+    const cost = existing !== SEA_LANE_NONE ? 0 : COST_SEA_LANE;
+    if (!unlimitedMoney && valid && cost > runningTreasury) {
+      valid = false;
+    }
+    if (valid) {
+      if (!unlimitedMoney) runningTreasury -= cost;
+      totalCost += cost;
+    }
+    out.push({
+      gx,
+      gz,
+      valid,
+      cost,
+      targetCode: SEA_LANE_ACTIVE,
+    });
+  }
+
+  return {
+    cells: out,
+    totalCost,
+    allValid: out.length > 0 && out.every((c) => c.valid),
+  };
+}
+
+export function applySeaLanePlan(
+  seaLanes: Uint8Array,
+  plan: RoadPlanResult
+): { changed: boolean; spent: number; builtCells: Array<{ gx: number; gz: number }> } {
+  const builtCells: Array<{ gx: number; gz: number }> = [];
+  let spent = 0;
+  let changed = false;
+
+  for (let i = 0; i < plan.cells.length; i++) {
+    const c = plan.cells[i];
+    if (!c.valid) continue;
+    const idx = cellIndex(c.gx, c.gz);
+    if (seaLanes[idx] === SEA_LANE_NONE) {
+      seaLanes[idx] = SEA_LANE_ACTIVE;
+      spent += c.cost;
+      changed = true;
+    }
+    builtCells.push({ gx: c.gx, gz: c.gz });
+  }
   return { changed, spent, builtCells };
 }
 
@@ -377,6 +609,22 @@ export function bulldozeRoadCell(roads: Uint8Array, gx: number, gz: number): num
   if (code === ROAD_NONE) return 0;
   roads[idx] = ROAD_NONE;
   return Math.round(getRoadCodeCost(code) * BULLDOZE_ROAD_REFUND_RATE);
+}
+
+export function bulldozeFlyoverCell(flyovers: Uint8Array, gx: number, gz: number): number {
+  if (!isValidCell(gx, gz)) return 0;
+  const idx = cellIndex(gx, gz);
+  if (flyovers[idx] === FLYOVER_NONE) return 0;
+  flyovers[idx] = FLYOVER_NONE;
+  return Math.round(COST_FLYOVER * BULLDOZE_ROAD_REFUND_RATE);
+}
+
+export function bulldozeSeaLaneCell(seaLanes: Uint8Array, gx: number, gz: number): number {
+  if (!isValidCell(gx, gz)) return 0;
+  const idx = cellIndex(gx, gz);
+  if (seaLanes[idx] === SEA_LANE_NONE) return 0;
+  seaLanes[idx] = SEA_LANE_NONE;
+  return Math.round(COST_SEA_LANE * BULLDOZE_ROAD_REFUND_RATE);
 }
 
 export function getRoadNeighborMask(roads: Uint8Array, gx: number, gz: number): number {
@@ -790,54 +1038,301 @@ function buildGooseneckLampPostGeometry(): THREE.BufferGeometry {
   return merged;
 }
 
-function buildBridgeDeckGeometry(): THREE.BufferGeometry {
-  const shape = new THREE.Shape();
-  const hw = CELL_SIZE * 0.5;
-  shape.moveTo(-hw, -0.07);
-  shape.lineTo(hw, -0.07);
-  shape.lineTo(hw, 0.07);
-  shape.lineTo(-hw, 0.07);
-  shape.closePath();
-  const deck = new THREE.ExtrudeGeometry(shape, {
-    depth: CELL_SIZE * 0.96,
-    bevelEnabled: true,
-    bevelThickness: 0.02,
-    bevelSize: 0.02,
-    bevelSegments: 2,
-  });
-  deck.translate(0, 0, -CELL_SIZE * 0.48);
-  deck.computeVertexNormals();
-  deck.computeBoundingSphere();
-  return deck;
+function strutPart(
+  ax: number,
+  ay: number,
+  az: number,
+  bx: number,
+  by: number,
+  bz: number,
+  radius: number,
+  colorHex: number,
+  segs = 6
+): THREE.BufferGeometry {
+  const va = new THREE.Vector3(ax, ay, az);
+  const vb = new THREE.Vector3(bx, by, bz);
+  const dir = new THREE.Vector3().subVectors(vb, va);
+  const len = Math.max(0.01, dir.length());
+  const mid = new THREE.Vector3().addVectors(va, vb).multiplyScalar(0.5);
+  const quat = new THREE.Quaternion().setFromUnitVectors(
+    new THREE.Vector3(0, 1, 0),
+    dir.normalize()
+  );
+  const g = new THREE.CylinderGeometry(radius, radius, len, segs);
+  const mat = new THREE.Matrix4().compose(mid, quat, new THREE.Vector3(1, 1, 1));
+  g.applyMatrix4(mat);
+  return colorPropPart(g, colorHex);
 }
 
-function buildBridgePierGeometry(): THREE.BufferGeometry {
-  const col = new THREE.CylinderGeometry(0.095, 0.135, 1.9, 12);
-  col.translate(0, -0.95, 0);
-  const cap = new THREE.BoxGeometry(0.26, 0.14, 0.92);
-  cap.translate(0, -0.08, 0);
-  const parts = [col, cap].map((g) => (g.index ? g.toNonIndexed() : g));
+function buildBridgeDeckGeometry(): THREE.BufferGeometry {
+  // Architectural stone masonry multi-arch span (road runs along X, width along Z)
+  const hw = CELL_SIZE * 0.504;
+  const topY = 0.06;
+  const pierBottomY = -1.25;
+  const springY = -0.36;
+  const archR = 0.32;
+
+  const shape = new THREE.Shape();
+  shape.moveTo(-hw, pierBottomY);
+  shape.lineTo(-hw, topY);
+  shape.lineTo(hw, topY);
+  shape.lineTo(hw, pierBottomY);
+  shape.lineTo(archR, pierBottomY);
+  shape.lineTo(archR, springY);
+  shape.absarc(0, springY, archR, 0, Math.PI, false);
+  shape.lineTo(-archR, springY);
+  shape.lineTo(-archR, pierBottomY);
+  shape.closePath();
+
+  const archBody = new THREE.ExtrudeGeometry(shape, {
+    depth: CELL_SIZE * 0.94,
+    bevelEnabled: false,
+    curveSegments: 10,
+  });
+  archBody.translate(0, 0, -CELL_SIZE * 0.47);
+
+  // Subtle recessed darker soffit / masonry plinth band near waterline + cutwater pilasters
+  const corniceL = new THREE.BoxGeometry(CELL_SIZE * 1.01, 0.045, 0.045);
+  corniceL.translate(0, 0.032, -CELL_SIZE * 0.485);
+  const corniceR = new THREE.BoxGeometry(CELL_SIZE * 1.01, 0.045, 0.045);
+  corniceR.translate(0, 0.032, CELL_SIZE * 0.485);
+
+  const pilasterGeo = (px: number, pz: number) => {
+    const p = new THREE.CylinderGeometry(0.07, 0.095, 1.18, 6);
+    p.scale(1.15, 1, 0.72);
+    p.translate(px, -0.58, pz);
+    return p;
+  };
+
+  const parts = [
+    colorPropPart(archBody, 0xc4baa6),
+    colorPropPart(corniceL, 0xddd6c7),
+    colorPropPart(corniceR, 0xddd6c7),
+    colorPropPart(pilasterGeo(-0.46, -0.47), 0xb8ae99),
+    colorPropPart(pilasterGeo(-0.46, 0.47), 0xb8ae99),
+    colorPropPart(pilasterGeo(0.46, -0.47), 0xb8ae99),
+    colorPropPart(pilasterGeo(0.46, 0.47), 0xb8ae99),
+  ];
   const merged = mergeGeometries(parts, false);
-  col.dispose();
-  cap.dispose();
-  merged.computeVertexNormals();
+  parts.forEach((p) => p.dispose());
   merged.computeBoundingSphere();
   return merged;
 }
 
-function buildBridgePylonGeometry(): THREE.BufferGeometry {
-  const towerL = new THREE.CylinderGeometry(0.032, 0.055, 0.72, 10);
-  towerL.translate(0, 0.36, -0.46);
-  const towerR = new THREE.CylinderGeometry(0.032, 0.055, 0.72, 10);
-  towerR.translate(0, 0.36, 0.46);
-  const crossBeam = new THREE.BoxGeometry(0.05, 0.05, 0.96);
-  crossBeam.translate(0, 0.66, 0);
-  const parts = [towerL, towerR, crossBeam].map((g) => (g.index ? g.toNonIndexed() : g));
+function buildBridgeRailGeometry(): THREE.BufferGeometry {
+  // Carved stone parapet balustrade with cap stone and recessed coping posts
+  const baseWall = new THREE.BoxGeometry(CELL_SIZE * 1.0, 0.14, 0.065);
+  baseWall.translate(0, -0.02, 0);
+  const cap = new THREE.BoxGeometry(CELL_SIZE * 1.01, 0.045, 0.088);
+  cap.translate(0, 0.072, 0);
+  const postL = new THREE.BoxGeometry(0.11, 0.21, 0.092);
+  postL.translate(-0.44, 0.015, 0);
+  const postM = new THREE.BoxGeometry(0.09, 0.19, 0.082);
+  postM.translate(0, 0.005, 0);
+  const postR = new THREE.BoxGeometry(0.11, 0.21, 0.092);
+  postR.translate(0.44, 0.015, 0);
+
+  const parts = [
+    colorPropPart(baseWall, 0xcac1af),
+    colorPropPart(cap, 0xe5dfd2),
+    colorPropPart(postL, 0xdad2c3),
+    colorPropPart(postM, 0xdad2c3),
+    colorPropPart(postR, 0xdad2c3),
+  ];
   const merged = mergeGeometries(parts, false);
-  towerL.dispose();
-  towerR.dispose();
-  crossBeam.dispose();
-  merged.computeVertexNormals();
+  parts.forEach((p) => p.dispose());
+  merged.computeBoundingSphere();
+  return merged;
+}
+
+function buildBridgePierGeometry(): THREE.BufferGeometry {
+  const col = new THREE.CylinderGeometry(0.095, 0.135, 1.5, 6);
+  col.translate(0, -0.78, 0);
+  const cap = new THREE.BoxGeometry(0.28, 0.14, 0.96);
+  cap.translate(0, -0.08, 0);
+  const parts = [
+    colorPropPart(col, 0xa89f8d),
+    colorPropPart(cap, 0xc9c0ae),
+  ];
+  const merged = mergeGeometries(parts, false);
+  parts.forEach((p) => p.dispose());
+  merged.computeBoundingSphere();
+  return merged;
+}
+
+function buildSteelArchTrussGeometry(spanCells: 1 | 2 | 3 | 4): THREE.BufferGeometry {
+  const span = spanCells * CELL_SIZE;
+  const half = span * 0.5;
+  const archH =
+    spanCells === 1 ? 0.48 : spanCells === 2 ? 0.76 : spanCells === 3 ? 1.04 : 1.24;
+  const steps = spanCells * 4;
+  const ribHalfW = 0.46;
+  const parts: THREE.BufferGeometry[] = [];
+
+  const archY = (t: number) => 0.04 + archH * 4 * t * (1 - t);
+  const innerY = (t: number) => 0.04 + Math.max(0.0, archH - 0.1) * 4 * t * (1 - t);
+
+  for (const sideZ of [-ribHalfW, ribHalfW]) {
+    const tie = new THREE.BoxGeometry(span * 0.99, 0.065, 0.06);
+    tie.translate(0, 0.032, sideZ);
+    parts.push(colorPropPart(tie, 0xaab6c2));
+
+    for (let i = 0; i < steps; i++) {
+      const t0 = i / steps;
+      const t1 = (i + 1) / steps;
+      const x0 = -half + t0 * span;
+      const x1 = -half + t1 * span;
+      const y0 = archY(t0);
+      const y1 = archY(t1);
+
+      // Sweeping parabolic top steel rib
+      parts.push(strutPart(x0, y0, sideZ, x1, y1, sideZ, 0.026, 0xe4ebf2, 6));
+
+      // Secondary inner chord on deeper arch ribs
+      const iy0 = innerY(t0);
+      const iy1 = innerY(t1);
+      if (spanCells >= 2 && (y0 > 0.2 || y1 > 0.2)) {
+        parts.push(strutPart(x0, iy0, sideZ, x1, iy1, sideZ, 0.017, 0xc3cdd8, 6));
+      }
+
+      // Diagonal truss lattice between upper rib & inner chord / deck
+      if (spanCells >= 2 && i > 0 && i < steps - 1) {
+        parts.push(strutPart(x0, iy0, sideZ, x1, y1, sideZ, 0.011, 0xb0bcc8, 5));
+      }
+    }
+
+    // Vertical suspender hangers down to bridge deck
+    for (let i = 1; i < steps; i++) {
+      const t = i / steps;
+      const x = -half + t * span;
+      const yt = archY(t);
+      if (yt > 0.14) {
+        parts.push(strutPart(x, 0.04, sideZ, x, yt, sideZ, 0.012, 0x9aa6b4, 5));
+      }
+    }
+  }
+
+  // Overhead cross-beams & X-bracing across the traffic lanes
+  const braceNodes: Array<{ x: number; y: number }> = [];
+  for (let i = 1; i < steps; i++) {
+    const t = i / steps;
+    const yt = archY(t);
+    if (yt > (spanCells === 1 ? 0.36 : 0.48)) {
+      const x = -half + t * span;
+      braceNodes.push({ x, y: yt });
+      parts.push(strutPart(x, yt, -ribHalfW, x, yt, ribHalfW, 0.017, 0xd8e1ea, 6));
+    }
+  }
+  for (let i = 0; i < braceNodes.length - 1; i++) {
+    const a = braceNodes[i];
+    const b = braceNodes[i + 1];
+    parts.push(strutPart(a.x, a.y, -ribHalfW, b.x, b.y, ribHalfW, 0.011, 0xbec9d4, 5));
+    parts.push(strutPart(a.x, a.y, ribHalfW, b.x, b.y, -ribHalfW, 0.011, 0xbec9d4, 5));
+  }
+
+  const merged = mergeGeometries(parts, false);
+  parts.forEach((p) => p.dispose());
+  merged.computeBoundingSphere();
+  return merged;
+}
+
+function partitionBridgeSpan(len: number): Array<1 | 2 | 3 | 4> {
+  if (len <= 0) return [];
+  if (len === 1) return [1];
+  if (len === 2) return [2];
+  if (len === 3) return [3];
+  if (len === 4) return [4];
+  if (len === 5) return [1, 3, 1];
+  if (len === 6) return [3, 3];
+  if (len === 7) return [2, 3, 2];
+  const out: Array<1 | 2 | 3 | 4> = [];
+  let rem = len;
+  while (rem > 4) {
+    if (rem === 5) {
+      out.push(2, 3);
+      rem = 0;
+      break;
+    }
+    if (rem === 6) {
+      out.push(3, 3);
+      rem = 0;
+      break;
+    }
+    if (rem === 7) {
+      out.push(2, 3, 2);
+      rem = 0;
+      break;
+    }
+    out.push(4);
+    rem -= 4;
+  }
+  if (rem >= 1 && rem <= 4) {
+    out.push(rem as 1 | 2 | 3 | 4);
+  }
+  return out;
+}
+
+function buildFlyoverDeckGeometry(): THREE.BufferGeometry {
+  const girder = new THREE.BoxGeometry(CELL_SIZE * 1.01, 0.16, CELL_SIZE * 0.86);
+  girder.translate(0, -0.08, 0);
+  const curbL = new THREE.BoxGeometry(CELL_SIZE * 1.01, 0.14, 0.06);
+  curbL.translate(0, 0.07, -0.42);
+  const curbR = new THREE.BoxGeometry(CELL_SIZE * 1.01, 0.14, 0.06);
+  curbR.translate(0, 0.07, 0.42);
+  const parts = [
+    colorPropPart(girder, 0x9aa2ab),
+    colorPropPart(curbL, 0xd4d9de),
+    colorPropPart(curbR, 0xd4d9de),
+  ];
+  const merged = mergeGeometries(parts, false);
+  parts.forEach((p) => p.dispose());
+  merged.computeBoundingSphere();
+  return merged;
+}
+
+function buildFlyoverTPierGeometry(): THREE.BufferGeometry {
+  const col = new THREE.CylinderGeometry(0.11, 0.14, 2.1, 12);
+  col.translate(0, -1.12, 0);
+  const cap = new THREE.BoxGeometry(0.28, 0.18, 0.88);
+  cap.translate(0, -0.14, 0);
+  const footing = new THREE.BoxGeometry(0.38, 0.16, 0.38);
+  footing.translate(0, -1.5, 0);
+  const parts = [col, cap, footing].map((g) => colorPropPart(g, 0x868e96));
+  const merged = mergeGeometries(parts, false);
+  parts.forEach((p) => p.dispose());
+  merged.computeBoundingSphere();
+  return merged;
+}
+
+function buildFlyoverPortalPierGeometry(): THREE.BufferGeometry {
+  // Straddles ground road cleanly without blocking traffic lanes
+  const legL = new THREE.BoxGeometry(0.16, 1.95, 0.16);
+  legL.translate(0, -1.04, -0.56);
+  const legR = new THREE.BoxGeometry(0.16, 1.95, 0.16);
+  legR.translate(0, -1.04, 0.56);
+  const beam = new THREE.BoxGeometry(0.24, 0.16, 1.24);
+  beam.translate(0, -0.14, 0);
+  const parts = [legL, legR, beam].map((g) => colorPropPart(g, 0x8e96a0));
+  const merged = mergeGeometries(parts, false);
+  parts.forEach((p) => p.dispose());
+  merged.computeBoundingSphere();
+  return merged;
+}
+
+function buildBuoyGeometry(beaconColorHex: number): THREE.BufferGeometry {
+  const floatRing = new THREE.CylinderGeometry(0.085, 0.095, 0.055, 14);
+  floatRing.translate(0, 0.025, 0);
+  const mast = new THREE.CylinderGeometry(0.018, 0.045, 0.17, 10);
+  mast.translate(0, 0.11, 0);
+  const beacon = new THREE.SphereGeometry(0.032, 10, 8);
+  beacon.translate(0, 0.21, 0);
+  const parts = [
+    colorPropPart(floatRing, 0xe2e8f0),
+    colorPropPart(mast, 0x475569),
+    colorPropPart(beacon, beaconColorHex),
+  ];
+  const merged = mergeGeometries(parts, false);
+  parts.forEach((p) => p.dispose());
   merged.computeBoundingSphere();
   return merged;
 }
@@ -853,9 +1348,9 @@ export class RoadRenderer {
   private tileGeo: THREE.BoxGeometry;
   private roadFoundationGeo: THREE.BoxGeometry;
   private bridgeDeckGeo: THREE.BufferGeometry;
-  private bridgeRailGeo: THREE.BoxGeometry;
+  private bridgeRailGeo: THREE.BufferGeometry;
   private bridgePierGeo: THREE.BufferGeometry;
-  private bridgePylonGeo: THREE.BufferGeometry;
+  private bridgeArchGeos: Record<1 | 2 | 3 | 4, THREE.BufferGeometry>;
   private bridgeAbutmentGeo: THREE.BoxGeometry;
   private lampPostGeo: THREE.BufferGeometry;
   private lampHeadGeo: THREE.SphereGeometry;
@@ -876,8 +1371,16 @@ export class RoadRenderer {
   private bridgeDeckBatch: THREE.InstancedMesh;
   private bridgeRailBatch: THREE.InstancedMesh;
   private bridgePierBatch: THREE.InstancedMesh;
-  private bridgePylonBatch: THREE.InstancedMesh;
+  private bridgeArchBatches: Record<1 | 2 | 3 | 4, THREE.InstancedMesh>;
   private bridgeAbutmentBatch: THREE.InstancedMesh;
+  private flyoverDeckBatch: THREE.InstancedMesh;
+  private flyoverSurfaceBatch: THREE.InstancedMesh;
+  private flyoverRampDeckBatch: THREE.InstancedMesh;
+  private flyoverTPierBatch: THREE.InstancedMesh;
+  private flyoverPortalPierBatch: THREE.InstancedMesh;
+  private seaLaneMarkerBatch: THREE.InstancedMesh;
+  private buoyRedBatch: THREE.InstancedMesh;
+  private buoyGreenBatch: THREE.InstancedMesh;
   private lampPostBatch: THREE.InstancedMesh;
   private lampHeadBatch: THREE.InstancedMesh;
   private benchBatch: THREE.InstancedMesh;
@@ -894,6 +1397,8 @@ export class RoadRenderer {
   private roadFoundationMat: THREE.MeshStandardMaterial;
   private bridgeDeckMat: THREE.MeshStandardMaterial;
   private bridgeRailMat: THREE.MeshStandardMaterial;
+  private flyoverMat: THREE.MeshStandardMaterial;
+  private seaLaneMat: THREE.MeshBasicMaterial;
   private lampPostMat: THREE.MeshStandardMaterial;
   private lampGlowMat: THREE.MeshStandardMaterial;
 
@@ -905,6 +1410,9 @@ export class RoadRenderer {
 
   private lastHeights: Float32Array | null = null;
   private lastRoads: Uint8Array | null = null;
+  private lastFlyovers: Uint8Array | null = null;
+  private lastSeaLanes: Uint8Array | null = null;
+  private seaBuoyPositions: Array<{ x: number; z: number; isGreen: boolean; phase: number }> = [];
   private disposables: Array<{ dispose: () => void }> = [];
 
   constructor(scene: THREE.Scene, maxAnisotropy: number) {
@@ -919,9 +1427,14 @@ export class RoadRenderer {
     this.roadFoundationGeo = new THREE.BoxGeometry(CELL_SIZE * 1.005, 0.34, CELL_SIZE * 1.005);
     this.roadFoundationGeo.translate(0, -0.17, 0);
     this.bridgeDeckGeo = buildBridgeDeckGeometry();
-    this.bridgeRailGeo = new THREE.BoxGeometry(CELL_SIZE * 0.98, 0.21, 0.055);
+    this.bridgeRailGeo = buildBridgeRailGeometry();
     this.bridgePierGeo = buildBridgePierGeometry();
-    this.bridgePylonGeo = buildBridgePylonGeometry();
+    this.bridgeArchGeos = {
+      1: buildSteelArchTrussGeometry(1),
+      2: buildSteelArchTrussGeometry(2),
+      3: buildSteelArchTrussGeometry(3),
+      4: buildSteelArchTrussGeometry(4),
+    };
     this.bridgeAbutmentGeo = new THREE.BoxGeometry(CELL_SIZE * 0.98, 0.96, CELL_SIZE * 0.96);
     this.bridgeAbutmentGeo.translate(0, -0.52, 0);
     this.lampPostGeo = buildGooseneckLampPostGeometry();
@@ -966,7 +1479,9 @@ export class RoadRenderer {
           polygonOffsetUnits: -1,
         });
 
-        const batch = new THREE.InstancedMesh(this.tileGeo, mat, TOTAL_CELLS);
+        const cap =
+          s === 'straight' ? 8192 : s === 'isolated' || s === 'cross' ? 1536 : 3072;
+        const batch = new THREE.InstancedMesh(this.tileGeo, mat, cap);
         batch.receiveShadow = true;
         batch.frustumCulled = false;
         batch.count = 0;
@@ -992,28 +1507,40 @@ export class RoadRenderer {
     }
 
     this.roadFoundationMat = new THREE.MeshStandardMaterial({
-      color: 0x767a80,
-      roughness: 0.9,
-      metalness: 0.05,
-      flatShading: false,
+      color: 0x8d887e,
+      roughness: 0.88,
+      metalness: 0.04,
+      flatShading: true,
     });
     this.bridgeDeckMat = new THREE.MeshStandardMaterial({
-      color: PALETTE.bridgeDeck,
-      roughness: 0.82,
-      metalness: 0.08,
-      flatShading: false,
+      vertexColors: true,
+      roughness: 0.84,
+      metalness: 0.05,
+      flatShading: true,
     });
     this.bridgeRailMat = new THREE.MeshStandardMaterial({
-      color: PALETTE.bridgeRail,
-      roughness: 0.56,
-      metalness: 0.25,
-      flatShading: false,
+      vertexColors: true,
+      roughness: 0.44,
+      metalness: 0.42,
+      flatShading: true,
+    });
+    this.flyoverMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.68,
+      metalness: 0.14,
+      flatShading: true,
+    });
+    this.seaLaneMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
     });
     this.lampPostMat = new THREE.MeshStandardMaterial({
       color: 0x353c45,
       roughness: 0.42,
       metalness: 0.55,
-      flatShading: false,
+      flatShading: true,
     });
     this.lampGlowMat = new THREE.MeshStandardMaterial({
       color: 0xfff3c4,
@@ -1025,7 +1552,7 @@ export class RoadRenderer {
     this.roadFoundationBatch = new THREE.InstancedMesh(
       this.roadFoundationGeo,
       this.roadFoundationMat,
-      TOTAL_CELLS
+      8192
     );
     this.roadFoundationBatch.receiveShadow = true;
     this.roadFoundationBatch.frustumCulled = false;
@@ -1037,7 +1564,9 @@ export class RoadRenderer {
     this.bridgeDeckBatch.frustumCulled = false;
     this.bridgeDeckBatch.count = 0;
 
-    this.bridgeRailBatch = new THREE.InstancedMesh(this.bridgeRailGeo, this.bridgeRailMat, 2048);
+    this.bridgeRailBatch = new THREE.InstancedMesh(this.bridgeRailGeo, this.bridgeDeckMat, 2048);
+    this.bridgeRailBatch.castShadow = true;
+    this.bridgeRailBatch.receiveShadow = true;
     this.bridgeRailBatch.frustumCulled = false;
     this.bridgeRailBatch.count = 0;
 
@@ -1047,10 +1576,18 @@ export class RoadRenderer {
     this.bridgePierBatch.frustumCulled = false;
     this.bridgePierBatch.count = 0;
 
-    this.bridgePylonBatch = new THREE.InstancedMesh(this.bridgePylonGeo, this.bridgeRailMat, 512);
-    this.bridgePylonBatch.castShadow = true;
-    this.bridgePylonBatch.frustumCulled = false;
-    this.bridgePylonBatch.count = 0;
+    this.bridgeArchBatches = {
+      1: new THREE.InstancedMesh(this.bridgeArchGeos[1], this.bridgeRailMat, 256),
+      2: new THREE.InstancedMesh(this.bridgeArchGeos[2], this.bridgeRailMat, 128),
+      3: new THREE.InstancedMesh(this.bridgeArchGeos[3], this.bridgeRailMat, 128),
+      4: new THREE.InstancedMesh(this.bridgeArchGeos[4], this.bridgeRailMat, 128),
+    };
+    for (const spanKey of [1, 2, 3, 4] as const) {
+      this.bridgeArchBatches[spanKey].castShadow = true;
+      this.bridgeArchBatches[spanKey].receiveShadow = true;
+      this.bridgeArchBatches[spanKey].frustumCulled = false;
+      this.bridgeArchBatches[spanKey].count = 0;
+    }
 
     this.bridgeAbutmentBatch = new THREE.InstancedMesh(
       this.bridgeAbutmentGeo,
@@ -1062,11 +1599,78 @@ export class RoadRenderer {
     this.bridgeAbutmentBatch.frustumCulled = false;
     this.bridgeAbutmentBatch.count = 0;
 
-    this.lampPostBatch = new THREE.InstancedMesh(this.lampPostGeo, this.lampPostMat, TOTAL_CELLS);
+    // Flyover InstancedMeshes (box-girder deck, ramp deck, center T-pier, portal straddle pier)
+    const flyDeckGeo = buildFlyoverDeckGeometry();
+    const flySurfaceGeo = new THREE.BoxGeometry(CELL_SIZE * 1.0, 0.04, CELL_SIZE * 0.78);
+    const flyRampLen = Math.hypot(CELL_SIZE * 1.04, FLYOVER_ELEVATION);
+    const flyRampGeo = new THREE.BoxGeometry(flyRampLen, 0.14, CELL_SIZE * 0.82);
+    const flyTPierGeo = buildFlyoverTPierGeometry();
+    const flyPortalGeo = buildFlyoverPortalPierGeometry();
+
+    this.flyoverDeckBatch = new THREE.InstancedMesh(flyDeckGeo, this.flyoverMat, 2048);
+    this.flyoverDeckBatch.castShadow = true;
+    this.flyoverDeckBatch.receiveShadow = true;
+    this.flyoverDeckBatch.frustumCulled = false;
+    this.flyoverDeckBatch.count = 0;
+
+    this.flyoverSurfaceBatch = new THREE.InstancedMesh(
+      flySurfaceGeo,
+      this.highwayMats.straight,
+      2048
+    );
+    this.flyoverSurfaceBatch.castShadow = true;
+    this.flyoverSurfaceBatch.receiveShadow = true;
+    this.flyoverSurfaceBatch.frustumCulled = false;
+    this.flyoverSurfaceBatch.count = 0;
+
+    this.flyoverRampDeckBatch = new THREE.InstancedMesh(
+      flyRampGeo,
+      this.highwayMats.straight,
+      512
+    );
+    this.flyoverRampDeckBatch.castShadow = true;
+    this.flyoverRampDeckBatch.receiveShadow = true;
+    this.flyoverRampDeckBatch.frustumCulled = false;
+    this.flyoverRampDeckBatch.count = 0;
+
+    this.flyoverTPierBatch = new THREE.InstancedMesh(flyTPierGeo, this.flyoverMat, 1024);
+    this.flyoverTPierBatch.castShadow = true;
+    this.flyoverTPierBatch.receiveShadow = true;
+    this.flyoverTPierBatch.frustumCulled = false;
+    this.flyoverTPierBatch.count = 0;
+
+    this.flyoverPortalPierBatch = new THREE.InstancedMesh(flyPortalGeo, this.flyoverMat, 512);
+    this.flyoverPortalPierBatch.castShadow = true;
+    this.flyoverPortalPierBatch.receiveShadow = true;
+    this.flyoverPortalPierBatch.frustumCulled = false;
+    this.flyoverPortalPierBatch.count = 0;
+
+    // Sea Lane Chevrons & Red/Green Channel Buoys
+    const seaMarkerGeo = new THREE.PlaneGeometry(0.28, 0.44);
+    seaMarkerGeo.rotateX(-Math.PI / 2);
+    const buoyRedGeo = buildBuoyGeometry(0xef4444);
+    const buoyGreenGeo = buildBuoyGeometry(0x22c55e);
+
+    this.seaLaneMarkerBatch = new THREE.InstancedMesh(seaMarkerGeo, this.seaLaneMat, 2048);
+    this.seaLaneMarkerBatch.frustumCulled = false;
+    this.seaLaneMarkerBatch.renderOrder = 2;
+    this.seaLaneMarkerBatch.count = 0;
+
+    this.buoyRedBatch = new THREE.InstancedMesh(buoyRedGeo, this.flyoverMat, 512);
+    this.buoyRedBatch.castShadow = true;
+    this.buoyRedBatch.frustumCulled = false;
+    this.buoyRedBatch.count = 0;
+
+    this.buoyGreenBatch = new THREE.InstancedMesh(buoyGreenGeo, this.flyoverMat, 512);
+    this.buoyGreenBatch.castShadow = true;
+    this.buoyGreenBatch.frustumCulled = false;
+    this.buoyGreenBatch.count = 0;
+
+    this.lampPostBatch = new THREE.InstancedMesh(this.lampPostGeo, this.lampPostMat, 8192);
     this.lampPostBatch.frustumCulled = false;
     this.lampPostBatch.count = 0;
 
-    this.lampHeadBatch = new THREE.InstancedMesh(this.lampHeadGeo, this.lampGlowMat, TOTAL_CELLS);
+    this.lampHeadBatch = new THREE.InstancedMesh(this.lampHeadGeo, this.lampGlowMat, 8192);
     this.lampHeadBatch.frustumCulled = false;
     this.lampHeadBatch.count = 0;
 
@@ -1091,8 +1695,19 @@ export class RoadRenderer {
       this.bridgeDeckBatch,
       this.bridgeRailBatch,
       this.bridgePierBatch,
-      this.bridgePylonBatch,
+      this.bridgeArchBatches[1],
+      this.bridgeArchBatches[2],
+      this.bridgeArchBatches[3],
+      this.bridgeArchBatches[4],
       this.bridgeAbutmentBatch,
+      this.flyoverDeckBatch,
+      this.flyoverSurfaceBatch,
+      this.flyoverRampDeckBatch,
+      this.flyoverTPierBatch,
+      this.flyoverPortalPierBatch,
+      this.seaLaneMarkerBatch,
+      this.buoyRedBatch,
+      this.buoyGreenBatch,
       this.lampPostBatch,
       this.lampHeadBatch,
       this.benchBatch,
@@ -1125,7 +1740,7 @@ export class RoadRenderer {
         polygonOffsetFactor: -2,
         polygonOffsetUnits: -2,
       });
-      const maxInstances = kind === 'edge' || kind === 'crosswalk' ? TOTAL_CELLS * 2 : TOTAL_CELLS;
+      const maxInstances = kind === 'edge' || kind === 'crosswalk' ? 8192 : 4096;
       const batch = new THREE.InstancedMesh(this.decalGeo, mat, maxInstances);
       batch.frustumCulled = false;
       batch.count = 0;
@@ -1172,8 +1787,21 @@ export class RoadRenderer {
       this.bridgeDeckGeo,
       this.bridgeRailGeo,
       this.bridgePierGeo,
-      this.bridgePylonGeo,
+      this.bridgeArchGeos[1],
+      this.bridgeArchGeos[2],
+      this.bridgeArchGeos[3],
+      this.bridgeArchGeos[4],
       this.bridgeAbutmentGeo,
+      flyDeckGeo,
+      flySurfaceGeo,
+      flyRampGeo,
+      flyTPierGeo,
+      flyPortalGeo,
+      seaMarkerGeo,
+      buoyRedGeo,
+      buoyGreenGeo,
+      this.flyoverMat,
+      this.seaLaneMat,
       this.lampPostGeo,
       this.lampHeadGeo,
       this.decalGeo,
@@ -1273,7 +1901,12 @@ export class RoadRenderer {
     assets.registerSubsystemGpuUsage('roads-generated', 18, canvasBytes);
 
     if (this.lastHeights && this.lastRoads) {
-      this.syncRoads(this.lastHeights, this.lastRoads);
+      this.syncRoads(
+        this.lastHeights,
+        this.lastRoads,
+        this.lastFlyovers ?? undefined,
+        this.lastSeaLanes ?? undefined
+      );
     }
   }
 
@@ -1284,7 +1917,12 @@ export class RoadRenderer {
       this.decalsEnabled = nextVisible;
       this.decalsGroup.visible = nextVisible;
       if (this.lastHeights && this.lastRoads) {
-        this.syncRoads(this.lastHeights, this.lastRoads);
+        this.syncRoads(
+          this.lastHeights,
+          this.lastRoads,
+          this.lastFlyovers ?? undefined,
+          this.lastSeaLanes ?? undefined
+        );
       }
     }
   }
@@ -1295,9 +1933,16 @@ export class RoadRenderer {
     this.hydrantBatch.visible = enabled;
   }
 
-  public syncRoads(heights: Float32Array, roads: Uint8Array): void {
+  public syncRoads(
+    heights: Float32Array,
+    roads: Uint8Array,
+    flyovers?: Uint8Array,
+    seaLanes?: Uint8Array
+  ): void {
     this.lastHeights = heights;
     this.lastRoads = roads;
+    this.lastFlyovers = flyovers ?? null;
+    this.lastSeaLanes = seaLanes ?? null;
 
     const streetCounts: Record<RoadPieceShape, number> = {
       isolated: 0,
@@ -1323,7 +1968,7 @@ export class RoadRenderer {
     let bridgeCount = 0;
     let railCount = 0;
     let pierCount = 0;
-    let pylonCount = 0;
+    const archCounts: Record<1 | 2 | 3 | 4, number> = { 1: 0, 2: 0, 3: 0, 4: 0 };
     let abutmentCount = 0;
     let lampCount = 0;
     let benchCount = 0;
@@ -1371,7 +2016,7 @@ export class RoadRenderer {
         const shape: RoadPieceShape = isBridge && !(ew && ns) ? 'straight' : classified.shape;
         const tileRotY = isBridge && !(ew && ns) ? (ew ? Math.PI / 2 : 0) : classified.rotY;
 
-        if (!isBridge && roadFoundCount < TOTAL_CELLS) {
+        if (!isBridge && roadFoundCount < this.roadFoundationBatch.instanceMatrix.count) {
           _dummy.position.set(x, roadY - 0.01, z);
           _dummy.rotation.set(0, 0, 0);
           _dummy.scale.setScalar(1);
@@ -1395,12 +2040,12 @@ export class RoadRenderer {
             (isValidCell(gx, gz + 1) && !isWaterCell(heights, gx, gz + 1));
 
           if (touchesLandBank && abutmentCount < 512) {
-            _dummy.position.set(x, WATER_LEVEL + 0.38, z);
+            _dummy.position.set(x, WATER_LEVEL + 0.36, z);
             _dummy.rotation.set(0, bridgeYaw, 0);
             _dummy.scale.setScalar(1);
             _dummy.updateMatrix();
             this.bridgeAbutmentBatch.setMatrixAt(abutmentCount++, _dummy.matrix);
-          } else if (pierCount < 1024 && (gx + gz) % 2 === 0) {
+          } else if (code === ROAD_BRIDGE_AVENUE && pierCount < 1024 && (gx + gz) % 2 === 0) {
             _dummy.position.set(x, WATER_LEVEL + 0.32, z);
             _dummy.rotation.set(0, bridgeYaw, 0);
             _dummy.scale.setScalar(1);
@@ -1408,19 +2053,12 @@ export class RoadRenderer {
             this.bridgePierBatch.setMatrixAt(pierCount++, _dummy.matrix);
           }
 
-          if (code === ROAD_BRIDGE_AVENUE && (gx + gz) % 2 === 0 && pylonCount < 512) {
-            _dummy.position.set(x, WATER_LEVEL + 0.38, z);
-            _dummy.rotation.set(0, bridgeYaw, 0);
-            _dummy.scale.setScalar(1);
-            _dummy.updateMatrix();
-            this.bridgePylonBatch.setMatrixAt(pylonCount++, _dummy.matrix);
-          }
-
-          if (railCount + 1 < 2048) {
+          // Street bridges get carved stone masonry parapet walls; Avenue bridges get sweeping steel arch trusses below
+          if (code === ROAD_BRIDGE_STREET && railCount + 1 < 2048) {
             const cosB = Math.cos(bridgeYaw);
             const sinB = Math.sin(bridgeYaw);
             for (const side of [0.46, -0.46]) {
-              _dummy.position.set(x + sinB * side, WATER_LEVEL + 0.48, z + cosB * side);
+              _dummy.position.set(x + sinB * side, WATER_LEVEL + 0.47, z + cosB * side);
               _dummy.rotation.set(0, bridgeYaw, 0);
               _dummy.scale.setScalar(1);
               _dummy.updateMatrix();
@@ -1434,16 +2072,27 @@ export class RoadRenderer {
         _dummy.rotation.set(0, tileRotY, 0);
         _dummy.scale.setScalar(1);
         _dummy.updateMatrix();
-        if (tier === 'highway') {
-          this.highwayBatches[shape].setMatrixAt(highwayCounts[shape]++, _dummy.matrix);
-        } else if (tier === 'avenue') {
-          this.avenueBatches[shape].setMatrixAt(avenueCounts[shape]++, _dummy.matrix);
-        } else {
-          this.streetBatches[shape].setMatrixAt(streetCounts[shape]++, _dummy.matrix);
+        const targetBatch =
+          tier === 'highway'
+            ? this.highwayBatches[shape]
+            : tier === 'avenue'
+              ? this.avenueBatches[shape]
+              : this.streetBatches[shape];
+        const targetCounts =
+          tier === 'highway'
+            ? highwayCounts
+            : tier === 'avenue'
+              ? avenueCounts
+              : streetCounts;
+        if (targetCounts[shape] < targetBatch.instanceMatrix.count) {
+          targetBatch.setMatrixAt(targetCounts[shape]++, _dummy.matrix);
         }
 
         // Gooseneck street lamp instance (on roads and every 2nd bridge span)
-        if ((!isBridge ? (gx + gz) % 3 === 0 : (gx + gz) % 2 === 0) && lampCount < TOTAL_CELLS) {
+        if (
+          (!isBridge ? (gx + gz) % 3 === 0 : (gx + gz) % 2 === 0) &&
+          lampCount < this.lampPostBatch.instanceMatrix.count
+        ) {
           const lampBaseY = roadY - 0.02;
           _dummy.position.set(x + 0.39, lampBaseY, z + 0.39);
           _dummy.rotation.set(0, 0, 0);
@@ -1537,44 +2186,277 @@ export class RoadRenderer {
       }
     }
 
-    for (const s of ROAD_SHAPES) {
-      this.streetBatches[s].count = streetCounts[s];
-      this.streetBatches[s].instanceMatrix.needsUpdate = true;
-      this.avenueBatches[s].count = avenueCounts[s];
-      this.avenueBatches[s].instanceMatrix.needsUpdate = true;
-      this.highwayBatches[s].count = highwayCounts[s];
-      this.highwayBatches[s].instanceMatrix.needsUpdate = true;
+    // Sync Elevated Flyover Decks, Ramps, Piers & Sea Lane Buoys/Markers
+    let flyDeckCount = 0;
+    let flySurfCount = 0;
+    let flyRampCount = 0;
+    let flyTPierCount = 0;
+    let flyPortalCount = 0;
+    let seaMarkerCount = 0;
+    let buoyRedCount = 0;
+    let buoyGreenCount = 0;
+    this.seaBuoyPositions.length = 0;
+
+    if (flyovers) {
+      for (let gz = 0; gz < GRID_SIZE; gz++) {
+        for (let gx = 0; gx < GRID_SIZE; gx++) {
+          const idx = cellIndex(gx, gz);
+          const fCode = flyovers[idx];
+          if (fCode === FLYOVER_NONE) continue;
+
+          const { x, z } = cellToWorld(gx, gz);
+          const fN = isValidCell(gx, gz - 1) && flyovers[cellIndex(gx, gz - 1)] !== FLYOVER_NONE;
+          const fE = isValidCell(gx + 1, gz) && flyovers[cellIndex(gx + 1, gz)] !== FLYOVER_NONE;
+          const fS = isValidCell(gx, gz + 1) && flyovers[cellIndex(gx, gz + 1)] !== FLYOVER_NONE;
+          const fW = isValidCell(gx - 1, gz) && flyovers[cellIndex(gx - 1, gz)] !== FLYOVER_NONE;
+          const ew = fE || fW;
+          const ns = fN || fS;
+          const yaw = ew && !ns ? 0 : Math.PI / 2;
+          const deckY = Math.max(getCellHeight(heights, gx, gz), WATER_LEVEL) + FLYOVER_ELEVATION;
+
+          if (fCode === FLYOVER_RAMP) {
+            if (flyRampCount < this.flyoverRampDeckBatch.instanceMatrix.count) {
+              // Pitch ramp toward the connected flyover neighbor
+              const groundY = Math.max(getCellHeight(heights, gx, gz), WATER_LEVEL) + 0.05;
+              const midY = (groundY + deckY) * 0.5;
+              const pitch = Math.atan2(deckY - groundY, CELL_SIZE);
+              let rampYaw = 0;
+              if (fE) rampYaw = 0;
+              else if (fW) rampYaw = Math.PI;
+              else if (fN) rampYaw = Math.PI / 2;
+              else if (fS) rampYaw = -Math.PI / 2;
+              _dummy.position.set(x, midY, z);
+              _dummy.rotation.set(0, rampYaw, pitch);
+              _dummy.scale.setScalar(1);
+              _dummy.updateMatrix();
+              this.flyoverRampDeckBatch.setMatrixAt(flyRampCount++, _dummy.matrix);
+            }
+          } else {
+            if (flyDeckCount < this.flyoverDeckBatch.instanceMatrix.count) {
+              _dummy.position.set(x, deckY, z);
+              _dummy.rotation.set(0, yaw, 0);
+              _dummy.scale.set(1, 1, ew && ns ? 1.12 : 1);
+              _dummy.updateMatrix();
+              this.flyoverDeckBatch.setMatrixAt(flyDeckCount++, _dummy.matrix);
+            }
+            if (flySurfCount < this.flyoverSurfaceBatch.instanceMatrix.count) {
+              _dummy.position.set(x, deckY + 0.02, z);
+              _dummy.rotation.set(0, yaw + Math.PI / 2, 0);
+              _dummy.scale.setScalar(1);
+              _dummy.updateMatrix();
+              this.flyoverSurfaceBatch.setMatrixAt(flySurfCount++, _dummy.matrix);
+            }
+            if (lampCount < this.lampPostBatch.instanceMatrix.count && (gx + gz) % 2 === 0) {
+              _dummy.position.set(x + 0.34, deckY + 0.04, z + 0.34);
+              _dummy.rotation.set(0, 0, 0);
+              _dummy.scale.setScalar(0.92);
+              _dummy.updateMatrix();
+              this.lampPostBatch.setMatrixAt(lampCount, _dummy.matrix);
+              _dummy.position.set(x + 0.21, deckY + 0.53, z + 0.21);
+              _dummy.updateMatrix();
+              this.lampHeadBatch.setMatrixAt(lampCount, _dummy.matrix);
+              lampCount++;
+            }
+
+            if ((gx + gz) % 2 === 0) {
+              const hasRoadBelow = roads[idx] !== ROAD_NONE;
+              if (hasRoadBelow) {
+                if (flyPortalCount < this.flyoverPortalPierBatch.instanceMatrix.count) {
+                  _dummy.position.set(x, deckY, z);
+                  _dummy.rotation.set(0, yaw, 0);
+                  _dummy.scale.setScalar(1);
+                  _dummy.updateMatrix();
+                  this.flyoverPortalPierBatch.setMatrixAt(flyPortalCount++, _dummy.matrix);
+                }
+              } else if (flyTPierCount < this.flyoverTPierBatch.instanceMatrix.count) {
+                _dummy.position.set(x, deckY, z);
+                _dummy.rotation.set(0, yaw, 0);
+                _dummy.scale.setScalar(1);
+                _dummy.updateMatrix();
+                this.flyoverTPierBatch.setMatrixAt(flyTPierCount++, _dummy.matrix);
+              }
+            }
+          }
+        }
+      }
     }
 
-    this.roadFoundationBatch.count = roadFoundCount;
-    this.roadFoundationBatch.instanceMatrix.needsUpdate = true;
-    this.bridgeDeckBatch.count = bridgeCount;
-    this.bridgeDeckBatch.instanceMatrix.needsUpdate = true;
-    this.bridgeRailBatch.count = railCount;
-    this.bridgeRailBatch.instanceMatrix.needsUpdate = true;
-    this.bridgePierBatch.count = pierCount;
-    this.bridgePierBatch.instanceMatrix.needsUpdate = true;
-    this.bridgePylonBatch.count = pylonCount;
-    this.bridgePylonBatch.instanceMatrix.needsUpdate = true;
-    this.bridgeAbutmentBatch.count = abutmentCount;
-    this.bridgeAbutmentBatch.instanceMatrix.needsUpdate = true;
-    this.lampPostBatch.count = lampCount;
-    this.lampPostBatch.instanceMatrix.needsUpdate = true;
-    this.lampHeadBatch.count = lampCount;
-    this.lampHeadBatch.instanceMatrix.needsUpdate = true;
-    this.benchBatch.count = benchCount;
-    this.benchBatch.instanceMatrix.needsUpdate = true;
-    this.hydrantBatch.count = hydrantCount;
-    this.hydrantBatch.instanceMatrix.needsUpdate = true;
+    if (seaLanes) {
+      for (let gz = 0; gz < GRID_SIZE; gz++) {
+        for (let gx = 0; gx < GRID_SIZE; gx++) {
+          const idx = cellIndex(gx, gz);
+          if (seaLanes[idx] === SEA_LANE_NONE) continue;
+          const { x, z } = cellToWorld(gx, gz);
+          const sN = isValidCell(gx, gz - 1) && seaLanes[cellIndex(gx, gz - 1)] !== SEA_LANE_NONE;
+          const sE = isValidCell(gx + 1, gz) && seaLanes[cellIndex(gx + 1, gz)] !== SEA_LANE_NONE;
+          const sS = isValidCell(gx, gz + 1) && seaLanes[cellIndex(gx, gz + 1)] !== SEA_LANE_NONE;
+          const sW = isValidCell(gx - 1, gz) && seaLanes[cellIndex(gx - 1, gz)] !== SEA_LANE_NONE;
+          const laneYaw = (sE || sW) && !(sN || sS) ? Math.PI / 2 : 0;
+
+          if (seaMarkerCount < this.seaLaneMarkerBatch.instanceMatrix.count) {
+            _dummy.position.set(x, WATER_LEVEL + 0.035, z);
+            _dummy.rotation.set(0, laneYaw, 0);
+            _dummy.scale.setScalar(1);
+            _dummy.updateMatrix();
+            this.seaLaneMarkerBatch.setMatrixAt(seaMarkerCount++, _dummy.matrix);
+          }
+
+          if ((gx + gz) % 4 === 0) {
+            const perpX = Math.cos(laneYaw) * 0.42;
+            const perpZ = -Math.sin(laneYaw) * 0.42;
+            if (buoyRedCount < this.buoyRedBatch.instanceMatrix.count) {
+              _dummy.position.set(x - perpX, WATER_LEVEL - 0.01, z - perpZ);
+              _dummy.rotation.set(0, 0, 0);
+              _dummy.scale.setScalar(1);
+              _dummy.updateMatrix();
+              this.buoyRedBatch.setMatrixAt(buoyRedCount++, _dummy.matrix);
+              this.seaBuoyPositions.push({ x: x - perpX, z: z - perpZ, isGreen: false, phase: gx * 0.7 + gz });
+            }
+            if (buoyGreenCount < this.buoyGreenBatch.instanceMatrix.count) {
+              _dummy.position.set(x + perpX, WATER_LEVEL - 0.01, z + perpZ);
+              _dummy.rotation.set(0, 0, 0);
+              _dummy.scale.setScalar(1);
+              _dummy.updateMatrix();
+              this.buoyGreenBatch.setMatrixAt(buoyGreenCount++, _dummy.matrix);
+              this.seaBuoyPositions.push({ x: x + perpX, z: z + perpZ, isGreen: true, phase: gx * 0.7 + gz + 1.4 });
+            }
+          }
+        }
+      }
+    }
+
+    // Place continuous sweeping Steel Tied-Arch Trusses across contiguous Avenue Bridge spans
+    // 1) Scan Horizontal (EW) Avenue Bridge runs
+    for (let gz = 0; gz < GRID_SIZE; gz++) {
+      let gx = 0;
+      while (gx < GRID_SIZE) {
+        if (roads[cellIndex(gx, gz)] === ROAD_BRIDGE_AVENUE) {
+          const prevIsAv = gx > 0 && roads[cellIndex(gx - 1, gz)] === ROAD_BRIDGE_AVENUE;
+          const nextIsAv = gx + 1 < GRID_SIZE && roads[cellIndex(gx + 1, gz)] === ROAD_BRIDGE_AVENUE;
+          const nsNeighbor =
+            (gz > 0 && roads[cellIndex(gx, gz - 1)] === ROAD_BRIDGE_AVENUE) ||
+            (gz + 1 < GRID_SIZE && roads[cellIndex(gx, gz + 1)] === ROAD_BRIDGE_AVENUE);
+          if (!prevIsAv && (nextIsAv || !nsNeighbor)) {
+            let endGx = gx;
+            while (
+              endGx + 1 < GRID_SIZE &&
+              roads[cellIndex(endGx + 1, gz)] === ROAD_BRIDGE_AVENUE
+            ) {
+              endGx++;
+            }
+            const spanLen = endGx - gx + 1;
+            const spans = partitionBridgeSpan(spanLen);
+            let cursor = gx;
+            for (const sLen of spans) {
+              const batch = this.bridgeArchBatches[sLen];
+              if (archCounts[sLen] < batch.instanceMatrix.count) {
+                const startPos = cellToWorld(cursor, gz);
+                const endPos = cellToWorld(cursor + sLen - 1, gz);
+                _dummy.position.set((startPos.x + endPos.x) * 0.5, WATER_LEVEL + 0.39, startPos.z);
+                _dummy.rotation.set(0, 0, 0);
+                _dummy.scale.setScalar(1);
+                _dummy.updateMatrix();
+                batch.setMatrixAt(archCounts[sLen]++, _dummy.matrix);
+              }
+              cursor += sLen;
+            }
+            gx = endGx + 1;
+            continue;
+          }
+        }
+        gx++;
+      }
+    }
+    // 2) Scan Vertical (NS) Avenue Bridge runs
+    for (let gx = 0; gx < GRID_SIZE; gx++) {
+      let gz = 0;
+      while (gz < GRID_SIZE) {
+        if (roads[cellIndex(gx, gz)] === ROAD_BRIDGE_AVENUE) {
+          const prevIsAv = gz > 0 && roads[cellIndex(gx, gz - 1)] === ROAD_BRIDGE_AVENUE;
+          const nextIsAv = gz + 1 < GRID_SIZE && roads[cellIndex(gx, gz + 1)] === ROAD_BRIDGE_AVENUE;
+          const ewNeighbor =
+            (gx > 0 && roads[cellIndex(gx - 1, gz)] === ROAD_BRIDGE_AVENUE) ||
+            (gx + 1 < GRID_SIZE && roads[cellIndex(gx + 1, gz)] === ROAD_BRIDGE_AVENUE);
+          if (!prevIsAv && nextIsAv && !ewNeighbor) {
+            let endGz = gz;
+            while (
+              endGz + 1 < GRID_SIZE &&
+              roads[cellIndex(gx, endGz + 1)] === ROAD_BRIDGE_AVENUE
+            ) {
+              endGz++;
+            }
+            const spanLen = endGz - gz + 1;
+            const spans = partitionBridgeSpan(spanLen);
+            let cursor = gz;
+            for (const sLen of spans) {
+              const batch = this.bridgeArchBatches[sLen];
+              if (archCounts[sLen] < batch.instanceMatrix.count) {
+                const startPos = cellToWorld(gx, cursor);
+                const endPos = cellToWorld(gx, cursor + sLen - 1);
+                _dummy.position.set(startPos.x, WATER_LEVEL + 0.39, (startPos.z + endPos.z) * 0.5);
+                _dummy.rotation.set(0, Math.PI / 2, 0);
+                _dummy.scale.setScalar(1);
+                _dummy.updateMatrix();
+                batch.setMatrixAt(archCounts[sLen]++, _dummy.matrix);
+              }
+              cursor += sLen;
+            }
+            gz = endGz + 1;
+            continue;
+          }
+        }
+        gz++;
+      }
+    }
+
+    const commitBatch = (batch: THREE.InstancedMesh, count: number) => {
+      batch.count = count;
+      batch.visible = count > 0;
+      if (count > 0) {
+        batch.instanceMatrix.needsUpdate = true;
+      }
+    };
+
+    for (const s of ROAD_SHAPES) {
+      commitBatch(this.streetBatches[s], streetCounts[s]);
+      commitBatch(this.avenueBatches[s], avenueCounts[s]);
+      commitBatch(this.highwayBatches[s], highwayCounts[s]);
+    }
+
+    commitBatch(this.roadFoundationBatch, roadFoundCount);
+    commitBatch(this.bridgeDeckBatch, bridgeCount);
+    commitBatch(this.bridgeRailBatch, railCount);
+    commitBatch(this.bridgePierBatch, pierCount);
+    for (const spanKey of [1, 2, 3, 4] as const) {
+      commitBatch(this.bridgeArchBatches[spanKey], archCounts[spanKey]);
+    }
+    commitBatch(this.bridgeAbutmentBatch, abutmentCount);
+
+    commitBatch(this.flyoverDeckBatch, flyDeckCount);
+    commitBatch(this.flyoverSurfaceBatch, flySurfCount);
+    commitBatch(this.flyoverRampDeckBatch, flyRampCount);
+    commitBatch(this.flyoverTPierBatch, flyTPierCount);
+    commitBatch(this.flyoverPortalPierBatch, flyPortalCount);
+
+    commitBatch(this.seaLaneMarkerBatch, seaMarkerCount);
+    commitBatch(this.buoyRedBatch, buoyRedCount);
+    commitBatch(this.buoyGreenBatch, buoyGreenCount);
+
+    commitBatch(this.lampPostBatch, lampCount);
+    commitBatch(this.lampHeadBatch, lampCount);
+    commitBatch(this.benchBatch, benchCount);
+    commitBatch(this.hydrantBatch, hydrantCount);
 
     for (const kind of Object.keys(DECAL_ASSET_IDS) as DecalKind[]) {
-      const batch = this.decalBatches[kind];
-      batch.count = decalCounts[kind];
-      batch.instanceMatrix.needsUpdate = true;
+      commitBatch(this.decalBatches[kind], decalCounts[kind]);
     }
   }
 
-  public setPreview(cells: ReadonlyArray<RoadPreviewCell>, heights: Float32Array): void {
+  public setPreview(
+    cells: ReadonlyArray<RoadPreviewCell>,
+    heights: Float32Array,
+    elevationOffset = 0
+  ): void {
     while (this.previewGroup.children.length > 0) {
       this.previewGroup.remove(this.previewGroup.children[0]);
     }
@@ -1582,7 +2464,10 @@ export class RoadRenderer {
     for (let i = 0; i < cells.length; i++) {
       const c = cells[i];
       const { x, z } = cellToWorld(c.gx, c.gz);
-      const y = Math.max(WATER_LEVEL + 0.25, getCellHeight(heights, c.gx, c.gz)) + 0.08;
+      const y =
+        Math.max(WATER_LEVEL + 0.12, getCellHeight(heights, c.gx, c.gz)) +
+        0.08 +
+        elevationOffset;
       this.previewPoints.push({ x, y: y + 0.07, z, valid: c.valid });
       const m = new THREE.Mesh(
         this.ghostGeo,
@@ -1654,7 +2539,11 @@ export class RoadRenderer {
     this.lampGlowMat.emissiveIntensity = 0.1 + nightFactor * 1.9;
   }
 
+  private lastRainFactor = -1;
+
   public setWeatherWetness(rainFactor: number): void {
+    if (Math.abs(rainFactor - this.lastRainFactor) < 0.004) return;
+    this.lastRainFactor = rainFactor;
     const r = 0.84 - rainFactor * 0.6;
     const m = rainFactor * 0.16;
     const tint = 1 - rainFactor * 0.22;

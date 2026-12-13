@@ -26,11 +26,11 @@ const _cAlpineRock = new THREE.Color(PALETTE.rockAlpine);
 const _cSnow = new THREE.Color(PALETTE.rockSnow);
 const _cBed = new THREE.Color(PALETTE.riverBed);
 const _cPineA = new THREE.Color(PALETTE.treePine);
-const _cPineB = new THREE.Color(0x2f5a42);
+const _cPineB = new THREE.Color(0x1c6932);
 const _cBroadA = new THREE.Color(PALETTE.treeBroad);
-const _cBroadB = new THREE.Color(0x70ad6d);
-const _cNearGrassA = new THREE.Color(0x88c76c);
-const _cNearGrassB = new THREE.Color(0x63a355);
+const _cBroadB = new THREE.Color(0x7ee055);
+const _cNearGrassA = new THREE.Color(0x88dc5c);
+const _cNearGrassB = new THREE.Color(0x5ac448);
 
 export interface TreeInstance {
   gx: number;
@@ -200,9 +200,10 @@ export function generateRandomSeed(): string {
 }
 
 /**
- * Generates a 96x96 procedural heightmap featuring a broad fertile river valley
- * for expansive city building framed by dramatic snow-capped alpine mountains,
- * rolling foothills, a winding river, a serene lake, and pine/broadleaf forests.
+ * Generates a 128x128 procedural heightmap featuring a broad fertile valley
+ * framed by dramatic snow-capped alpine mountains on the northern/western ridges,
+ * a winding alpine river flowing into a deep navigable coastal harbor bay on the south,
+ * rolling foothills, sandy shorelines, and pine/broadleaf forests.
  */
 export function generateTerrain(seed: string): TerrainState {
   const cleanSeed = seed.trim() || 'metropolis-101';
@@ -211,77 +212,97 @@ export function generateTerrain(seed: string): TerrainState {
 
   const heights = new Float32Array(TOTAL_CELLS);
 
-  // Winding river centerline scaled across the 96x96 valley
-  const riverAxisHorizontal = rand() > 0.45;
-  const riverBaseOffset = (rand() - 0.5) * 14 + GRID_SIZE * 0.52;
-  const riverWaveAmp = 5.5 + rand() * 4.5;
-  const riverWaveFreq = 0.062 + rand() * 0.025;
+  // Winding north-to-south alpine river emptying into the southern coastal bay
+  const riverCenterX = GRID_SIZE * (0.44 + (rand() - 0.5) * 0.14);
+  const riverWaveAmp = 7.5 + rand() * 5.0;
+  const riverWaveFreq = 0.048 + rand() * 0.018;
   const riverPhase = rand() * Math.PI * 2;
-  const riverHalfWidth = 1.75; // smooth channel (~5-6 water cells)
-  const riverBankWidth = 3.95;
+  const riverHalfWidth = 2.0;
+  const riverBankWidth = 4.4;
 
-  // Scenic valley lake nestled in a flat basin away from center
-  const lakeGx = Math.floor(GRID_SIZE * (rand() > 0.5 ? 0.25 : 0.75) + (rand() - 0.5) * 6);
-  const lakeGz = Math.floor(GRID_SIZE * (rand() > 0.5 ? 0.28 : 0.72) + (rand() - 0.5) * 6);
-  const lakeRx = 5.2 + rand() * 1.8;
-  const lakeRz = 4.4 + rand() * 1.6;
+  // Scenic foothill lake nestled away from the main bay
+  const lakeGx = Math.floor(GRID_SIZE * (rand() > 0.5 ? 0.22 : 0.78) + (rand() - 0.5) * 6);
+  const lakeGz = Math.floor(GRID_SIZE * 0.38 + (rand() - 0.5) * 6);
+  const lakeRx = 5.6 + rand() * 2.0;
+  const lakeRz = 4.6 + rand() * 1.8;
 
-  // Mountain massif bias angles so each seed forms dramatic perimeter ranges & passes
-  const ridgeAngle = rand() * Math.PI * 2;
+  // Coastal harbor bay curve along southern edge (gz -> GRID_SIZE - 1)
+  const bayDepthOffset = (rand() - 0.5) * 4;
+  const bayWavePhase = rand() * Math.PI * 2;
+
+  // Mountain massif bias angles
+  const ridgeAngle = -Math.PI * 0.5 + (rand() - 0.5) * 0.75;
   const ridgeDirX = Math.cos(ridgeAngle);
   const ridgeDirZ = Math.sin(ridgeAngle);
 
   for (let gz = 0; gz < GRID_SIZE; gz++) {
     for (let gx = 0; gx < GRID_SIZE; gx++) {
-      const nLow = fbm2D(gx * 0.038, gz * 0.038, seedInt, 4);
-      const nDetail = fbm2D(gx * 0.12 + 21.3, gz * 0.12 - 11.7, seedInt + 55, 2);
-      const nRidge = ridgedFbm2D(gx * 0.046 + 9.4, gz * 0.046 - 4.8, seedInt + 211, 4);
+      const nLow = fbm2D(gx * 0.032, gz * 0.032, seedInt, 4);
+      const nDetail = fbm2D(gx * 0.11 + 21.3, gz * 0.11 - 11.7, seedInt + 55, 2);
+      const nRidge = ridgedFbm2D(gx * 0.04 + 9.4, gz * 0.04 - 4.8, seedInt + 211, 4);
 
       const nx = (gx - GRID_SIZE * 0.5) / (GRID_SIZE * 0.5); // -1..1
       const nz = (gz - GRID_SIZE * 0.5) / (GRID_SIZE * 0.5); // -1..1
-      const centerDist = Math.hypot(nx, nz);
+      const edgeDistX = Math.abs(nx);
 
-      // Broad flat-to-gently-undulating valley interior (centerDist < 0.48)
-      // transitioning into alpine mountain ranges on the outer perimeter & scenic ridge
+      // Broad fertile central valley basin (great buildable room)
       const valleyFloor =
-        0.44 + (nLow - 0.45) * 1.05 + (nDetail - 0.5) * 0.16;
+        0.52 + (nLow - 0.45) * 0.95 + (nDetail - 0.5) * 0.14;
 
-      const directionalBias = Math.max(0, (nx * ridgeDirX + nz * ridgeDirZ) * 0.35 + 0.18);
-      const perimeterMask = smoothstep(Math.max(0, Math.min(1, (centerDist - 0.44) / 0.54)));
-      const foothillMask = smoothstep(Math.max(0, Math.min(1, (centerDist - 0.34) / 0.38)));
+      // Dramatic alpine mountain arc along north (nz < -0.35) & northwest/northeast flanks
+      const northRange = smoothstep(Math.max(0, Math.min(1, (-nz - 0.26) / 0.68)));
+      const flankRange = smoothstep(Math.max(0, Math.min(1, (edgeDistX - 0.58) / 0.42))) *
+        smoothstep(Math.max(0, Math.min(1, (0.42 - nz) / 0.95)));
+      const directionalBias = Math.max(0, (nx * ridgeDirX + nz * ridgeDirZ) * 0.4 + 0.32);
+      const foothillMask = Math.max(
+        northRange * 0.65,
+        smoothstep(Math.max(0, Math.min(1, (Math.hypot(nx, Math.min(0, nz)) - 0.44) / 0.46)))
+      );
 
+      const alpineMask = Math.max(northRange, flankRange * 0.85);
       const mountainElevation =
-        (foothillMask * 1.35 + perimeterMask * (5.2 + directionalBias * 4.4)) *
-        Math.pow(nRidge, 1.25);
+        (foothillMask * 1.45 + alpineMask * (7.2 + directionalBias * 7.8)) *
+        Math.pow(nRidge, 1.15);
 
-      let h = Math.max(WATER_LEVEL + 0.24, valleyFloor + mountainElevation);
+      let h = Math.max(WATER_LEVEL + 0.26, valleyFloor + mountainElevation);
 
-      // Carve river crossing the valley (cuts gently through foothills too)
-      const along = riverAxisHorizontal ? gx : gz;
-      const across = riverAxisHorizontal ? gz : gx;
-      const centerLine =
-        riverBaseOffset +
-        Math.sin(along * riverWaveFreq + riverPhase) * riverWaveAmp +
-        Math.cos(along * riverWaveFreq * 0.42) * 2.6;
-      const distRiver = Math.abs(across - centerLine);
-
-      if (distRiver < riverHalfWidth + riverBankWidth) {
+      // Carve winding river running from northern valley down into the southern bay
+      const riverCurveX =
+        riverCenterX +
+        Math.sin(gz * riverWaveFreq + riverPhase) * riverWaveAmp +
+        Math.cos(gz * riverWaveFreq * 0.45) * 3.0;
+      const distRiver = Math.abs(gx - riverCurveX);
+      if (gz > 16 && distRiver < riverHalfWidth + riverBankWidth) {
         const bankT = Math.max(0, Math.min(1, (distRiver - riverHalfWidth) / riverBankWidth));
         const smoothBank = bankT * bankT * (3 - 2 * bankT);
-        const riverDepth = -1.05;
-        const capH = Math.min(h, 2.2 + perimeterMask * 1.4);
+        const riverDepth = -1.35;
+        const capH = Math.min(h, 2.6 + alpineMask * 1.5);
         h = riverDepth + (capH - riverDepth) * smoothBank;
       }
 
-      // Carve valley lake
+      // Carve scenic foothill lake
       const ldx = (gx - lakeGx) / lakeRx;
       const ldz = (gz - lakeGz) / lakeRz;
       const lDist = Math.hypot(ldx, ldz);
       if (lDist < 1.45) {
         const lakeT = Math.max(0, Math.min(1, (lDist - 0.72) / 0.73));
         const smoothLake = lakeT * lakeT * (3 - 2 * lakeT);
-        const lakeDepth = -1.35;
+        const lakeDepth = -1.45;
         h = Math.min(h, lakeDepth + (Math.max(h, 0.35) - lakeDepth) * smoothLake);
+      }
+
+      // Carve southern coastal harbor sea bay (navigable deep water for ships & harbors!)
+      const coastShoreGz =
+        GRID_SIZE * 0.78 +
+        bayDepthOffset +
+        Math.sin(nx * 2.5 + bayWavePhase) * 6.5 -
+        Math.exp(-Math.pow((gx - riverCurveX) / 18, 2)) * 9.5 +
+        (nLow - 0.5) * 7.0;
+
+      if (gz > coastShoreGz - 7) {
+        const seaT = smoothstep(Math.max(0, Math.min(1, (gz - (coastShoreGz - 5.5)) / 10.5)));
+        const deepSeaH = -2.65 - (nDetail - 0.5) * 0.35;
+        h = h + (deepSeaH - h) * seaT;
       }
 
       heights[cellIndex(gx, gz)] = Math.max(MIN_HEIGHT, Math.min(MAX_HEIGHT, h));
@@ -298,21 +319,21 @@ export function generateTerrain(seed: string): TerrainState {
       const idx = cellIndex(gx, gz);
       const h = heights[idx];
       // Alpine tree line: no trees submerged or on barren snow peaks
-      if (h <= WATER_LEVEL + 0.18 || h > 5.3) continue;
+      if (h <= WATER_LEVEL + 0.2 || h > 5.8) continue;
       if (getCellSlope(heights, gx, gz) > SLOPE_LIMIT * 0.96) continue;
 
-      const groveNoise = fbm2D(gx * 0.14 + 7.1, gz * 0.14 + 13.4, seedInt + 409, 2);
-      const foothillDensity = h > 1.6 ? 0.48 : 0.56;
-      if (groveNoise > foothillDensity && rand() > 0.34) {
+      const groveNoise = fbm2D(gx * 0.13 + 7.1, gz * 0.13 + 13.4, seedInt + 409, 2);
+      const foothillDensity = h > 1.7 ? 0.47 : 0.55;
+      if (groveNoise > foothillDensity && rand() > 0.32) {
         treeGrid[idx] = 1;
-        const species = h > 1.25 || groveNoise > 0.68 ? 'pine' : 'broad';
+        const species = h > 1.35 || groveNoise > 0.67 ? 'pine' : 'broad';
         trees.push({
           gx,
           gz,
           species,
           offsetX: (rand() - 0.5) * 0.45,
           offsetZ: (rand() - 0.5) * 0.45,
-          scale: 0.78 + rand() * 0.48,
+          scale: 0.78 + rand() * 0.52,
           yaw: rand() * Math.PI * 2,
           tint: rand(),
         });
@@ -332,19 +353,21 @@ export function getCellSlope(heights: Float32Array, gx: number, gz: number): num
   if (!isValidCell(gx, gz)) return 99;
   const h = heights[cellIndex(gx, gz)];
   let maxDiff = 0;
-  const dirs = [
-    [1, 0],
-    [-1, 0],
-    [0, 1],
-    [0, -1],
-  ];
-  for (let i = 0; i < dirs.length; i++) {
-    const nx = gx + dirs[i][0];
-    const nz = gz + dirs[i][1];
-    if (isValidCell(nx, nz)) {
-      const diff = Math.abs(h - heights[cellIndex(nx, nz)]);
-      if (diff > maxDiff) maxDiff = diff;
-    }
+  if (gx + 1 < GRID_SIZE) {
+    const d = Math.abs(h - heights[cellIndex(gx + 1, gz)]);
+    if (d > maxDiff) maxDiff = d;
+  }
+  if (gx > 0) {
+    const d = Math.abs(h - heights[cellIndex(gx - 1, gz)]);
+    if (d > maxDiff) maxDiff = d;
+  }
+  if (gz + 1 < GRID_SIZE) {
+    const d = Math.abs(h - heights[cellIndex(gx, gz + 1)]);
+    if (d > maxDiff) maxDiff = d;
+  }
+  if (gz > 0) {
+    const d = Math.abs(h - heights[cellIndex(gx, gz - 1)]);
+    if (d > maxDiff) maxDiff = d;
   }
   return maxDiff;
 }
@@ -353,20 +376,25 @@ export function getBuildableSlope(heights: Float32Array, gx: number, gz: number)
   if (!isValidCell(gx, gz)) return 99;
   const h = heights[cellIndex(gx, gz)];
   let maxDiff = 0;
-  const dirs = [
-    [1, 0],
-    [-1, 0],
-    [0, 1],
-    [0, -1],
-  ];
-  for (let i = 0; i < dirs.length; i++) {
-    const nx = gx + dirs[i][0];
-    const nz = gz + dirs[i][1];
-    if (isValidCell(nx, nz)) {
-      const nh = Math.max(WATER_LEVEL, heights[cellIndex(nx, nz)]);
-      const diff = Math.abs(h - nh);
-      if (diff > maxDiff) maxDiff = diff;
-    }
+  if (gx + 1 < GRID_SIZE) {
+    const nh = heights[cellIndex(gx + 1, gz)];
+    const d = Math.abs(h - (nh > WATER_LEVEL ? nh : WATER_LEVEL));
+    if (d > maxDiff) maxDiff = d;
+  }
+  if (gx > 0) {
+    const nh = heights[cellIndex(gx - 1, gz)];
+    const d = Math.abs(h - (nh > WATER_LEVEL ? nh : WATER_LEVEL));
+    if (d > maxDiff) maxDiff = d;
+  }
+  if (gz + 1 < GRID_SIZE) {
+    const nh = heights[cellIndex(gx, gz + 1)];
+    const d = Math.abs(h - (nh > WATER_LEVEL ? nh : WATER_LEVEL));
+    if (d > maxDiff) maxDiff = d;
+  }
+  if (gz > 0) {
+    const nh = heights[cellIndex(gx, gz - 1)];
+    const d = Math.abs(h - (nh > WATER_LEVEL ? nh : WATER_LEVEL));
+    if (d > maxDiff) maxDiff = d;
   }
   return maxDiff;
 }
@@ -494,71 +522,75 @@ function shadeGeometryWhiteAO(
 }
 
 function buildTreeTrunkGeometry(): THREE.BufferGeometry {
-  // Smooth 12-seg Lathe trunk with natural root flare & subtle organic limbs
+  // Crisp faceted low-poly trunk with flared roots
   const pts = [
     new THREE.Vector2(0.115, 0.0),
-    new THREE.Vector2(0.088, 0.06),
-    new THREE.Vector2(0.068, 0.22),
-    new THREE.Vector2(0.056, 0.42),
-    new THREE.Vector2(0.036, 0.56),
-    new THREE.Vector2(0.008, 0.62),
+    new THREE.Vector2(0.082, 0.07),
+    new THREE.Vector2(0.062, 0.24),
+    new THREE.Vector2(0.048, 0.44),
+    new THREE.Vector2(0.025, 0.6),
   ];
-  const trunk = new THREE.LatheGeometry(pts, 12);
-  const limbA = new THREE.CylinderGeometry(0.016, 0.028, 0.22, 8);
+  const trunk = new THREE.LatheGeometry(pts, 7);
+  const limbA = new THREE.CylinderGeometry(0.016, 0.026, 0.2, 6);
   limbA.rotateZ(0.55);
-  limbA.translate(-0.065, 0.44, 0.02);
-  const limbB = new THREE.CylinderGeometry(0.014, 0.024, 0.19, 8);
+  limbA.translate(-0.06, 0.44, 0.02);
+  const limbB = new THREE.CylinderGeometry(0.014, 0.022, 0.18, 6);
   limbB.rotateZ(-0.52);
   limbB.rotateY(1.1);
   limbB.translate(0.05, 0.48, -0.04);
 
   const parts = [
-    shadeGeometryWhiteAO(trunk, 0, 0.62, 0.72),
+    shadeGeometryWhiteAO(trunk, 0, 0.6, 0.72),
     shadeGeometryWhiteAO(limbA, 0.34, 0.56, 0.78),
     shadeGeometryWhiteAO(limbB, 0.38, 0.58, 0.78),
   ];
   const merged = mergeGeometries(parts, false);
   parts.forEach((p) => p.dispose());
+  merged.computeVertexNormals();
   merged.computeBoundingSphere();
   return merged;
 }
 
 function buildPineFoliageGeometry(): THREE.BufferGeometry {
-  // 4-tier sculpted evergreen boughs (14-seg smooth rings with vertical self-shading)
-  const tiers: Array<{ rBot: number; rTop: number; h: number; y: number; dark: number }> = [
-    { rBot: 0.34, rTop: 0.12, h: 0.32, y: 0.24, dark: 0.68 },
-    { rBot: 0.29, rTop: 0.09, h: 0.3, y: 0.44, dark: 0.74 },
-    { rBot: 0.23, rTop: 0.06, h: 0.27, y: 0.63, dark: 0.8 },
-    { rBot: 0.16, rTop: 0.0, h: 0.26, y: 0.81, dark: 0.86 },
+  // 4-tier crisp 6-sided faceted conifer cones with slight alternating twist
+  const tiers: Array<{ rBot: number; rTop: number; h: number; y: number; dark: number; yaw: number }> = [
+    { rBot: 0.35, rTop: 0.1, h: 0.34, y: 0.22, dark: 0.7, yaw: 0 },
+    { rBot: 0.29, rTop: 0.08, h: 0.32, y: 0.43, dark: 0.78, yaw: 0.52 },
+    { rBot: 0.23, rTop: 0.05, h: 0.29, y: 0.63, dark: 0.85, yaw: 0.26 },
+    { rBot: 0.16, rTop: 0.0, h: 0.28, y: 0.81, dark: 0.92, yaw: 0.78 },
   ];
   const parts = tiers.map((t) => {
-    const c = new THREE.CylinderGeometry(t.rTop, t.rBot, t.h, 14, 2);
+    const c = new THREE.CylinderGeometry(t.rTop, t.rBot, t.h, 6, 1);
+    c.rotateY(t.yaw);
     c.translate(0, t.y + t.h * 0.5, 0);
     return shadeGeometryWhiteAO(c, t.y, t.y + t.h, t.dark);
   });
   const merged = mergeGeometries(parts, false);
   parts.forEach((p) => p.dispose());
+  merged.computeVertexNormals();
   merged.computeBoundingSphere();
   return merged;
 }
 
 function buildBroadleafFoliageGeometry(): THREE.BufferGeometry {
-  // Multi-lobe organic crown built from smooth 12x9 sphere clusters
+  // Sculpted low-poly crystalline broadleaf crown using faceted icosahedron lobes
   const lobes: Array<[number, number, number, number, number]> = [
-    [0.0, 0.58, 0.0, 0.25, 0.76],
-    [-0.14, 0.51, 0.1, 0.19, 0.7],
-    [0.15, 0.53, -0.09, 0.18, 0.72],
-    [0.09, 0.61, 0.12, 0.16, 0.8],
-    [-0.08, 0.68, -0.06, 0.17, 0.84],
+    [0.0, 0.58, 0.0, 0.27, 0.78],
+    [-0.15, 0.5, 0.1, 0.2, 0.72],
+    [0.16, 0.52, -0.09, 0.19, 0.74],
+    [0.08, 0.62, 0.12, 0.17, 0.84],
+    [-0.08, 0.69, -0.06, 0.18, 0.88],
   ];
-  const parts = lobes.map(([x, y, z, r, dark]) => {
-    const s = new THREE.SphereGeometry(r, 12, 9);
+  const parts = lobes.map(([x, y, z, r, dark], idx) => {
+    const s = new THREE.IcosahedronGeometry(r, 0);
+    s.rotateY(idx * 0.75);
     s.scale(1.06, 0.92, 1.04);
     s.translate(x, y, z);
     return shadeGeometryWhiteAO(s, y - r, y + r, dark);
   });
   const merged = mergeGeometries(parts, false);
   parts.forEach((p) => p.dispose());
+  merged.computeVertexNormals();
   merged.computeBoundingSphere();
   return merged;
 }
@@ -599,12 +631,105 @@ function buildFlowerClusterGeometry(): THREE.BufferGeometry {
   return merged;
 }
 
+function buildOuterHorizonBackdropGeometry(): THREE.BufferGeometry {
+  const innerHalf = GRID_SIZE * CELL_SIZE * 0.5;
+  const outerHalf = 230;
+  const rings = 10;
+  const segsPerSide = 24;
+  const ringVerts = segsPerSide * 4;
+
+  const positions: number[] = [];
+  const colors: number[] = [];
+  const indices: number[] = [];
+
+  for (let r = 0; r <= rings; r++) {
+    const t = r / rings;
+    const smoothT = t * t * (3 - 2 * t);
+    const halfSpan = innerHalf - 0.5 + (outerHalf - (innerHalf - 0.5)) * (t * (0.35 + 0.65 * t));
+
+    for (let s = 0; s < ringVerts; s++) {
+      const side = Math.floor(s / segsPerSide);
+      const u = (s % segsPerSide) / segsPerSide;
+      let wx = 0;
+      let wz = 0;
+      if (side === 0) {
+        wx = -halfSpan + u * halfSpan * 2;
+        wz = -halfSpan;
+      } else if (side === 1) {
+        wx = halfSpan;
+        wz = -halfSpan + u * halfSpan * 2;
+      } else if (side === 2) {
+        wx = halfSpan - u * halfSpan * 2;
+        wz = halfSpan;
+      } else {
+        wx = -halfSpan;
+        wz = halfSpan - u * halfSpan * 2;
+      }
+
+      // Fade down beneath southern sea bay (wz > 0.35 * innerHalf), rise into alpine mountain silhouettes north/flanks
+      const northness = Math.max(0, Math.min(1, (-wz / outerHalf + 0.25) * 1.15));
+      const bayMask = Math.max(0, Math.min(1, (wz - innerHalf * 0.4) / (innerHalf * 0.5)));
+      const ridgeWave =
+        0.55 +
+        0.28 * Math.sin(wx * 0.045 + wz * 0.032) +
+        0.17 * Math.cos(wx * 0.092 - wz * 0.075);
+
+      let y = -1.6;
+      if (r === 0) {
+        y = bayMask > 0.45 ? -2.4 : 0.4;
+      } else {
+        const mountainH = (2.8 + northness * 17.5) * smoothT * ridgeWave * (1 - bayMask * 0.92);
+        const seaBed = -2.8 * bayMask;
+        y = Math.max(-3.0, mountainH + seaBed - (1 - northness) * 1.4 * smoothT);
+      }
+
+      positions.push(wx, y, wz);
+
+      if (y <= WATER_LEVEL + 0.05) {
+        _color.copy(_cBed);
+      } else if (y < 2.2) {
+        _color.copy(_cGrassB).lerp(_cHill, Math.max(0, (y - 0.5) / 1.7));
+      } else if (y < 6.4) {
+        _color.copy(_cHill).lerp(_cAlpineRock, Math.min(1, (y - 2.2) / 3.8));
+      } else {
+        _color.copy(_cAlpineRock).lerp(_cSnow, Math.min(1, (y - 6.4) / 4.2));
+      }
+      colors.push(_color.r, _color.g, _color.b);
+    }
+  }
+
+  for (let r = 0; r < rings; r++) {
+    const row0 = r * ringVerts;
+    const row1 = (r + 1) * ringVerts;
+    for (let s = 0; s < ringVerts; s++) {
+      const next = (s + 1) % ringVerts;
+      const a = row0 + s;
+      const b = row0 + next;
+      const c = row1 + s;
+      const d = row1 + next;
+      indices.push(a, c, d, a, d, b);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  geo.computeBoundingSphere();
+  return geo;
+}
+
 // --- Three.js Terrain, Depth Water, Wind Trees & Near-Camera Flora Renderer ---
 
 export class TerrainRenderer {
   public readonly group: THREE.Group;
   public readonly chunkMeshes: THREE.Mesh[] = [];
   public readonly waterRaycastPlane: THREE.Mesh;
+
+  private chunkBoxes: THREE.Box3[] = [];
+  private readonly _rayHits: Array<{ idx: number; distSq: number }> = [];
+  private readonly _rayHitPt = new THREE.Vector3();
 
   private terrainMat: THREE.MeshStandardMaterial;
   private paintData: Uint8Array;
@@ -695,9 +820,9 @@ export class TerrainRenderer {
 
     this.terrainMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
-      roughness: 0.86,
+      roughness: 0.84,
       metalness: 0.02,
-      flatShading: false,
+      flatShading: true,
     });
     this.terrainMat.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, this.terrainUniforms);
@@ -817,15 +942,30 @@ export class TerrainRenderer {
         geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(totalVertsPerChunk * 3), 3));
         geo.setIndex(chunkIndices);
         const mesh = new THREE.Mesh(geo, this.terrainMat);
-        mesh.castShadow = true;
+        mesh.castShadow = false;
         mesh.receiveShadow = true;
         this.group.add(mesh);
         this.chunkMeshes.push(mesh);
+        this.chunkBoxes.push(new THREE.Box3());
         this.disposables.push(geo);
       }
     }
 
-    // Depth-aware custom Water Shader (shallow->deep gradient, animated waves, shoreline foam, Fresnel sky tint, sun glints)
+    // Extended distant terrain / alpine horizon ring outside the 128x128 playable valley
+    const outerSkirtGeo = buildOuterHorizonBackdropGeometry();
+    const outerSkirtMat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.88,
+      metalness: 0.02,
+      flatShading: true,
+    });
+    const outerSkirtMesh = new THREE.Mesh(outerSkirtGeo, outerSkirtMat);
+    outerSkirtMesh.receiveShadow = false;
+    outerSkirtMesh.castShadow = false;
+    this.group.add(outerSkirtMesh);
+    this.disposables.push(outerSkirtGeo, outerSkirtMat);
+
+    // Depth-aware Faceted Low-Poly Water Shader (crisp sunlit water triangles, cobalt->turquoise depth, shoreline foam, sun glints)
     this.waterDepthBytes = new Uint8Array(TOTAL_CELLS * 4);
     this.waterDepthTex = new THREE.DataTexture(
       this.waterDepthBytes,
@@ -840,7 +980,7 @@ export class TerrainRenderer {
     this.waterDepthTex.wrapT = THREE.ClampToEdgeWrapping;
     this.waterDepthTex.needsUpdate = true;
 
-    this.waterGeo = new THREE.PlaneGeometry(GRID_SIZE * CELL_SIZE * 3.5, GRID_SIZE * CELL_SIZE * 3.5, 88, 88);
+    this.waterGeo = new THREE.PlaneGeometry(GRID_SIZE * CELL_SIZE * 2.8, GRID_SIZE * CELL_SIZE * 2.8, 128, 128);
     this.waterGeo.rotateX(-Math.PI / 2);
 
     this.waterMat = new THREE.ShaderMaterial({
@@ -851,9 +991,9 @@ export class TerrainRenderer {
           uReducedMotion: { value: 0 },
           uDepthTex: { value: this.waterDepthTex },
           uGridSpan: { value: GRID_SIZE * CELL_SIZE },
-          uSkyColor: { value: new THREE.Color(0xcde7f7) },
+          uSkyColor: { value: new THREE.Color(0xc2e6fc) },
           uSunDir: { value: new THREE.Vector3(0.6, 0.7, 0.35).normalize() },
-          uSunColor: { value: new THREE.Color(0xfff1d6) },
+          uSunColor: { value: new THREE.Color(0xfff5e0) },
           uNightFactor: { value: 0 },
           uRainFactor: { value: 0 },
         },
@@ -864,7 +1004,6 @@ export class TerrainRenderer {
         uniform float uTime;
         uniform float uReducedMotion;
         varying vec3 vWaterWorldPos;
-        varying vec3 vWaterNormal;
 
         void main() {
           vec4 worldBase = modelMatrix * vec4(position, 1.0);
@@ -873,18 +1012,16 @@ export class TerrainRenderer {
           float wx = worldBase.x;
           float wz = worldBase.z;
 
-          float w1 = sin(wx * 0.42 + t * 1.15) * 0.042;
-          float w2 = cos(wz * 0.36 + t * 0.88) * 0.036;
-          float w3 = sin((wx + wz) * 0.72 - t * 1.45) * 0.015;
-          float waveY = (w1 + w2 + w3) * motion;
-
-          float dwdx = (0.42 * cos(wx * 0.42 + t * 1.15) * 0.042 + 0.72 * cos((wx + wz) * 0.72 - t * 1.45) * 0.015) * motion;
-          float dwdz = (-0.36 * sin(wz * 0.36 + t * 0.88) * 0.036 + 0.72 * cos((wx + wz) * 0.72 - t * 1.45) * 0.015) * motion;
+          float w1 = sin(wx * 0.65 + t * 1.25) * 0.052;
+          float w2 = cos(wz * 0.58 - t * 0.96) * 0.046;
+          float w3 = sin((wx * 1.15 - wz * 0.95) + t * 1.65) * 0.028;
+          float facetSeed = fract(sin(dot(floor(worldBase.xz * 0.8), vec2(12.9898, 78.233))) * 43758.5453);
+          float w4 = sin(facetSeed * 6.2831 + t * 1.8) * 0.018;
+          float waveY = (w1 + w2 + w3 + w4) * motion + (facetSeed - 0.5) * 0.022;
 
           vec3 displaced = position + vec3(0.0, waveY, 0.0);
           vec4 mvPosition = modelViewMatrix * vec4(displaced, 1.0);
           vWaterWorldPos = (modelMatrix * vec4(displaced, 1.0)).xyz;
-          vWaterNormal = normalize(vec3(-dwdx * 2.4, 1.0, -dwdz * 2.4));
           gl_Position = projectionMatrix * mvPosition;
           #include <fog_vertex>
         }
@@ -903,45 +1040,59 @@ export class TerrainRenderer {
         uniform float uRainFactor;
 
         varying vec3 vWaterWorldPos;
-        varying vec3 vWaterNormal;
 
         void main() {
           float halfSpan = uGridSpan * 0.5;
           float inside = step(abs(vWaterWorldPos.x), halfSpan) * step(abs(vWaterWorldPos.z), halfSpan);
           vec2 depthUv = clamp(vWaterWorldPos.xz / uGridSpan + 0.5, 0.002, 0.998);
           float sampledDepth = texture2D(uDepthTex, depthUv).r;
-          float depth = mix(0.88, sampledDepth, inside);
+          float depth = mix(0.92, sampledDepth, inside);
 
-          vec3 shallowCol = mix(vec3(0.32, 0.79, 0.84), vec3(0.10, 0.25, 0.36), uNightFactor * 0.82);
-          vec3 deepCol = mix(vec3(0.11, 0.38, 0.57), vec3(0.04, 0.11, 0.22), uNightFactor * 0.86);
-          shallowCol = mix(shallowCol, deepCol * 1.08, uRainFactor * 0.4);
+          vec3 shallowCol = mix(vec3(0.24, 0.69, 0.91), vec3(0.08, 0.24, 0.38), uNightFactor * 0.82);
+          vec3 midCol = mix(vec3(0.15, 0.51, 0.85), vec3(0.05, 0.16, 0.30), uNightFactor * 0.84);
+          vec3 deepCol = mix(vec3(0.08, 0.32, 0.68), vec3(0.02, 0.08, 0.18), uNightFactor * 0.88);
+          shallowCol = mix(shallowCol, midCol * 1.04, uRainFactor * 0.38);
 
-          vec3 baseCol = mix(shallowCol, deepCol, smoothstep(0.05, 0.78, depth));
+          vec3 baseCol = mix(shallowCol, midCol, smoothstep(0.04, 0.36, depth));
+          baseCol = mix(baseCol, deepCol, smoothstep(0.34, 0.86, depth));
 
-          float t = uTime * (1.0 - uReducedMotion);
-          float micro = sin(vWaterWorldPos.x * 2.4 + t * 1.5) * cos(vWaterWorldPos.z * 2.2 - t * 1.15);
-          vec3 N = normalize(vWaterNormal + vec3(micro * 0.035, 0.0, -micro * 0.035));
+          // Crisp flat-shaded triangle normal via screen-space derivatives
+          vec3 dPosX = dFdx(vWaterWorldPos);
+          vec3 dPosY = dFdy(vWaterWorldPos);
+          vec3 flatN = normalize(cross(dPosY, dPosX));
+          if (flatN.y < 0.0) flatN = -flatN;
+          vec3 N = normalize(mix(vec3(0.0, 1.0, 0.0), flatN, 1.35));
+
           vec3 V = normalize(cameraPosition - vWaterWorldPos);
+          vec3 L = normalize(uSunDir);
+
+          // Crisp faceted diffuse lighting so water triangles pop cleanly like sculpted low-poly waves
+          float sunFacet = max(dot(N, L), 0.0);
+          baseCol *= 0.84 + sunFacet * 0.38;
+
+          // Subtle shallow sunlit tint
+          float t = uTime * (1.0 - uReducedMotion);
+          float caustic = smoothstep(0.55, 0.98, abs(sin(vWaterWorldPos.x * 1.65 + t * 0.8) * cos(vWaterWorldPos.z * 1.75 - t * 0.95)));
+          baseCol += vec3(0.10, 0.22, 0.28) * caustic * (1.0 - smoothstep(0.05, 0.42, depth)) * (1.0 - uNightFactor * 0.78);
 
           // Fresnel sky reflection tint
-          float fresnel = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 3.0);
-          vec3 col = mix(baseCol, uSkyColor * 0.96, clamp(fresnel * 0.62, 0.0, 0.68));
+          float fresnel = pow(1.0 - clamp(dot(N, V), 0.0, 1.0), 2.8);
+          vec3 col = mix(baseCol, uSkyColor * 0.96, clamp(fresnel * 0.56, 0.0, 0.62));
 
-          // Animated shoreline foam where terrain approaches water surface
-          float shoreBand = (1.0 - smoothstep(0.01, 0.28, depth)) * inside;
-          float foamRipple = sin(depth * 34.0 - t * 2.3 + sin(vWaterWorldPos.x * 2.1 + vWaterWorldPos.z * 1.9) * 1.4);
-          float foamEdge = smoothstep(0.0, 0.08, depth) * shoreBand;
-          float foam = clamp(shoreBand * 0.45 + smoothstep(0.2, 0.85, foamRipple) * foamEdge * 0.65, 0.0, 0.9);
+          // Crisp clean shoreline foam band
+          float shoreBand = (1.0 - smoothstep(0.01, 0.20, depth)) * inside;
+          float foamRipple = sin(depth * 34.0 - t * 2.1 + sin(vWaterWorldPos.x * 1.8 + vWaterWorldPos.z * 1.7) * 1.4);
+          float foamEdge = smoothstep(0.0, 0.07, depth) * shoreBand;
+          float foam = clamp(shoreBand * 0.42 + smoothstep(0.28, 0.88, foamRipple) * foamEdge * 0.62, 0.0, 0.86);
           vec3 foamCol = mix(vec3(0.92, 0.98, 1.0), vec3(0.55, 0.66, 0.78), uNightFactor * 0.65);
           col = mix(col, foamCol, foam);
 
-          // Crisp solar specular glints
-          vec3 L = normalize(uSunDir);
+          // Crisp faceted specular sun sparkles
           vec3 H = normalize(L + V);
-          float spec = pow(max(dot(N, H), 0.0), 88.0) * (1.0 - uNightFactor * 0.72) * (1.0 - uRainFactor * 0.72);
-          col += uSunColor * spec * 1.05;
+          float spec = pow(max(dot(N, H), 0.0), 72.0) * (1.0 - uNightFactor * 0.72) * (1.0 - uRainFactor * 0.75);
+          col += uSunColor * spec * 1.15;
 
-          float alpha = clamp(mix(0.76, 0.92, smoothstep(0.05, 0.7, depth)) + foam * 0.16 + fresnel * 0.12, 0.74, 0.96);
+          float alpha = clamp(mix(0.82, 0.95, smoothstep(0.04, 0.72, depth)) + foam * 0.12 + fresnel * 0.08, 0.8, 0.98);
           gl_FragColor = vec4(col, alpha);
           #include <fog_fragment>
         }
@@ -965,13 +1116,13 @@ export class TerrainRenderer {
     this.group.add(this.waterRaycastPlane);
     this.disposables.push(rayGeo, rayMat);
 
-    // Instanced sculpted Trees (organic trunk + multi-tier pine & multi-lobe broadleaf foliage)
+    // Instanced sculpted faceted low-poly Trees
     const trunkGeo = buildTreeTrunkGeometry();
     const trunkMat = new THREE.MeshStandardMaterial({
       color: PALETTE.treeBark,
       vertexColors: true,
-      roughness: 0.9,
-      flatShading: false,
+      roughness: 0.88,
+      flatShading: true,
     });
     this.trunkMesh = new THREE.InstancedMesh(trunkGeo, trunkMat, MAX_TREES);
     this.trunkMesh.castShadow = true;
@@ -983,9 +1134,9 @@ export class TerrainRenderer {
     const foliageMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       vertexColors: true,
-      roughness: 0.78,
+      roughness: 0.74,
       metalness: 0.02,
-      flatShading: false,
+      flatShading: true,
     });
     foliageMat.onBeforeCompile = (shader) => {
       Object.assign(shader.uniforms, this.windUniforms);
@@ -1068,7 +1219,7 @@ export class TerrainRenderer {
 
   private updateWaterDepthTexture(heights: Float32Array): void {
     for (let i = 0; i < TOTAL_CELLS; i++) {
-      const depth = Math.max(0, Math.min(1, (WATER_LEVEL + 0.05 - heights[i]) / 1.35));
+      const depth = Math.max(0, Math.min(1, (WATER_LEVEL + 0.05 - heights[i]) / 2.2));
       const byteVal = Math.round(depth * 255);
       const p = i * 4;
       this.waterDepthBytes[p] = byteVal;
@@ -1112,23 +1263,32 @@ export class TerrainRenderer {
           const slope = getCornerSlope(heights, vx, vz);
           const [nx, ny, nz] = getCornerNormal(heights, vx, vz);
 
-          // Smooth biome blend across heights & slopes
+          // Smooth biome blend across heights & slopes (grass -> hills -> alpine granite -> snow peaks)
           const noiseMix = 0.5 + 0.5 * Math.sin(vx * 0.37 + vz * 0.29);
-          _color.copy(_cGrassA).lerp(_cGrassB, noiseMix * 0.7);
-          if (h > 1.2) {
-            const hillT = Math.max(0, Math.min(1, (h - 1.2) * 0.55));
+          _color.copy(_cGrassA).lerp(_cGrassB, noiseMix * 0.72);
+          if (h > 1.3) {
+            const hillT = Math.max(0, Math.min(1, (h - 1.3) * 0.42));
             _color.lerp(_cHill, hillT);
           }
-          if (slope > SLOPE_LIMIT * 0.65) {
-            const rockT = Math.max(0, Math.min(1, (slope - SLOPE_LIMIT * 0.65) / (SLOPE_LIMIT * 0.65)));
-            _color.lerp(_cRock, rockT);
+          if (h > 3.6) {
+            const alpineT = Math.max(0, Math.min(1, (h - 3.6) / 2.2));
+            _color.lerp(_cAlpineRock, alpineT * 0.9);
           }
-          if (h <= WATER_LEVEL + 0.24) {
-            const sandT = Math.max(0, Math.min(1, (WATER_LEVEL + 0.24 - h) / 0.2));
+          if (slope > SLOPE_LIMIT * 0.62) {
+            const rockT = Math.max(0, Math.min(1, (slope - SLOPE_LIMIT * 0.62) / (SLOPE_LIMIT * 0.75)));
+            _color.lerp(h > 3.2 ? _cAlpineRock : _cRock, rockT);
+          }
+          if (h > 5.8) {
+            const ridgeFlatness = Math.max(0.12, Math.min(1, 1.35 - slope * 0.95));
+            const snowT = Math.max(0, Math.min(1, (h - 5.8) / 2.1)) * ridgeFlatness;
+            _color.lerp(_cSnow, snowT);
+          }
+          if (h <= WATER_LEVEL + 0.26) {
+            const sandT = Math.max(0, Math.min(1, (WATER_LEVEL + 0.26 - h) / 0.22));
             _color.lerp(_cSand, sandT);
           }
           if (h <= WATER_LEVEL + 0.04) {
-            const bedT = Math.max(0, Math.min(1, (WATER_LEVEL + 0.04 - h) / 0.22));
+            const bedT = Math.max(0, Math.min(1, (WATER_LEVEL + 0.04 - h) / 0.32));
             _color.lerp(_cBed, bedT);
           }
 
@@ -1152,15 +1312,49 @@ export class TerrainRenderer {
       colAttr.needsUpdate = true;
       mesh.geometry.computeBoundingSphere();
       mesh.geometry.computeBoundingBox();
+      if (mesh.geometry.boundingBox && this.chunkBoxes[cIdx]) {
+        this.chunkBoxes[cIdx].copy(mesh.geometry.boundingBox);
+      }
     }
 
     this.updateWaterDepthTexture(terrain.heights);
     this.floraDirty = true;
   }
 
+  public raycastTerrain(raycaster: THREE.Raycaster): THREE.Vector3 | null {
+    const hits = this._rayHits;
+    hits.length = 0;
+    const origin = raycaster.ray.origin;
+    for (let i = 0; i < this.chunkBoxes.length; i++) {
+      const box = this.chunkBoxes[i];
+      if (!box.isEmpty() && raycaster.ray.intersectBox(box, this._rayHitPt)) {
+        hits.push({ idx: i, distSq: origin.distanceToSquared(this._rayHitPt) });
+      }
+    }
+    if (hits.length > 1) {
+      hits.sort((a, b) => a.distSq - b.distSq);
+    }
+    let bestPoint: THREE.Vector3 | null = null;
+    let bestDist = Infinity;
+    for (let i = 0; i < hits.length; i++) {
+      const res = raycaster.intersectObject(this.chunkMeshes[hits[i].idx], false);
+      if (res.length > 0 && res[0].distance < bestDist) {
+        bestDist = res[0].distance;
+        bestPoint = res[0].point;
+        // Since chunks are tested nearest-box-first, stop once subsequent boxes start farther than best hit
+        if (i + 1 < hits.length && hits[i + 1].distSq > bestDist * bestDist) {
+          break;
+        }
+      }
+    }
+    if (bestPoint) return bestPoint;
+    return raycaster.intersectObject(this.waterRaycastPlane, false)[0]?.point ?? null;
+  }
+
   public syncTrees(terrain: TerrainState): void {
     const count = Math.min(MAX_TREES, terrain.trees.length);
     this.trunkMesh.count = count;
+    this.trunkMesh.visible = count > 0;
 
     let pineIdx = 0;
     let broadIdx = 0;
@@ -1190,12 +1384,18 @@ export class TerrainRenderer {
     }
 
     this.pineMesh.count = pineIdx;
+    this.pineMesh.visible = pineIdx > 0;
     this.broadMesh.count = broadIdx;
-    this.trunkMesh.instanceMatrix.needsUpdate = true;
-    this.pineMesh.instanceMatrix.needsUpdate = true;
-    this.broadMesh.instanceMatrix.needsUpdate = true;
-    if (this.pineMesh.instanceColor) this.pineMesh.instanceColor.needsUpdate = true;
-    if (this.broadMesh.instanceColor) this.broadMesh.instanceColor.needsUpdate = true;
+    this.broadMesh.visible = broadIdx > 0;
+    if (count > 0) this.trunkMesh.instanceMatrix.needsUpdate = true;
+    if (pineIdx > 0) {
+      this.pineMesh.instanceMatrix.needsUpdate = true;
+      if (this.pineMesh.instanceColor) this.pineMesh.instanceColor.needsUpdate = true;
+    }
+    if (broadIdx > 0) {
+      this.broadMesh.instanceMatrix.needsUpdate = true;
+      if (this.broadMesh.instanceColor) this.broadMesh.instanceColor.needsUpdate = true;
+    }
     this.floraDirty = true;
   }
 
@@ -1212,13 +1412,15 @@ export class TerrainRenderer {
       this.nearFlowerMesh.visible = false;
       return;
     }
-    this.nearGrassMesh.visible = true;
-    this.nearFlowerMesh.visible = true;
 
     const moved =
       Number.isNaN(this.lastFloraTargetX) ||
       Math.hypot(targetX - this.lastFloraTargetX, targetZ - this.lastFloraTargetZ) > 1.45;
-    if (!moved && !this.floraDirty) return;
+    if (!moved && !this.floraDirty) {
+      this.nearGrassMesh.visible = this.nearGrassMesh.count > 0;
+      this.nearFlowerMesh.visible = this.nearFlowerMesh.count > 0;
+      return;
+    }
 
     this.lastFloraTargetX = targetX;
     this.lastFloraTargetZ = targetZ;
@@ -1283,12 +1485,18 @@ export class TerrainRenderer {
     }
 
     this.nearGrassMesh.count = gCount;
-    this.nearGrassMesh.instanceMatrix.needsUpdate = true;
-    if (this.nearGrassMesh.instanceColor) this.nearGrassMesh.instanceColor.needsUpdate = true;
+    this.nearGrassMesh.visible = gCount > 0;
+    if (gCount > 0) {
+      this.nearGrassMesh.instanceMatrix.needsUpdate = true;
+      if (this.nearGrassMesh.instanceColor) this.nearGrassMesh.instanceColor.needsUpdate = true;
+    }
 
     this.nearFlowerMesh.count = fCount;
-    this.nearFlowerMesh.instanceMatrix.needsUpdate = true;
-    if (this.nearFlowerMesh.instanceColor) this.nearFlowerMesh.instanceColor.needsUpdate = true;
+    this.nearFlowerMesh.visible = fCount > 0;
+    if (fCount > 0) {
+      this.nearFlowerMesh.instanceMatrix.needsUpdate = true;
+      if (this.nearFlowerMesh.instanceColor) this.nearFlowerMesh.instanceColor.needsUpdate = true;
+    }
   }
 
   public markFloraDirty(): void {
@@ -1368,9 +1576,8 @@ export class TerrainRenderer {
       assets.getTileScale('ground-rock-cliff', 4)
     );
     this.terrainUniforms.uDirtScale.value = assets.getTileScale('ground-dirt', 4);
-    this.terrainUniforms.uTexStrength.value = cfg.enabled && anyColorLoaded ? 0.44 : 0.0;
-    this.terrainUniforms.uBumpStrength.value =
-      cfg.enabled && (grassBump || rockBump) ? 0.025 : 0.0;
+    this.terrainUniforms.uTexStrength.value = cfg.enabled && anyColorLoaded ? 0.14 : 0.0;
+    this.terrainUniforms.uBumpStrength.value = 0.0;
   }
 
   public update(

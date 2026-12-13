@@ -8,6 +8,7 @@ import {
   MAX_FACILITIES,
   MilestoneId,
   PALETTE,
+  WATER_LEVEL,
 } from './constants';
 import { ROAD_NONE } from './roads';
 import {
@@ -22,7 +23,7 @@ import {
   softFlattenCell,
 } from './terrain';
 
-export type FacilityCategory = 'utilities' | 'services' | 'parks';
+export type FacilityCategory = 'utilities' | 'services' | 'transit' | 'parks';
 export type FacilityUiCategory =
   | 'electricity'
   | 'water'
@@ -31,29 +32,50 @@ export type FacilityUiCategory =
   | 'fire'
   | 'police'
   | 'education'
+  | 'transit'
   | 'parks'
   | 'landmarks';
 
 export type FacilityType =
   | 'coal_plant'
   | 'wind_turbine'
+  | 'offshore_wind'
   | 'solar_farm'
+  | 'geothermal_plant'
   | 'water_pump'
   | 'water_tower'
+  | 'water_treatment'
   | 'fire_station'
   | 'police_station'
   | 'clinic'
   | 'hospital'
   | 'medical_center'
+  | 'library'
   | 'school'
+  | 'high_school'
   | 'garbage_depot'
+  | 'recycling_center'
+  | 'bus_depot'
+  | 'metro_station'
+  | 'cargo_harbor'
+  | 'cruise_port'
   | 'small_park'
   | 'large_park'
+  | 'botanical_plaza'
   | 'city_hall'
   | 'university'
-  | 'stadium';
+  | 'stadium'
+  | 'observation_tower';
 
-export type ServiceKind = 'fire' | 'police' | 'clinic' | 'school' | 'garbage' | 'park' | 'landmark';
+export type ServiceKind =
+  | 'fire'
+  | 'police'
+  | 'clinic'
+  | 'school'
+  | 'garbage'
+  | 'transit'
+  | 'park'
+  | 'landmark';
 
 export interface FacilityDef {
   id: FacilityType;
@@ -67,9 +89,10 @@ export interface FacilityDef {
   solarScaled?: boolean; // zero at night
   waterOutput: number; // >0 for water plants
   requiresWaterEdge?: boolean;
+  requiresWater?: boolean;
   serviceKind?: ServiceKind;
   serviceRadius: number;
-  pollution: number; // positive pollutes, negative cleans (parks)
+  pollution: number; // positive pollutes, negative cleans (parks/treatment)
   noise: number;
   milestone: MilestoneId;
   summary: string;
@@ -108,6 +131,23 @@ export const FACILITY_DEFS: Record<FacilityType, FacilityDef> = {
     milestone: 'hamlet',
     summary: 'Clean power (65), mild hum',
   },
+  offshore_wind: {
+    id: 'offshore_wind',
+    label: 'Offshore Wind',
+    category: 'utilities',
+    uiCategory: 'electricity',
+    cost: 340,
+    upkeep: 16,
+    footprint: 1,
+    powerOutput: 115,
+    waterOutput: 0,
+    requiresWater: true,
+    serviceRadius: 0,
+    pollution: 0,
+    noise: 0.08,
+    milestone: 'village',
+    summary: '115 clean offshore power · place on sea/river',
+  },
   solar_farm: {
     id: 'solar_farm',
     label: 'Solar Farm',
@@ -125,6 +165,22 @@ export const FACILITY_DEFS: Record<FacilityType, FacilityDef> = {
     milestone: 'hamlet',
     summary: 'Clean day power (140), 0 at night',
   },
+  geothermal_plant: {
+    id: 'geothermal_plant',
+    label: 'Geothermal Plant',
+    category: 'utilities',
+    uiCategory: 'electricity',
+    cost: 1650,
+    upkeep: 62,
+    footprint: 2,
+    powerOutput: 440,
+    waterOutput: 0,
+    serviceRadius: 0,
+    pollution: 0.06,
+    noise: 0.16,
+    milestone: 'city',
+    summary: 'Massive steady clean baseload (440 MW)',
+  },
   water_pump: {
     id: 'water_pump',
     label: 'Water Pump',
@@ -140,7 +196,7 @@ export const FACILITY_DEFS: Record<FacilityType, FacilityDef> = {
     pollution: 0,
     noise: 0.15,
     milestone: 'hamlet',
-    summary: '220 water · must touch river/lake',
+    summary: '220 water · must touch river/lake/bay',
   },
   water_tower: {
     id: 'water_tower',
@@ -157,6 +213,22 @@ export const FACILITY_DEFS: Record<FacilityType, FacilityDef> = {
     noise: 0.05,
     milestone: 'hamlet',
     summary: '130 water pressure anywhere',
+  },
+  water_treatment: {
+    id: 'water_treatment',
+    label: 'Water Treatment',
+    category: 'utilities',
+    uiCategory: 'water',
+    cost: 880,
+    upkeep: 42,
+    footprint: 2,
+    powerOutput: 0,
+    waterOutput: 420,
+    serviceRadius: 10,
+    pollution: -0.2,
+    noise: 0.12,
+    milestone: 'town',
+    summary: '420 clean water + purifies surrounding zone',
   },
   fire_station: {
     id: 'fire_station',
@@ -243,9 +315,26 @@ export const FACILITY_DEFS: Record<FacilityType, FacilityDef> = {
     milestone: 'city',
     summary: 'Advanced citywide care campus (radius 26)',
   },
+  library: {
+    id: 'library',
+    label: 'Public Library',
+    category: 'services',
+    uiCategory: 'education',
+    cost: 290,
+    upkeep: 20,
+    footprint: 1,
+    powerOutput: 0,
+    waterOutput: 0,
+    serviceKind: 'school',
+    serviceRadius: 12,
+    pollution: 0,
+    noise: 0.02,
+    milestone: 'hamlet',
+    summary: 'Early education & land value (radius 12)',
+  },
   school: {
     id: 'school',
-    label: 'School',
+    label: 'Elementary School',
     category: 'services',
     uiCategory: 'education',
     cost: 550,
@@ -259,6 +348,23 @@ export const FACILITY_DEFS: Record<FacilityType, FacilityDef> = {
     noise: 0.12,
     milestone: 'town',
     summary: 'Education & land value (radius 14)',
+  },
+  high_school: {
+    id: 'high_school',
+    label: 'High School',
+    category: 'services',
+    uiCategory: 'education',
+    cost: 1180,
+    upkeep: 74,
+    footprint: 2,
+    powerOutput: 0,
+    waterOutput: 0,
+    serviceKind: 'school',
+    serviceRadius: 22,
+    pollution: 0,
+    noise: 0.14,
+    milestone: 'town',
+    summary: 'Wide district campus & sports field (radius 22)',
   },
   garbage_depot: {
     id: 'garbage_depot',
@@ -276,6 +382,93 @@ export const FACILITY_DEFS: Record<FacilityType, FacilityDef> = {
     noise: 0.26,
     milestone: 'hamlet',
     summary: 'Sanitation (radius 14), local odor',
+  },
+  recycling_center: {
+    id: 'recycling_center',
+    label: 'Recycling Center',
+    category: 'services',
+    uiCategory: 'garbage',
+    cost: 680,
+    upkeep: 42,
+    footprint: 1,
+    powerOutput: 0,
+    waterOutput: 0,
+    serviceKind: 'garbage',
+    serviceRadius: 19,
+    pollution: -0.04,
+    noise: 0.16,
+    milestone: 'town',
+    summary: 'Zero-odor green waste sorting (radius 19)',
+  },
+  bus_depot: {
+    id: 'bus_depot',
+    label: 'Bus Depot',
+    category: 'transit',
+    uiCategory: 'transit',
+    cost: 420,
+    upkeep: 34,
+    footprint: 1,
+    powerOutput: 0,
+    waterOutput: 0,
+    serviceKind: 'transit',
+    serviceRadius: 16,
+    pollution: 0.04,
+    noise: 0.14,
+    milestone: 'village',
+    summary: 'Dispatches city buses & eases street congestion',
+  },
+  metro_station: {
+    id: 'metro_station',
+    label: 'Metro Station',
+    category: 'transit',
+    uiCategory: 'transit',
+    cost: 950,
+    upkeep: 58,
+    footprint: 1,
+    powerOutput: 0,
+    waterOutput: 0,
+    serviceKind: 'transit',
+    serviceRadius: 23,
+    pollution: 0,
+    noise: 0.08,
+    milestone: 'city',
+    summary: 'High-capacity rapid transit hub (radius 23)',
+  },
+  cargo_harbor: {
+    id: 'cargo_harbor',
+    label: 'Cargo Harbor',
+    category: 'transit',
+    uiCategory: 'transit',
+    cost: 1150,
+    upkeep: 66,
+    footprint: 2,
+    powerOutput: 0,
+    waterOutput: 0,
+    requiresWaterEdge: true,
+    serviceKind: 'transit',
+    serviceRadius: 18,
+    pollution: 0.14,
+    noise: 0.28,
+    milestone: 'town',
+    summary: 'Sea freight terminal · boosts industrial & commercial trade',
+  },
+  cruise_port: {
+    id: 'cruise_port',
+    label: 'Ferry & Cruise Port',
+    category: 'transit',
+    uiCategory: 'transit',
+    cost: 840,
+    upkeep: 48,
+    footprint: 2,
+    powerOutput: 0,
+    waterOutput: 0,
+    requiresWaterEdge: true,
+    serviceKind: 'transit',
+    serviceRadius: 20,
+    pollution: 0.02,
+    noise: 0.14,
+    milestone: 'village',
+    summary: 'Waterfront passenger terminal · boosts tourism & happiness',
   },
   small_park: {
     id: 'small_park',
@@ -310,6 +503,23 @@ export const FACILITY_DEFS: Record<FacilityType, FacilityDef> = {
     noise: 0,
     milestone: 'city',
     summary: 'Grand park & fountain (2x2)',
+  },
+  botanical_plaza: {
+    id: 'botanical_plaza',
+    label: 'Botanical Conservatory',
+    category: 'parks',
+    uiCategory: 'parks',
+    cost: 760,
+    upkeep: 38,
+    footprint: 2,
+    powerOutput: 0,
+    waterOutput: 0,
+    serviceKind: 'park',
+    serviceRadius: 15,
+    pollution: -0.52,
+    noise: 0,
+    milestone: 'town',
+    summary: 'Glasshouse garden dome · strong land value & clean air',
   },
   city_hall: {
     id: 'city_hall',
@@ -362,6 +572,23 @@ export const FACILITY_DEFS: Record<FacilityType, FacilityDef> = {
     milestone: 'metropolis',
     summary: 'Major landmark (2x2), crowd noise',
   },
+  observation_tower: {
+    id: 'observation_tower',
+    label: 'Skyline Tower',
+    category: 'parks',
+    uiCategory: 'landmarks',
+    cost: 1900,
+    upkeep: 85,
+    footprint: 1,
+    powerOutput: 0,
+    waterOutput: 0,
+    serviceKind: 'landmark',
+    serviceRadius: 21,
+    pollution: 0,
+    noise: 0.08,
+    milestone: 'metropolis',
+    summary: 'Iconic observation spire · boosts commercial & tourism',
+  },
 };
 
 export const VALID_FACILITY_TYPES = Object.keys(FACILITY_DEFS) as FacilityType[];
@@ -374,6 +601,11 @@ export interface FacilityRecord {
   footprint: 1 | 2;
   yaw: number;
   active: boolean; // false if closed down in Classic negative-treasury crisis
+  manualDisabled?: boolean; // true if player paused it in the building pop-up
+}
+
+export function isFacilityOperational(f: Pick<FacilityRecord, 'active' | 'manualDisabled'>): boolean {
+  return f.active && !f.manualDisabled;
 }
 
 export function getFacilityCells(f: Pick<FacilityRecord, 'gx' | 'gz' | 'footprint'>): Array<{ gx: number; gz: number }> {
@@ -436,7 +668,11 @@ export function canPlaceFacility(
       const cx = gx + dx;
       const cz = gz + dz;
       if (!isValidCell(cx, cz)) return { valid: false, reason: 'Out of map bounds.' };
-      if (!isCellBuildable(heights, cx, cz)) {
+      if (def.requiresWater) {
+        if (!isWaterCell(heights, cx, cz)) {
+          return { valid: false, reason: `${def.label} must be placed on river, lake, or sea water.` };
+        }
+      } else if (!isCellBuildable(heights, cx, cz)) {
         return { valid: false, reason: 'Terrain is water or too steep.' };
       }
       if (roads[cellIndex(cx, cz)] !== ROAD_NONE) {
@@ -449,7 +685,7 @@ export function canPlaceFacility(
   }
 
   if (def.requiresWaterEdge && !touchesWater(heights, gx, gz, def.footprint)) {
-    return { valid: false, reason: 'Water pump must touch river or lake water.' };
+    return { valid: false, reason: `${def.label} must touch river, lake, or coastal water.` };
   }
 
   return { valid: true };
@@ -499,11 +735,13 @@ export function placeFacility(
   const def = FACILITY_DEFS[type];
   const cells = getFacilityCells({ gx, gz, footprint: def.footprint });
 
-  // Clear zones, buildings, and trees underneath; softly flatten ground
+  // Clear zones, buildings, and trees underneath; softly flatten land ground
   for (let i = 0; i < cells.length; i++) {
     const c = cells[i];
     zones[cellIndex(c.gx, c.gz)] = 0;
-    softFlattenCell(terrain.heights, c.gx, c.gz, 0.55);
+    if (!def.requiresWater) {
+      softFlattenCell(terrain.heights, c.gx, c.gz, 0.55);
+    }
   }
   removeTreesAtCells(terrain, cells);
   const bRes = removeBuildingsAtCells(buildings, cells);
@@ -649,6 +887,42 @@ function fCyl(
   return colorGeo(g, colorHex);
 }
 
+function fIco(
+  r: number,
+  x: number,
+  y: number,
+  z: number,
+  colorHex: number,
+  scaleY = 1
+): THREE.BufferGeometry {
+  const g = new THREE.IcosahedronGeometry(r, 0);
+  if (scaleY !== 1) g.scale(1, scaleY, 1);
+  g.translate(x, y, z);
+  return colorGeo(g, colorHex);
+}
+
+function fPineTree(x: number, y: number, z: number, scale = 1): THREE.BufferGeometry[] {
+  const parts: THREE.BufferGeometry[] = [];
+  const trunk = new THREE.CylinderGeometry(0.022 * scale, 0.036 * scale, 0.22 * scale, 6);
+  trunk.translate(x, y + 0.11 * scale, z);
+  parts.push(colorGeo(trunk, 0x6b4b34));
+
+  const c1 = new THREE.ConeGeometry(0.16 * scale, 0.26 * scale, 6);
+  c1.translate(x, y + 0.28 * scale, z);
+  parts.push(colorGeo(c1, 0x29873d));
+
+  const c2 = new THREE.ConeGeometry(0.125 * scale, 0.22 * scale, 6);
+  c2.rotateY(0.45);
+  c2.translate(x, y + 0.42 * scale, z);
+  parts.push(colorGeo(c2, 0x359c46));
+
+  const c3 = new THREE.ConeGeometry(0.085 * scale, 0.18 * scale, 6);
+  c3.rotateY(0.9);
+  c3.translate(x, y + 0.54 * scale, z);
+  parts.push(colorGeo(c3, 0x45b550));
+  return parts;
+}
+
 function fSphere(
   r: number,
   x: number,
@@ -657,7 +931,7 @@ function fSphere(
   colorHex: number,
   scaleY = 1
 ): THREE.BufferGeometry {
-  const g = new THREE.SphereGeometry(r, 14, 10);
+  const g = new THREE.SphereGeometry(r, 12, 8);
   if (scaleY !== 1) g.scale(1, scaleY, 1);
   g.translate(x, y, z);
   return colorGeo(g, colorHex);
@@ -880,36 +1154,42 @@ function buildFacilityGeometry(type: FacilityType): THREE.BufferGeometry {
       break;
 
     case 'small_park':
-      p.push(fBevelBox(0.92, 0.33, 0.92, 0, fBot, 0, 0x71b567, 0.012));
-      p.push(fBox(0.22, 0.055, 0.88, 0, 0.04, 0, 0xd8d1c2));
-      p.push(fBox(0.88, 0.055, 0.22, 0, 0.04, 0, 0xd8d1c2));
-      p.push(fCyl(0.032, 0.048, 0.24, 12, -0.26, 0.05, -0.26, 0x6d513c));
-      p.push(fSphere(0.16, -0.26, 0.34, -0.26, 0x448255, 1.15));
-      p.push(fCyl(0.03, 0.044, 0.22, 12, 0.26, 0.05, 0.26, 0x6d513c));
-      p.push(fSphere(0.145, 0.26, 0.31, 0.26, 0x589c60, 1.1));
-      p.push(fBevelBox(0.18, 0.04, 0.07, 0.24, 0.09, -0.18, 0x9c6b43, 0.008));
-      p.push(fBevelBox(0.18, 0.04, 0.07, -0.24, 0.09, 0.18, 0x9c6b43, 0.008));
+      p.push(fBevelBox(0.94, 0.33, 0.94, 0, fBot, 0, 0x6ec94a, 0.012));
+      p.push(fBox(0.2, 0.055, 0.9, 0, 0.04, 0, 0xe5dfd1));
+      p.push(fBox(0.9, 0.055, 0.2, 0, 0.04, 0, 0xe5dfd1));
+      p.push(...fPineTree(-0.27, 0.05, -0.27, 0.92));
+      p.push(...fPineTree(0.27, 0.05, -0.26, 0.78));
+      p.push(fCyl(0.028, 0.042, 0.2, 6, 0.26, 0.05, 0.26, 0x6b4b34));
+      p.push(fIco(0.145, 0.26, 0.3, 0.26, 0x4eb848, 1.05));
+      p.push(fBevelBox(0.18, 0.04, 0.07, -0.24, 0.09, 0.19, 0x9c6b43, 0.008));
+      p.push(fBevelBox(0.18, 0.04, 0.07, 0.24, 0.09, -0.14, 0x9c6b43, 0.008));
       break;
 
     case 'large_park':
-      p.push(fBevelBox(1.86, 0.34, 1.86, 0, fBot, 0, 0x6eb563, 0.016));
-      p.push(fBox(0.28, 0.05, 1.8, 0, 0.04, 0, 0xd8d1c2));
-      p.push(fBox(1.8, 0.05, 0.28, 0, 0.04, 0, 0xd8d1c2));
+      p.push(fBevelBox(1.9, 0.34, 1.9, 0, fBot, 0, 0x6bc746, 0.016));
+      p.push(fBox(0.26, 0.05, 1.84, 0, 0.04, 0, 0xe5dfd1));
+      p.push(fBox(1.84, 0.05, 0.26, 0, 0.04, 0, 0xe5dfd1));
+      // Sculpted park pond & bright blue fountain centerpiece
       p.push(
         fLathe(
-          [[0.44, 0], [0.46, 0.12], [0.38, 0.14], [0.36, 0.07], [0.12, 0.07], [0.1, 0.28], [0.24, 0.31], [0.06, 0.34], [0.04, 0.48], [0, 0.52]],
-          24,
+          [[0.46, 0], [0.49, 0.11], [0.41, 0.13], [0.39, 0.06], [0.11, 0.06], [0.09, 0.27], [0.22, 0.3], [0.06, 0.33], [0.04, 0.46], [0, 0.5]],
+          16,
           0,
           0.06,
           0,
-          0xe2ddd2
+          0xe8e3d8
         )
       );
-      p.push(fCyl(0.35, 0.35, 0.06, 24, 0, 0.12, 0, 0x4ea6d6));
-      for (const [tx, tz] of [[-0.64, -0.64], [0.64, -0.64], [-0.64, 0.64], [0.64, 0.64]]) {
-        p.push(fCyl(0.05, 0.075, 0.32, 12, tx, 0.06, tz, 0x6d513c));
-        p.push(fSphere(0.24, tx, 0.48, tz, 0x417d52, 1.12));
-        p.push(fSphere(0.17, tx + 0.08, 0.54, tz - 0.06, 0x529662, 1.0));
+      p.push(fCyl(0.39, 0.39, 0.06, 16, 0, 0.11, 0, 0x358be6));
+      for (const [tx, tz, sc] of [
+        [-0.68, -0.68, 1.25],
+        [-0.45, -0.72, 0.95],
+        [0.68, -0.66, 1.2],
+        [-0.66, 0.66, 1.15],
+        [0.68, 0.66, 1.25],
+        [0.44, 0.72, 0.92],
+      ] as Array<[number, number, number]>) {
+        p.push(...fPineTree(tx, 0.06, tz, sc));
       }
       for (const [bx, bz] of [[-0.5, -0.24], [0.5, -0.24], [-0.5, 0.24], [0.5, 0.24]]) {
         p.push(fBevelBox(0.2, 0.05, 0.08, bx, 0.08, bz, 0x9c6b43, 0.008));
@@ -1043,6 +1323,153 @@ function buildFacilityGeometry(type: FacilityType): THREE.BufferGeometry {
         p.push(fBevelBox(0.22, 0.12, 0.07, lx, 0.94, lz, 0xfff3c4, 0.01));
       }
       break;
+
+    case 'offshore_wind':
+      // Yellow offshore monopile jacket sitting on water + tall white turbine mast
+      p.push(fCyl(0.2, 0.24, 0.45, 16, 0, -0.34, 0, 0xe0a11b));
+      p.push(fCyl(0.24, 0.24, 0.05, 16, 0, 0.08, 0, 0xd97706));
+      p.push(fLathe([[0.095, 0], [0.075, 0.35], [0.052, 1.0], [0.04, 1.38]], 18, 0, 0.12, 0, 0xf3f6fa));
+      p.push(fSphere(0.088, 0, 1.48, 0.02, 0xe2e8f0, 0.88));
+      p.push(fCyl(0.055, 0.075, 0.16, 14, 0, 1.41, 0.05, 0xd8e0e8));
+      break;
+
+    case 'geothermal_plant':
+      // Dual-dome steam turbine hall, condenser racks & cooling plumes (2x2)
+      p.push(fBevelBox(1.88, 0.36, 1.88, 0, fBot, 0, 0x6c757e, 0.02));
+      p.push(fBevelBox(1.2, 0.44, 0.9, -0.22, 0.08, 0.28, 0xd9e2ec, 0.018));
+      p.push(fBevelBox(1.26, 0.08, 0.96, -0.22, 0.52, 0.28, 0x3b6e8c, 0.014));
+      for (const tx of [-0.52, -0.08, 0.36]) {
+        p.push(fCyl(0.14, 0.16, 0.52, 16, tx, 0.08, -0.44, 0xb8c2cc));
+        p.push(fCyl(0.11, 0.14, 0.14, 16, tx, 0.6, -0.44, 0x567a94));
+      }
+      // Steam separator spheres & metallic piping
+      p.push(fSphere(0.22, 0.54, 0.36, 0.28, 0xd4dce6));
+      p.push(fCyl(0.05, 0.05, 0.42, 12, 0.54, 0.08, 0.28, 0x64748b));
+      p.push(fBox(0.9, 0.07, 0.07, 0.1, 0.22, -0.1, 0x94a3b8));
+      break;
+
+    case 'water_treatment':
+      // Clarifier circular settling basins, filtration gallery & pump house (2x2)
+      p.push(fBevelBox(1.88, 0.35, 1.88, 0, fBot, 0, 0x7b8894, 0.018));
+      for (const [bx, bz] of [[-0.44, -0.34], [0.44, -0.34]]) {
+        p.push(fCyl(0.38, 0.41, 0.22, 24, bx, 0.07, bz, 0xcbd5e1));
+        p.push(fCyl(0.32, 0.32, 0.08, 24, bx, 0.23, bz, 0x38bdf8));
+        p.push(fBox(0.68, 0.04, 0.06, bx, 0.29, bz, 0xe2e8f0));
+      }
+      p.push(fBevelBox(1.48, 0.38, 0.54, 0, 0.07, 0.48, 0xe8eff5, 0.016));
+      p.push(fBevelBox(1.52, 0.08, 0.58, 0, 0.45, 0.48, 0x2c789e, 0.012));
+      p.push(fCyl(0.11, 0.11, 0.46, 14, -0.52, 0.07, 0.15, 0x64a3c7));
+      break;
+
+    case 'library':
+      // Warm civic stone library with arched glass entry & copper skylight rotunda (1x1)
+      p.push(fBevelBox(0.9, 0.34, 0.9, 0, fBot, 0, 0x8d958c, 0.015));
+      p.push(fBevelBox(0.76, 0.42, 0.66, 0, 0.06, 0, 0xe6dccb, 0.015));
+      p.push(fGableRoof(0.82, 0.18, 0.72, 0, 0.48, 0, 0x4c6b78));
+      p.push(fBevelBox(0.34, 0.34, 0.16, 0, 0.06, 0.32, 0x699bc4, 0.01));
+      p.push(fCyl(0.14, 0.16, 0.12, 16, 0, 0.54, -0.02, 0xd8cfc0));
+      p.push(fSphere(0.14, 0, 0.66, -0.02, 0x5c8c84, 0.65));
+      break;
+
+    case 'high_school':
+      // Brick campus wings, central gymnasium dome & outdoor running track (2x2)
+      p.push(fBevelBox(1.9, 0.35, 1.9, 0, fBot, 0, 0x809479, 0.018));
+      p.push(fBevelBox(1.64, 0.48, 0.56, 0, 0.07, -0.48, 0xb85e46, 0.016));
+      p.push(fGableRoof(1.7, 0.2, 0.62, 0, 0.55, -0.48, 0x495b6e));
+      p.push(fBevelBox(0.46, 0.42, 0.64, -0.56, 0.07, 0.12, 0xc46b52, 0.014));
+      p.push(fGableRoof(0.5, 0.15, 0.68, -0.56, 0.49, 0.12, 0x495b6e));
+      // Track & turf courtyard
+      p.push(fBevelBox(0.96, 0.06, 0.72, 0.3, 0.07, 0.34, 0xb55d47, 0.012));
+      p.push(fBevelBox(0.76, 0.07, 0.5, 0.3, 0.07, 0.34, 0x4ba153, 0.01));
+      break;
+
+    case 'recycling_center':
+      // Clean green sorting hall, solar skylight roof & color-coded bins (1x1)
+      p.push(fBevelBox(0.9, 0.34, 0.9, 0, fBot, 0, 0x7a857c, 0.015));
+      p.push(fBevelBox(0.72, 0.38, 0.54, 0, 0.06, -0.08, 0xdce8dc, 0.014));
+      p.push(fGableRoof(0.76, 0.16, 0.58, 0, 0.44, -0.08, 0x2e8555));
+      p.push(fBox(0.48, 0.03, 0.22, 0, 0.53, -0.02, 0x255a9e)); // roof solar strip
+      p.push(fBevelBox(0.18, 0.18, 0.18, -0.22, 0.06, 0.28, 0x3b82f6, 0.01));
+      p.push(fBevelBox(0.18, 0.18, 0.18, 0.0, 0.06, 0.28, 0x22c55e, 0.01));
+      p.push(fBevelBox(0.18, 0.18, 0.18, 0.22, 0.06, 0.28, 0xeab308, 0.01));
+      break;
+
+    case 'bus_depot':
+      // Transit maintenance garage, curved canopy & 3 parked yellow/blue commuter buses (1x1)
+      p.push(fBevelBox(0.9, 0.34, 0.9, 0, fBot, 0, 0x6d757e, 0.015));
+      p.push(fBevelBox(0.74, 0.32, 0.42, 0, 0.06, -0.18, 0xdbe3eb, 0.014));
+      p.push(fBevelBox(0.78, 0.07, 0.46, 0, 0.38, -0.18, 0x2c6eb5, 0.012));
+      for (const bx of [-0.24, 0, 0.24]) {
+        p.push(fBevelBox(0.14, 0.14, 0.3, bx, 0.06, 0.22, 0x3b82f6, 0.01));
+        p.push(fBox(0.12, 0.05, 0.22, bx, 0.15, 0.22, 0xeef5fc));
+      }
+      break;
+
+    case 'metro_station':
+      // Sleek glazed transit entrance pavilion with signature teal/blue "M" arch (1x1)
+      p.push(fBevelBox(0.9, 0.34, 0.9, 0, fBot, 0, 0x9aa2ab, 0.015));
+      p.push(fBevelBox(0.72, 0.12, 0.72, 0, 0.06, 0, 0xcbd2d9, 0.012));
+      p.push(fCyl(0.28, 0.32, 0.28, 20, 0, 0.18, -0.04, 0x76b1d4));
+      p.push(fSphere(0.28, 0, 0.46, -0.04, 0x8cc8eb, 0.55));
+      p.push(fBevelBox(0.32, 0.26, 0.08, 0, 0.18, 0.3, 0x1d4ed8, 0.01));
+      p.push(fCyl(0.025, 0.03, 0.54, 10, 0.34, 0.18, 0.32, 0x334155));
+      p.push(fSphere(0.065, 0.34, 0.74, 0.32, 0x38bdf8));
+      break;
+
+    case 'cargo_harbor':
+      // Timber/concrete wharf apron, stacked shipping containers, warehouse & yellow gantry crane (2x2)
+      p.push(fBevelBox(1.9, 0.38, 1.9, 0, fBot, 0, 0x6c727a, 0.02));
+      p.push(fBevelBox(1.78, 0.12, 1.78, 0, 0.09, 0, 0x8d959e, 0.014));
+      // Freight warehouse
+      p.push(fBevelBox(1.1, 0.42, 0.62, -0.24, 0.21, -0.44, 0xcbd5e1, 0.014));
+      p.push(fGableRoof(1.14, 0.14, 0.66, -0.24, 0.63, -0.44, 0x475569));
+      // Stacked colorful ISO containers
+      p.push(fBox(0.42, 0.16, 0.2, -0.44, 0.21, 0.22, 0xdc2626));
+      p.push(fBox(0.42, 0.16, 0.2, -0.44, 0.37, 0.22, 0x2563eb));
+      p.push(fBox(0.42, 0.16, 0.2, -0.44, 0.21, 0.46, 0xd97706));
+      p.push(fBox(0.42, 0.16, 0.2, 0.04, 0.21, 0.34, 0x059669));
+      // Iconic Yellow Maritime Gantry Crane
+      for (const [cx, cz] of [[0.38, 0.04], [0.74, 0.04], [0.38, 0.56], [0.74, 0.56]]) {
+        p.push(fCyl(0.032, 0.04, 0.92, 10, cx, 0.21, cz, 0xeab308));
+      }
+      p.push(fBox(0.48, 0.1, 0.96, 0.56, 1.08, 0.32, 0xfacc15));
+      p.push(fBox(0.14, 0.14, 0.22, 0.56, 1.18, 0.26, 0xfef08a));
+      break;
+
+    case 'cruise_port':
+      // Architectural wave-roof waterfront passenger terminal, promenade & boarding pier (2x2)
+      p.push(fBevelBox(1.9, 0.36, 1.9, 0, fBot, 0, 0x7e8a96, 0.02));
+      p.push(fBevelBox(1.76, 0.1, 1.76, 0, 0.08, 0, 0xdad4c8, 0.014));
+      p.push(fBevelBox(1.42, 0.42, 0.72, 0, 0.18, -0.28, 0x7fb4d4, 0.016));
+      p.push(fSphere(0.72, 0, 0.62, -0.28, 0xf8fafc, 0.32));
+      // Boarding promenade & gangway canopies
+      p.push(fBevelBox(0.32, 0.08, 0.74, -0.42, 0.18, 0.44, 0xc29867, 0.01));
+      p.push(fBevelBox(0.32, 0.08, 0.74, 0.42, 0.18, 0.44, 0xc29867, 0.01));
+      p.push(fBox(0.24, 0.16, 0.58, 0, 0.22, 0.38, 0x38bdf8));
+      break;
+
+    case 'botanical_plaza':
+      // Lush glass botanical dome conservatory surrounded by faceted gardens & pines (2x2)
+      p.push(fBevelBox(1.9, 0.34, 1.9, 0, fBot, 0, 0x6bc746, 0.016));
+      p.push(fBox(1.78, 0.05, 0.22, 0, 0.05, 0, 0xe5dfd1));
+      p.push(fBox(0.22, 0.05, 1.78, 0, 0.05, 0, 0xe5dfd1));
+      p.push(fCyl(0.54, 0.6, 0.18, 12, 0, 0.06, 0, 0xede7dc));
+      p.push(fIco(0.55, 0, 0.28, 0, 0x94d9f7, 0.92));
+      p.push(fCyl(0.06, 0.08, 0.14, 8, 0, 0.74, 0, 0xf8fafc));
+      for (const [fx, fz] of [[-0.64, -0.64], [0.64, -0.64], [-0.64, 0.64], [0.64, 0.64]]) {
+        p.push(...fPineTree(fx, 0.06, fz, 1.05));
+        p.push(fIco(0.14, fx * 0.72, 0.18, fz * 0.72, 0xf43f5e, 0.78));
+      }
+      break;
+
+    case 'observation_tower':
+      // Sleek futuristic observation needle with sky-deck pod & spire (1x1)
+      p.push(fCyl(0.36, 0.42, 0.36, 20, 0, fBot, 0, 0x8f9aa6));
+      p.push(fBevelBox(0.68, 0.24, 0.68, 0, 0.06, 0, 0x7cb0cc, 0.015));
+      p.push(fLathe([[0.16, 0], [0.095, 0.6], [0.075, 1.4], [0.06, 2.0]], 20, 0, 0.28, 0, 0xe8eef5));
+      p.push(fLathe([[0.08, 0], [0.28, 0.08], [0.3, 0.18], [0.16, 0.26], [0.06, 0.28]], 24, 0, 1.72, 0, 0x38bdf8));
+      p.push(fCyl(0.012, 0.04, 0.72, 12, 0, 2.0, 0, 0xf8fafc));
+      break;
   }
   return mergeFacilityParts(p);
 }
@@ -1107,15 +1534,15 @@ export class FacilityRenderer {
 
     this.mat = new THREE.MeshStandardMaterial({
       vertexColors: true,
-      roughness: 0.72,
+      roughness: 0.68,
       metalness: 0.08,
-      flatShading: false,
+      flatShading: true,
     });
     this.inactiveMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
       color: 0x8a8f96,
-      roughness: 0.88,
-      flatShading: false,
+      roughness: 0.86,
+      flatShading: true,
     });
 
     this.rotorGeo = buildAirfoilRotorGeometry();
@@ -1123,7 +1550,7 @@ export class FacilityRenderer {
       color: 0xf8fafc,
       roughness: 0.48,
       metalness: 0.1,
-      flatShading: false,
+      flatShading: true,
     });
 
     for (const type of VALID_FACILITY_TYPES) {
@@ -1182,16 +1609,19 @@ export class FacilityRenderer {
         );
       }
 
-      const mesh = new THREE.Mesh(geo, f.active ? this.mat : this.inactiveMat);
-      mesh.position.set(base.x + offset, y - 0.02, base.z + offset);
+      const mesh = new THREE.Mesh(geo, isFacilityOperational(f) ? this.mat : this.inactiveMat);
+      const def = FACILITY_DEFS[f.type];
+      const baseHeight = def.requiresWater ? Math.max(WATER_LEVEL, y) : y;
+      mesh.position.set(base.x + offset, baseHeight - 0.02, base.z + offset);
       mesh.rotation.y = f.yaw;
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       this.meshGroup.add(mesh);
 
-      if (f.type === 'wind_turbine') {
+      if (f.type === 'wind_turbine' || f.type === 'offshore_wind') {
         const rotor = new THREE.Mesh(this.rotorGeo, this.rotorMat);
-        rotor.position.set(base.x + offset, y + 1.38, base.z + offset + 0.15);
+        const hubY = f.type === 'offshore_wind' ? baseHeight + 1.48 : baseHeight + 1.38;
+        rotor.position.set(base.x + offset, hubY, base.z + offset + 0.15);
         rotor.rotation.z = f.id * 1.1;
         this.meshGroup.add(rotor);
         this.rotors.push(rotor);
@@ -1212,7 +1642,8 @@ export class FacilityRenderer {
     const def = FACILITY_DEFS[type];
     const base = cellToWorld(cell.gx, cell.gz);
     const offset = def.footprint === 2 ? CELL_SIZE * 0.5 : 0;
-    const y = getCellHeight(heights, cell.gx, cell.gz) + 0.14;
+    const rawH = getCellHeight(heights, cell.gx, cell.gz);
+    const y = (def.requiresWater ? Math.max(WATER_LEVEL, rawH) : rawH) + 0.14;
     const m = new THREE.Mesh(
       def.footprint === 2 ? this.ghostGeo2 : this.ghostGeo1,
       valid ? this.ghostValidMat : this.ghostInvalidMat

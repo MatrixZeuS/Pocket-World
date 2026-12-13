@@ -15,9 +15,9 @@ const GradeVignetteTiltShiftShader = {
     uFocusBand: { value: 0.2 },
     uBlurAmount: { value: 0.0024 },
     uAspect: { value: 1.5 },
-    uSaturation: { value: 1.06 },
+    uSaturation: { value: 1.15 },
     uNightFactor: { value: 0.0 },
-    uVignetteStrength: { value: 0.16 },
+    uVignetteStrength: { value: 0.09 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -61,19 +61,20 @@ const GradeVignetteTiltShiftShader = {
         }
       }
 
-      // Gentle warm-day / cool-night color grade
-      vec3 dayTint = vec3(1.03, 1.01, 0.96);
-      vec3 nightTint = vec3(0.91, 0.96, 1.08);
+      // Crisp sunlit day / cool-night color grade + micro-contrast S-curve
+      vec3 dayTint = vec3(1.02, 1.02, 0.99);
+      vec3 nightTint = vec3(0.90, 0.96, 1.09);
       rgb *= mix(dayTint, nightTint, clamp(uNightFactor, 0.0, 1.0));
 
       float luma = dot(rgb, vec3(0.299, 0.587, 0.114));
-      float sat = uEnableTiltShift > 0.5 ? 1.16 : uSaturation;
+      float sat = uEnableTiltShift > 0.5 ? 1.2 : uSaturation;
       rgb = mix(vec3(luma), rgb, sat);
+      rgb = mix(rgb, rgb * rgb * (3.0 - 2.0 * clamp(rgb, 0.0, 1.0)), 0.14);
 
       // Soft cinematic edge vignette (keeps center crisp and UI clear)
       vec2 centered = (vUv - 0.5) * vec2(1.0, 0.92);
       float vigDist = length(centered);
-      float vig = 1.0 - smoothstep(0.42, 0.96, vigDist) * uVignetteStrength;
+      float vig = 1.0 - smoothstep(0.45, 0.98, vigDist) * uVignetteStrength;
       rgb *= vig;
 
       gl_FragColor = vec4(max(rgb, vec3(0.0)), base.a);
@@ -148,31 +149,41 @@ export class CityPostProcessing {
     const halfW = Math.max(1, Math.floor(this.width * 0.5));
     const halfH = Math.max(1, Math.floor(this.height * 0.5));
     const ssaoPass = new SSAOPass(this.scene, this.camera, halfW, halfH, 16);
-    ssaoPass.kernelRadius = 0.55;
+    ssaoPass.kernelRadius = 0.54;
     ssaoPass.minDistance = 0.001;
-    ssaoPass.maxDistance = 0.08;
+    ssaoPass.maxDistance = 0.082;
     ssaoPass.enabled = false;
 
-    // Exclude transparent non-alphaTested overlays/FX quads from SSAO normal buffer
+    // Exclude transparent non-alphaTested overlays/FX quads from SSAO normal buffer (cached every 30 frames)
     const ssaoInternal = ssaoPass as unknown as {
       overrideVisibility?: () => void;
     };
     if (typeof ssaoInternal.overrideVisibility === 'function') {
       const origOverride = ssaoInternal.overrideVisibility.bind(ssaoPass);
+      const cachedTransparent: THREE.Object3D[] = [];
+      let cacheCountdown = 0;
       ssaoInternal.overrideVisibility = () => {
         origOverride();
-        this.scene.traverse((obj) => {
-          if (!obj.visible) return;
-          const mat = (obj as THREE.Mesh).material;
-          if (
-            mat &&
-            !Array.isArray(mat) &&
-            mat.transparent &&
-            !(mat as THREE.MeshStandardMaterial).alphaTest
-          ) {
-            obj.visible = false;
-          }
-        });
+        if (cacheCountdown <= 0) {
+          cachedTransparent.length = 0;
+          cacheCountdown = 30;
+          this.scene.traverse((obj) => {
+            const mat = (obj as THREE.Mesh).material;
+            if (
+              mat &&
+              !Array.isArray(mat) &&
+              mat.transparent &&
+              !(mat as THREE.MeshStandardMaterial).alphaTest
+            ) {
+              cachedTransparent.push(obj);
+            }
+          });
+        } else {
+          cacheCountdown--;
+        }
+        for (let i = 0; i < cachedTransparent.length; i++) {
+          cachedTransparent[i].visible = false;
+        }
       };
     }
 
@@ -180,7 +191,7 @@ export class CityPostProcessing {
       new THREE.Vector2(this.width, this.height),
       0.24,
       0.38,
-      0.85
+      0.9
     );
     bloomPass.enabled = false;
 
@@ -258,13 +269,13 @@ export class CityPostProcessing {
     }
 
     const useSsao = options.allowSsao;
-    const bloomDrive = Math.max(options.nightFactor, options.rainFactor * 0.35);
-    const useBloom = options.allowNightBloom && bloomDrive > 0.08;
+    const bloomDrive = Math.max(options.nightFactor, options.rainFactor * 0.35, 0.25);
+    const useBloom = options.allowNightBloom;
     const useTiltShift = options.miniatureLook;
 
     this.ssaoPass.enabled = useSsao;
     this.bloomPass.enabled = useBloom;
-    this.bloomPass.strength = 0.25 * Math.min(1, bloomDrive * 1.15);
+    this.bloomPass.strength = 0.08 + 0.24 * Math.min(1, bloomDrive * 1.15);
 
     this.gradePass.uniforms.uEnableTiltShift.value = useTiltShift ? 1.0 : 0.0;
     this.gradePass.uniforms.uNightFactor.value = options.nightFactor;
