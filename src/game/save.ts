@@ -8,7 +8,9 @@ import {
   DEFAULT_TAX_RATES,
   DriveSide,
   GRID_SIZE,
+  GUIDED_STARTING_TREASURY,
   HEIGHT_QUANT_SCALE,
+  LEGACY_SAVE_STORAGE_KEYS,
   MAX_BUILDINGS,
   MAX_FACILITIES,
   MAX_HEIGHT,
@@ -29,9 +31,21 @@ import {
   FacilityType,
   VALID_FACILITY_TYPES,
 } from './facilities';
-import { ROAD_HIGHWAY } from './roads';
+import { ROAD_HIGHWAY, ROAD_STREET } from './roads';
 import { SimSpeed, SimState, createInitialSimState } from './sim';
-import { TerrainState, cellIndex, generateTerrain, isValidCell } from './terrain';
+import {
+  STARTER_ROAD_ENTRY_CELLS,
+  TerrainState,
+  cellIndex,
+  generateStarterTerrain,
+  generateTerrain,
+  isValidCell,
+} from './terrain';
+import {
+  DEFAULT_FREE_TUTORIAL_STATE,
+  TutorialState,
+  createInitialGuidedTutorialState,
+} from './unlocks';
 import { ZONE_IND_HIGH, ZONE_RES_LOW } from './zones';
 
 export interface CityWorldData {
@@ -46,6 +60,7 @@ export interface CityWorldData {
   nextBuildingId: number;
   nextFacilityId: number;
   sim: SimState;
+  tutorialState: TutorialState;
   muted: boolean;
   volume: number;
   settings: CitySettings;
@@ -72,9 +87,12 @@ export interface CompactCitySave {
   simDay: number;
   totalDays: number;
   dayTime: number;
+  simTickCounter?: number;
   speed: SimSpeed;
   mode: GameMode;
   sandbox: boolean;
+  starter?: boolean;
+  tutorialState?: TutorialState;
   negativeMonths: number;
   taxRates: TaxRates;
   serviceBudgetPct: number;
@@ -143,7 +161,38 @@ export function createNewCityWorld(
     treasury: STARTING_TREASURY,
     nextBuildingId: 1,
     nextFacilityId: 1,
-    sim: createInitialSimState(mode, sandbox),
+    sim: createInitialSimState(mode, sandbox, false),
+    tutorialState: { ...DEFAULT_FREE_TUTORIAL_STATE },
+    muted: false,
+    volume: 0.45,
+    settings: { ...DEFAULT_CITY_SETTINGS },
+  };
+}
+
+export function createGuidedStarterWorld(
+  seed: string,
+  mode: GameMode = 'relaxed',
+  sandbox = false
+): CityWorldData {
+  const terrain = generateStarterTerrain(seed);
+  const roads = new Uint8Array(TOTAL_CELLS);
+  for (let i = 0; i < STARTER_ROAD_ENTRY_CELLS.length; i++) {
+    const c = STARTER_ROAD_ENTRY_CELLS[i];
+    roads[cellIndex(c.gx, c.gz)] = ROAD_STREET;
+  }
+  return {
+    terrain,
+    roads,
+    flyovers: new Uint8Array(TOTAL_CELLS),
+    seaLanes: new Uint8Array(TOTAL_CELLS),
+    zones: new Uint8Array(TOTAL_CELLS),
+    buildings: [],
+    facilities: [],
+    treasury: GUIDED_STARTING_TREASURY,
+    nextBuildingId: 1,
+    nextFacilityId: 1,
+    sim: createInitialSimState(mode, sandbox, true),
+    tutorialState: createInitialGuidedTutorialState(),
     muted: false,
     volume: 0.45,
     settings: { ...DEFAULT_CITY_SETTINGS },
@@ -169,9 +218,12 @@ export function serializeCitySave(data: CityWorldData): CompactCitySave {
     simDay: data.sim.day,
     totalDays: data.sim.totalDays,
     dayTime: Number(data.sim.dayTime.toFixed(4)),
+    simTickCounter: data.sim.tickCounter,
     speed: data.sim.speed,
     mode: data.sim.mode,
     sandbox: data.sim.sandbox,
+    starter: data.sim.starter,
+    tutorialState: { ...data.tutorialState },
     negativeMonths: data.sim.negativeMonths,
     taxRates: { ...data.sim.taxRates },
     serviceBudgetPct: data.sim.serviceBudgetPct,
@@ -231,7 +283,7 @@ export function validateAndDecodeCitySave(rawObj: unknown): CityWorldData | null
   if (!rawObj || typeof rawObj !== 'object') return null;
   const raw = rawObj as Partial<CompactCitySave>;
 
-  if (raw.version !== SAVE_VERSION) return null;
+  if (raw.version !== SAVE_VERSION && raw.version !== 5 && raw.version !== 4) return null;
   if (typeof raw.seed !== 'string' || raw.seed.trim().length === 0 || raw.seed.length > 64) {
     return null;
   }
@@ -276,7 +328,26 @@ export function validateAndDecodeCitySave(rawObj: unknown): CityWorldData | null
     if (treeBytes[i] !== 0 && treeBytes[i] !== 1) return null;
   }
 
-  const baseTerrain = generateTerrain(raw.seed);
+  const parsedTutorialState: TutorialState =
+    raw.version === 4 || !raw.tutorialState || typeof raw.tutorialState !== 'object'
+      ? { ...DEFAULT_FREE_TUTORIAL_STATE }
+      : {
+          status:
+            raw.tutorialState.status === 'not_started' ||
+            raw.tutorialState.status === 'in_progress' ||
+            raw.tutorialState.status === 'completed' ||
+            raw.tutorialState.status === 'skipped'
+              ? raw.tutorialState.status
+              : 'completed',
+          stepId: typeof raw.tutorialState.stepId === 'string' ? raw.tutorialState.stepId : undefined,
+          startMode: raw.tutorialState.startMode === 'guided' ? 'guided' : 'free',
+        };
+  const isStarterSave = raw.version >= 5 && Boolean(raw.starter);
+
+  const baseTerrain =
+    parsedTutorialState.startMode === 'guided'
+      ? generateStarterTerrain(raw.seed)
+      : generateTerrain(raw.seed);
   const trees = baseTerrain.trees.filter((t) => treeBytes[cellIndex(t.gx, t.gz)] === 1);
 
   if (!Array.isArray(raw.buildings)) return null;
@@ -383,7 +454,7 @@ export function validateAndDecodeCitySave(rawObj: unknown): CityWorldData | null
   }
 
   const mode: GameMode = raw.mode === 'classic' ? 'classic' : 'relaxed';
-  const sim = createInitialSimState(mode, Boolean(raw.sandbox));
+  const sim = createInitialSimState(mode, Boolean(raw.sandbox), isStarterSave);
 
   if (typeof raw.simYear === 'number' && Number.isInteger(raw.simYear) && raw.simYear >= 1) {
     sim.year = raw.simYear;
@@ -409,6 +480,9 @@ export function validateAndDecodeCitySave(rawObj: unknown): CityWorldData | null
   }
   if (typeof raw.dayTime === 'number' && Number.isFinite(raw.dayTime)) {
     sim.dayTime = ((raw.dayTime % 1) + 1) % 1;
+  }
+  if (typeof raw.simTickCounter === 'number' && Number.isInteger(raw.simTickCounter) && raw.simTickCounter >= 0) {
+    sim.tickCounter = raw.simTickCounter;
   }
   if (raw.speed === 0 || raw.speed === 1 || raw.speed === 2 || raw.speed === 3) {
     sim.speed = raw.speed;
@@ -515,6 +589,7 @@ export function validateAndDecodeCitySave(rawObj: unknown): CityWorldData | null
     nextBuildingId,
     nextFacilityId,
     sim,
+    tutorialState: parsedTutorialState,
     muted: Boolean(raw.muted),
     volume:
       typeof raw.volume === 'number' && Number.isFinite(raw.volume)
@@ -539,10 +614,13 @@ export function validateAndDecodeCitySave(rawObj: unknown): CityWorldData | null
 
 export function loadCitySaveFromStorage(): CityWorldData {
   try {
-    const raw = window.localStorage.getItem(SAVE_STORAGE_KEY);
-    if (raw) {
-      const decoded = validateAndDecodeCitySave(JSON.parse(raw));
-      if (decoded) return decoded;
+    const keys = [SAVE_STORAGE_KEY, ...LEGACY_SAVE_STORAGE_KEYS];
+    for (let i = 0; i < keys.length; i++) {
+      const raw = window.localStorage.getItem(keys[i]);
+      if (raw) {
+        const decoded = validateAndDecodeCitySave(JSON.parse(raw));
+        if (decoded) return decoded;
+      }
     }
   } catch {
     // Fallback cleanly to a fresh seeded city

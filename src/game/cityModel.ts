@@ -909,7 +909,8 @@ export function stepCityFieldsSlice(
 
 export function computeUnlockedMilestones(
   population: number,
-  previouslyUnlocked: ReadonlyArray<MilestoneId> = ['hamlet']
+  previouslyUnlocked: ReadonlyArray<MilestoneId> = ['hamlet'],
+  starter = false
 ): {
   unlocked: MilestoneId[];
   newlyUnlocked: MilestoneDef | null;
@@ -918,9 +919,10 @@ export function computeUnlockedMilestones(
   let newlyUnlocked: MilestoneDef | null = null;
   for (let i = 0; i < MILESTONES.length; i++) {
     const m = MILESTONES[i];
-    if (population >= m.population && !set.has(m.id)) {
+    const threshold = starter && m.id === 'village' ? 100 : m.population;
+    if (population >= threshold && !set.has(m.id)) {
       set.add(m.id);
-      newlyUnlocked = m;
+      newlyUnlocked = starter && m.id === 'village' ? { ...m, population: threshold } : m;
     }
   }
   return {

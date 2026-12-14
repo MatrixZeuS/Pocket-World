@@ -14,19 +14,31 @@ import {
   DAY_NIGHT_CYCLE_DURATION_SEC,
   DEFAULT_CITY_POLICIES,
   GRID_SIZE,
+  GUIDED_FIRST_MILESTONE_POP,
+  GUIDED_STARTING_TREASURY,
   MAX_BRIDGE_LENGTH,
+  MAX_CITIZENS,
   MAX_HEIGHT,
   MAX_PEDESTRIANS,
+  MAX_SERVICE_REQUESTS,
   MAX_SHIPS,
   MAX_UNDO_STEPS,
   MAX_VEHICLES,
   PHONE_TEXTURE_MEMORY_BUDGET_MB,
   SAVE_VERSION,
   SIM_DAYS_PER_MONTH,
+  SIM_FIXED_DT,
   STARTING_TREASURY,
   TOTAL_CELLS,
   WATER_LEVEL,
 } from './constants';
+import {
+  CitizenPool,
+  EntitySlotAllocator,
+  ServiceRequestPool,
+  SpatialHash2D,
+  lerpAngleRad,
+} from './entityPools';
 import {
   estimateTextureGpuBytes,
   parseAssetManifest,
@@ -53,6 +65,7 @@ import {
   stepCityFieldsSlice,
   stepRoadComponentsBFS,
 } from './cityModel';
+import { GameEventBus } from './events';
 import {
   FACILITY_DEFS,
   FacilityRecord,
@@ -84,6 +97,7 @@ import {
   planSeaLaneStroke,
 } from './roads';
 import {
+  createGuidedStarterWorld,
   createNewCityWorld,
   parseAndValidateCitySaveJson,
   serializeCitySave,
@@ -92,13 +106,23 @@ import {
 import { createShowcaseCityWorld } from './showcase';
 import { createInitialSimState, recomputeCitySimulationNow, stepSimulation } from './sim';
 import {
+  STARTER_MEADOW_BOUNDS,
+  STARTER_ROAD_ENTRY_CELLS,
   cellIndex,
+  generateStarterTerrain,
   generateTerrain,
   getDirtyChunksForCells,
   isCellBuildable,
   isWaterCell,
   removeTreesAtCells,
+  verifyStarterMap,
 } from './terrain';
+import {
+  DEFAULT_FREE_TUTORIAL_STATE,
+  GUIDED_STARTING_TOOLS,
+  createInitialGuidedTutorialState,
+  getDockCategoryUnlockState,
+} from './unlocks';
 import {
   ZONE_COM_HIGH,
   ZONE_IND,
@@ -117,6 +141,7 @@ import {
   buildRoadGraph,
   findAStarRoute,
 } from './traffic';
+import { runSimulationSelfTest } from './selftest';
 import {
   computePopulationTrend,
   computeTexelSnappedShadowTarget,
@@ -1291,4 +1316,338 @@ test('Flyovers, automatic ramps, sea lanes, maritime ships, city policies, facil
   }
   assert.ok(maxH > 5.0 && maxH <= MAX_HEIGHT, `expected mountain peak >5m and <=${MAX_HEIGHT}m, got ${maxH}`);
 });
+
+test('Step T1: GameEventBus dispatches and logs all 12 onboarding events', () => {
+  const bus = new GameEventBus();
+  const seen: string[] = [];
+  const sampleBuilding = makeBuilding({ id: 1, zoneCode: ZONE_RES_LOW, gx: 65, gz: 68, residents: 10 });
+  const sampleFacility: FacilityRecord = {
+    id: 1,
+    type: 'small_park',
+    gx: 66,
+    gz: 68,
+    footprint: 1,
+    yaw: 0,
+    active: true,
+  };
+
+  const events: Array<[keyof import('./events').GameEventMap, unknown]> = [
+    ['cameraMoved', { rotated: true, zoomed: true, panned: false, yawRad: 0.5, distance: 45, target: { x: 0, z: 0 } }],
+    ['roadBuilt', { roadMode: 'street', length: 6, upgradeCount: 0, cells: [{ gx: 78, gz: 68 }] }],
+    ['zonePainted', { zoneType: 'res_low', zoneCode: ZONE_RES_LOW, count: 4, cells: [{ gx: 72, gz: 66 }] }],
+    ['powerConnected', { poweredCount: 4, powerCapacity: 18, powerDemand: 4, source: 'plant' }],
+    ['waterConnected', { wateredCount: 4, waterCapacity: 24, waterDemand: 4, source: 'pump' }],
+    ['buildingSpawned', { building: sampleBuilding, totalBuildings: 1 }],
+    ['serviceBuilt', { facility: sampleFacility, category: 'parks', serviceKind: 'small_park' }],
+    ['overlayOpened', { mode: 'power' }],
+    ['speedChanged', { speed: 2, previousSpeed: 1 }],
+    ['undoUsed', { action: 'undo' }],
+    ['milestoneReached', { milestone: { id: 'village', name: 'Village', population: 100, reward: 6000, unlockSummary: 'Avenue' }, population: 100 }],
+    ['problemDetected', { type: 'no_road_for_zone', gx: 70, gz: 70, message: 'Zones need a road within 2 tiles' }],
+  ];
+
+  for (const [name] of events) {
+    bus.on(name, () => seen.push(name));
+  }
+  for (const [name, payload] of events) {
+    bus.emit(name, payload as never);
+  }
+
+  assert.equal(seen.length, 12);
+  assert.equal(bus.getRecentLog().length, 12);
+  let onceCount = 0;
+  bus.once('overlayOpened', () => {
+    onceCount++;
+  });
+  bus.emit('overlayOpened', { mode: 'water' });
+  bus.emit('overlayOpened', { mode: 'happiness' });
+  assert.equal(onceCount, 1);
+});
+
+test('Step T1: Starter map generates flat central meadow, pump-ready riverbank, and entry road', () => {
+  const world = createGuidedStarterWorld('starter-qa-seed', 'relaxed', false);
+  const check = verifyStarterMap(world.terrain, world.roads);
+  assert.equal(check.ok, true, check.reason ?? 'starter map should verify clean');
+  assert.ok(check.flatMeadowCount >= 800, `expected >= 800 flat meadow cells, got ${check.flatMeadowCount}`);
+  assert.equal(world.treasury, GUIDED_STARTING_TREASURY);
+  assert.equal(world.sim.starter, true);
+  assert.equal(world.tutorialState.startMode, 'guided');
+  assert.equal(world.tutorialState.status, 'in_progress');
+
+  // Entry road tiles exist on buildable cells and clearing is tree-free
+  for (const c of STARTER_ROAD_ENTRY_CELLS) {
+    assert.equal(world.roads[cellIndex(c.gx, c.gz)], ROAD_STREET);
+    assert.equal(isCellBuildable(world.terrain.heights, c.gx, c.gz), true);
+  }
+  for (let gz = STARTER_MEADOW_BOUNDS.minGz; gz <= STARTER_MEADOW_BOUNDS.maxGz; gz++) {
+    for (let gx = STARTER_MEADOW_BOUNDS.minGx; gx <= STARTER_MEADOW_BOUNDS.maxGx; gx++) {
+      assert.equal(world.terrain.treeGrid[cellIndex(gx, gz)], 0, 'starter meadow clearing has no trees');
+    }
+  }
+
+  // Water pump placement check succeeds directly on the prepared riverbank (gx=55)
+  const pumpCheck = canPlaceFacility(
+    world.terrain.heights,
+    world.roads,
+    [],
+    55,
+    68,
+    'water_pump',
+    world.treasury,
+    false
+  );
+  assert.equal(pumpCheck.valid, true, `expected valid riverbank water pump placement, got: ${pumpCheck.reason}`);
+});
+
+test('Step T1: Progressive unlocks lock advanced categories in Guided start and keep Free play open', () => {
+  const guided = createInitialGuidedTutorialState();
+  for (const cat of GUIDED_STARTING_TOOLS) {
+    assert.equal(
+      getDockCategoryUnlockState(cat, { tutorialState: guided, population: 0, unlockedMilestones: ['hamlet'] }).unlocked,
+      true,
+      `starting tool ${cat} must be unlocked`
+    );
+  }
+
+  assert.equal(
+    getDockCategoryUnlockState('parks', { tutorialState: guided, population: 0, unlockedMilestones: ['hamlet'] }).unlocked,
+    false
+  );
+  assert.equal(
+    getDockCategoryUnlockState('parks', { tutorialState: guided, population: 30, unlockedMilestones: ['hamlet'] }).unlocked,
+    true
+  );
+  assert.equal(
+    getDockCategoryUnlockState('fire', { tutorialState: guided, population: 59, unlockedMilestones: ['hamlet'] }).unlocked,
+    false
+  );
+  assert.equal(
+    getDockCategoryUnlockState('fire', { tutorialState: guided, population: 60, unlockedMilestones: ['hamlet'] }).unlocked,
+    true
+  );
+  assert.equal(
+    getDockCategoryUnlockState('transit', { tutorialState: guided, population: 99, unlockedMilestones: ['hamlet'] }).unlocked,
+    false
+  );
+  assert.equal(
+    getDockCategoryUnlockState('transit', { tutorialState: guided, population: 100, unlockedMilestones: ['hamlet', 'village'] }).unlocked,
+    true
+  );
+
+  // Free play always keeps all starting & service categories unlocked at pop 0
+  assert.equal(
+    getDockCategoryUnlockState('parks', {
+      tutorialState: DEFAULT_FREE_TUTORIAL_STATE,
+      population: 0,
+      unlockedMilestones: ['hamlet'],
+    }).unlocked,
+    true
+  );
+  assert.equal(
+    getDockCategoryUnlockState('transit', {
+      tutorialState: DEFAULT_FREE_TUTORIAL_STATE,
+      population: 0,
+      unlockedMilestones: ['hamlet'],
+    }).unlocked,
+    true
+  );
+});
+
+test('Step T1: Starter first-milestone threshold lowers Village to 100 pop then fades back to Free Play rules', () => {
+  const freeAt100 = computeUnlockedMilestones(GUIDED_FIRST_MILESTONE_POP, ['hamlet'], false);
+  assert.deepEqual(freeAt100.unlocked, ['hamlet']);
+  assert.equal(freeAt100.newlyUnlocked, null);
+
+  const guidedAt100 = computeUnlockedMilestones(GUIDED_FIRST_MILESTONE_POP, ['hamlet'], true);
+  assert.ok(guidedAt100.unlocked.includes('village'), 'Guided starter mode unlocks Village at 100 pop');
+  assert.equal(guidedAt100.newlyUnlocked?.id, 'village');
+
+  const guidedWorld = createGuidedStarterWorld('starter-fadeout', 'relaxed', false);
+  for (let gx = 62; gx <= 76; gx++) {
+    guidedWorld.roads[cellIndex(gx, 67)] = ROAD_STREET;
+  }
+  guidedWorld.facilities.push(
+    { id: 1, type: 'wind_turbine', gx: 62, gz: 68, footprint: 1, yaw: 0, active: true },
+    { id: 2, type: 'water_tower', gx: 63, gz: 68, footprint: 1, yaw: 0, active: true }
+  );
+  for (let i = 0; i < 8; i++) {
+    guidedWorld.buildings.push(
+      makeBuilding({ id: i + 1, zoneCode: ZONE_RES_LOW, gx: 65 + i, gz: 68, level: 2, footprint: 1 })
+    );
+  }
+  guidedWorld.sim.starter = true;
+  const fields = createCityFieldState();
+  const res = recomputeCitySimulationNow(guidedWorld.sim, guidedWorld, fields);
+  assert.ok(guidedWorld.sim.population >= GUIDED_FIRST_MILESTONE_POP, `expected >=100 pop, got ${guidedWorld.sim.population}`);
+  assert.equal(res.newlyUnlockedMilestone?.id, 'village');
+  assert.equal(guidedWorld.sim.starter, false, 'starter flag disables itself once Village milestone is earned');
+});
+
+test('Step T1: v4 saves remain compatible with v5 tutorialState & Guided v5 saves preserve terrain on reload', () => {
+  const freeWorld = createNewCityWorld('v4-compat', 'relaxed', false);
+  const v5Free = serializeCitySave(freeWorld);
+  const v4LegacyFixture = { ...v5Free, version: 4 } as Record<string, unknown>;
+  delete v4LegacyFixture.tutorialState;
+  delete v4LegacyFixture.starter;
+
+  const decodedV4 = validateAndDecodeCitySave(v4LegacyFixture);
+  assert.ok(decodedV4 !== null, 'v4 legacy save decodes cleanly');
+  assert.equal(decodedV4.sim.starter, false);
+  assert.deepEqual(decodedV4.tutorialState, { status: 'completed', startMode: 'free' });
+
+  const guidedWorld = createGuidedStarterWorld('guided-save-seed', 'relaxed', false);
+  const v5GuidedJson = JSON.stringify(serializeCitySave(guidedWorld));
+  const decodedV5Guided = parseAndValidateCitySaveJson(v5GuidedJson);
+  assert.ok(decodedV5Guided !== null, 'v5 guided save decodes cleanly');
+  assert.equal(decodedV5Guided.sim.starter, true);
+  assert.equal(decodedV5Guided.tutorialState.startMode, 'guided');
+  assert.equal(decodedV5Guided.tutorialState.status, 'in_progress');
+  assert.equal(verifyStarterMap(decodedV5Guided.terrain, decodedV5Guided.roads).ok, true);
+});
+
+test('Step D1: SpatialHash2D, EntitySlotAllocator, CitizenPool (3000 cap + aggregated), and ServiceRequestPool invariants', () => {
+  // SpatialHash2D O(1) insert, cell lookup & radius lookup
+  const sh = new SpatialHash2D(64);
+  sh.insert(0, 10, 10);
+  sh.insert(1, 10, 10);
+  sh.insert(2, 12, 11);
+  sh.insert(3, 50, 50);
+  assert.equal(sh.getActiveCount(), 4);
+
+  const cellHits: number[] = [];
+  sh.forEachInCell(10, 10, (s) => cellHits.push(s));
+  assert.deepEqual(cellHits.sort(), [0, 1]);
+
+  const radHits: number[] = [];
+  sh.forEachInRadius(10, 10, 2, (s) => radHits.push(s));
+  assert.deepEqual(radHits.sort(), [0, 1, 2]);
+  sh.clear();
+  assert.equal(sh.getActiveCount(), 0);
+
+  // EntitySlotAllocator recycles slots cleanly without unbounded growth
+  const alloc = new EntitySlotAllocator(4);
+  const a1 = alloc.alloc();
+  const a2 = alloc.alloc();
+  assert.ok(a1 && a2);
+  assert.equal(alloc.activeCount, 2);
+  assert.equal(alloc.free(a1.slot), true);
+  assert.equal(alloc.activeCount, 1);
+  const a3 = alloc.alloc();
+  assert.equal(a3?.slot, a1.slot, 'freed slot is immediately reused');
+  assert.ok(alloc.alloc() && alloc.alloc());
+  assert.equal(alloc.alloc(), null, 'enforces hard capacity cap');
+
+  // CitizenPool caps individual residents at MAX_CITIZENS (3000) and aggregates overflow
+  const cPool = new CitizenPool();
+  const homeBig = makeBuilding({ id: 1, zoneCode: ZONE_RES_HIGH, gx: 10, gz: 10, residents: MAX_CITIZENS + 450, happiness: 85 });
+  const shop = makeBuilding({ id: 2, zoneCode: ZONE_COM_HIGH, gx: 14, gz: 10, jobs: 200 });
+  const cStep = cPool.step(0.25, [homeBig, shop], () => 0.4);
+  assert.equal(cStep.simulatedCount, MAX_CITIZENS);
+  assert.equal(cStep.aggregatedCount, 450);
+  assert.equal(cPool.slots.activeCount, MAX_CITIZENS);
+  assert.equal(cPool.getMaxIdleWithTaskSec(), 0);
+
+  // ServiceRequestPool dispatches to nearest operational facility and resolves cleanly
+  const sPool = new ServiceRequestPool();
+  const reqId = sPool.enqueue(1, 10, 10, 'fire');
+  assert.ok(reqId !== null && reqId > 0);
+  const fireStation: FacilityRecord = { id: 9, type: 'fire_station', gx: 12, gz: 10, footprint: 1, yaw: 0, active: true };
+  const s1 = sPool.step(0.25, [fireStation]);
+  assert.equal(s1.dispatched.length, 1);
+  assert.equal(s1.dispatched[0].requestId, reqId);
+  for (let i = 0; i < 12; i++) {
+    sPool.step(0.25, [fireStation]);
+  }
+  assert.equal(sPool.totalServed, 1);
+  assert.equal(sPool.totalExpired, 0);
+  assert.equal(sPool.slots.activeCount, 0);
+});
+
+test('Step D1: Fixed-tick alpha interpolation, shortest-angle yaw lerp, v4/v5->v6 save migration, and depth events', () => {
+  // Shortest-angle yaw interpolation across +/- PI seam
+  const a0 = Math.PI - 0.1;
+  const a1 = -Math.PI + 0.1;
+  const mid = lerpAngleRad(a0, a1, 0.5);
+  assert.ok(Math.abs(Math.abs(mid) - Math.PI) < 0.05, `expected wrap across +/-PI, got ${mid}`);
+
+  // stepSimulation runs 4Hz fixed ticks with onFixedTick and computes interpAlpha cleanly
+  const { terrain, roads, zones } = makeFlatWorld('d1-interp');
+  const world = createNewCityWorld('d1-interp', 'relaxed', false);
+  world.terrain = terrain;
+  world.roads = roads;
+  world.zones = zones;
+  const fields = createCityFieldState();
+  world.sim.speed = 1;
+  let fixedTicksFired = 0;
+  const stepRes = stepSimulation(
+    world.sim,
+    world,
+    fields,
+    SIM_FIXED_DT * 1.5, // wait: dtReal is clamped to 0.1s inside stepSimulation -> 0.1s -> alpha=0.4
+    16,
+    () => 0.5,
+    {
+      ticksPerSec: 4,
+      onFixedTick: () => {
+        fixedTicksFired++;
+        return { routingMs: 0.1, trafficMoveMs: 0.2, entitiesMs: 0.05, spatialHashMs: 0.02 };
+      },
+    }
+  );
+  assert.equal(fixedTicksFired, 0);
+  assert.ok(stepRes.interpAlpha > 0.35 && stepRes.interpAlpha < 0.45);
+  // Advance another 0.1s x2 -> fires 1 fixed tick cleanly
+  stepSimulation(world.sim, world, fields, 0.1, 16, () => 0.5, { ticksPerSec: 4, onFixedTick: () => { fixedTicksFired++; } });
+  const afterTick = stepSimulation(world.sim, world, fields, 0.1, 16, () => 0.5, { ticksPerSec: 4, onFixedTick: () => { fixedTicksFired++; } });
+  assert.equal(fixedTicksFired, 1);
+  assert.ok(afterTick.profiler.totalTickMs >= 0);
+
+  // Save migration: v4 & v5 decode cleanly into SAVE_VERSION (6) with simTickCounter
+  assert.equal(SAVE_VERSION, 6);
+  const v6 = serializeCitySave(world);
+  assert.equal(v6.version, 6);
+  const v5Fixture = { ...v6, version: 5 } as Record<string, unknown>;
+  delete v5Fixture.simTickCounter;
+  const decodedV5 = validateAndDecodeCitySave(v5Fixture);
+  assert.ok(decodedV5 !== null);
+  assert.equal(decodedV5.sim.tickCounter, 0);
+
+  const v4Fixture = { ...v6, version: 4 } as Record<string, unknown>;
+  delete v4Fixture.simTickCounter;
+  delete v4Fixture.tutorialState;
+  delete v4Fixture.starter;
+  const decodedV4 = validateAndDecodeCitySave(v4Fixture);
+  assert.ok(decodedV4 !== null);
+  assert.equal(decodedV4.tutorialState.startMode, 'free');
+
+  // Depth GameEventBus emits all D1+ lifecycle events cleanly
+  const bus = new GameEventBus();
+  let gotDepth = 0;
+  bus.on('serviceDispatched', () => gotDepth++);
+  bus.on('serviceCompleted', () => gotDepth++);
+  bus.on('trafficCongested', () => gotDepth++);
+  bus.on('trafficResolved', () => gotDepth++);
+  bus.emit('serviceDispatched', { requestId: 1, serviceKind: 'fire', gx: 10, gz: 10, buildingId: 1 });
+  bus.emit('serviceCompleted', { requestId: 1, serviceKind: 'fire', gx: 10, gz: 10, responseSec: 3.5 });
+  bus.emit('trafficCongested', { overloadedStreetCount: 2, maxCongestion: 0.92, gx: 12, gz: 12 });
+  bus.emit('trafficResolved', { maxCongestion: 0.4 });
+  assert.equal(gotDepth, 4);
+});
+
+test('Step D1: 20-minute 4x simulation self-test passes all entity, road, and service request invariants', () => {
+  const { result } = runSimulationSelfTest();
+  assert.equal(result.passed, true, `Self-test failed: ${result.errors.join(', ')}`);
+  assert.equal(result.simMinutes, 20);
+  assert.equal(result.fixedTicks, 4800);
+  assert.equal(result.stuckEntities, 0);
+  assert.equal(result.overlapCount, 0);
+  assert.equal(result.offRoadCount, 0);
+  assert.equal(result.steadyMemory, true);
+  assert.ok(result.buildingCount > 0);
+  assert.ok(result.simulatedCitizens > 0);
+  assert.ok(result.requestsServed > 0);
+  assert.equal(result.unservedExpired, 0);
+});
+
+
 

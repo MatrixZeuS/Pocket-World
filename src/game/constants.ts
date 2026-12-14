@@ -20,6 +20,8 @@ export const HEIGHT_QUANT_SCALE = 1000; // Int16 quantization factor for compact
 
 // Economy & Road / Maritime Costs
 export const STARTING_TREASURY = 65000;
+export const GUIDED_STARTING_TREASURY = 90000;
+export const GUIDED_FIRST_MILESTONE_POP = 100;
 export const COST_STREET = 10;
 export const COST_AVENUE = 25;
 export const COST_BRIDGE = 40;
@@ -37,10 +39,12 @@ export const FLYOVER_ELEVATION = 1.48;
 export const BULLDOZE_ROAD_REFUND_RATE = 0.5;
 export const MAX_BRIDGE_LENGTH = 16;
 
-// Traffic, Maritime & Pedestrians
-export const MAX_VEHICLES = 360;
-export const MAX_PEDESTRIANS = 180;
+// Traffic, Citizens, Services, Maritime & Pedestrians
+export const MAX_CITIZENS = 3000;
+export const MAX_VEHICLES = 600;
+export const MAX_PEDESTRIANS = 150;
 export const MAX_SHIPS = 42;
+export const MAX_SERVICE_REQUESTS = 512;
 export const TRAFFIC_PATH_BUDGET_MS = 4.0;
 export const MAX_PATH_REQUESTS_PER_FRAME = 18;
 export const TRAFFIC_SAFE_HEADWAY = 0.62;
@@ -68,7 +72,7 @@ export const CLASSIC_ABANDON_TICKS = 160; // ~40s unserved before abandonment in
 // Zoning & Buildings
 export const ZONE_ROAD_RANGE = 2; // max distance from road
 export const MAX_TREES = 3400;
-export const MAX_BUILDINGS = 2600;
+export const MAX_BUILDINGS = 2500;
 export const MAX_FACILITIES = 480;
 export const BUILD_SPAWN_DURATION_SEC = 3.0;
 export const BUILDING_SPAWN_INTERVAL_SEC = 1.8;
@@ -76,8 +80,9 @@ export const BUILDING_SPAWN_INTERVAL_SEC = 1.8;
 // History & Save
 export const MAX_UNDO_STEPS = 30;
 export const AUTOSAVE_INTERVAL_MS = 30000;
-export const SAVE_VERSION = 4;
-export const SAVE_STORAGE_KEY = 'tiny_metropolis_save_v4';
+export const SAVE_VERSION = 6;
+export const SAVE_STORAGE_KEY = 'tiny_metropolis_save_v6';
+export const LEGACY_SAVE_STORAGE_KEYS = ['tiny_metropolis_save_v5', 'tiny_metropolis_save_v4'] as const;
 
 // Camera & Input
 export const CAMERA_MIN_DISTANCE = 6.5;

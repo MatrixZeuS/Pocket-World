@@ -19,6 +19,13 @@ import {
   TRAFFIC_SAFE_HEADWAY,
   WATER_LEVEL,
 } from './constants';
+import {
+  MovingAgentTransformPool,
+  createPedestrianTransformPool,
+  createShipTransformPool,
+  createVehicleTransformPool,
+  lerpAngleRad,
+} from './entityPools';
 import { FacilityRecord, isFacilityOperational } from './facilities';
 import {
   FLYOVER_NONE,
@@ -102,6 +109,7 @@ export type VehicleKind = 'car' | 'suv' | 'truck' | 'bus';
 
 export interface VehicleAgent {
   id: number;
+  poolSlot: number;
   kind: VehicleKind;
   colorVariant: number;
   laneSlot: number; // 0 or 1 for multi-lane avenues/highways
@@ -111,6 +119,10 @@ export interface VehicleAgent {
   stepIndex: number;
   distOnEdge: number;
   speed: number;
+  prevX: number;
+  prevY: number;
+  prevZ: number;
+  prevYaw: number;
   x: number;
   y: number;
   z: number;
@@ -120,11 +132,13 @@ export interface VehicleAgent {
   isFlyover: boolean;
   tripElapsedSec: number;
   freeFlowSec: number;
+  idleWithTaskSec: number;
   waitingForRoute: boolean;
 }
 
 export interface PedestrianAgent {
   id: number;
+  poolSlot: number;
   mode: 'road' | 'park';
   gx: number;
   gz: number;
@@ -137,6 +151,10 @@ export interface PedestrianAgent {
   parkCenterZ: number;
   parkHalfSpan: number;
   angle: number;
+  prevX: number;
+  prevY: number;
+  prevZ: number;
+  prevYaw: number;
   x: number;
   y: number;
   z: number;
@@ -148,6 +166,7 @@ export type ShipKind = 'cargo_ship' | 'cruise_ferry' | 'sailboat';
 
 export interface ShipAgent {
   id: number;
+  poolSlot: number;
   kind: ShipKind;
   gx: number;
   gz: number;
@@ -155,6 +174,10 @@ export interface ShipAgent {
   targetGz: number;
   progress: number;
   speed: number;
+  prevX: number;
+  prevY: number;
+  prevZ: number;
+  prevYaw: number;
   x: number;
   y: number;
   z: number;
@@ -939,7 +962,8 @@ export class TrafficRouter {
         v.waitingForRoute = false;
         v.tripElapsedSec = 0;
         v.freeFlowSec = computeRouteFreeFlowSeconds(graph, steps);
-        updateVehicleTransform(v, graph, heights, driveSide);
+        v.idleWithTaskSec = 0;
+        updateVehicleTransform(v, graph, heights, driveSide, true);
       } else {
         v.route = [];
         v.waitingForRoute = false;
@@ -1025,7 +1049,8 @@ function updateVehicleTransform(
   v: VehicleAgent,
   graph: RoadGraph,
   heights: Float32Array,
-  driveSide: DriveSide
+  driveSide: DriveSide,
+  snapPrev = false
 ): void {
   const step = v.route[v.stepIndex];
   if (!step) return;
@@ -1072,16 +1097,31 @@ function updateVehicleTransform(
   v.gx = curCell.gx;
   v.gz = curCell.gz;
   v.isFlyover = Boolean(curCell.isFlyover);
+
+  if (snapPrev) {
+    v.prevX = v.x;
+    v.prevY = v.y;
+    v.prevZ = v.z;
+    v.prevYaw = v.yaw;
+  }
 }
 
 export class TrafficSimulation {
   public graph: RoadGraph;
   public readonly router = new TrafficRouter();
+  public readonly vehiclePool: MovingAgentTransformPool = createVehicleTransformPool();
+  public readonly pedestrianPool: MovingAgentTransformPool = createPedestrianTransformPool();
+  public readonly shipPool: MovingAgentTransformPool = createShipTransformPool();
   public vehicles: VehicleAgent[] = [];
   public pedestrians: PedestrianAgent[] = [];
   public ships: ShipAgent[] = [];
   public edgeCongestion = new Float32Array(0);
   public cellCongestion = new Float32Array(TOTAL_CELLS);
+  public readonly lastProfiler = {
+    routingMs: 0,
+    trafficMoveMs: 0,
+    spatialHashMs: 0,
+  };
 
   private graphVersion = 1;
   private nextVehicleId = 1;
@@ -1129,6 +1169,9 @@ export class TrafficSimulation {
     this.edgeCongestion = new Float32Array(this.graph.edges.length);
     this.cellCongestion.fill(0);
     this.router.clearAll();
+    this.vehiclePool.clear(true);
+    this.pedestrianPool.clear(true);
+    this.shipPool.clear(true);
     this.vehicles = [];
     this.pedestrians = [];
     this.ships = [];
@@ -1145,6 +1188,7 @@ export class TrafficSimulation {
   /**
    * Rebuilds the 2-layer road+flyover graph incrementally on network changes,
    * invalidates nearby cached routes, and cleanly reroutes or despawns affected vehicles.
+   * When changedCells is empty (e.g. driveSide toggled), skips graph rebuild cleanly.
    */
   public onRoadsChanged(
     roads: Uint8Array,
@@ -1153,6 +1197,19 @@ export class TrafficSimulation {
     driveSide: DriveSide,
     flyovers?: Uint8Array
   ): void {
+    if (changedCells.length === 0) {
+      for (let i = 0; i < this.vehicles.length; i++) {
+        const v = this.vehicles[i];
+        if (!v.waitingForRoute && v.route.length > 0) {
+          updateVehicleTransform(v, this.graph, heights, driveSide, true);
+          if (v.poolSlot >= 0) {
+            this.vehiclePool.writeCurrSlot(v.poolSlot, v.x, v.y, v.z, v.yaw, v.gx, v.gz, v.speed, true);
+          }
+        }
+      }
+      return;
+    }
+
     this.graphVersion++;
     const newGraph = buildRoadGraph(roads, this.graphVersion, flyovers);
     this.router.invalidateNearCells(changedCells, 6);
@@ -1167,6 +1224,7 @@ export class TrafficSimulation {
       const hasGround = cellIdx >= 0 && roads[cellIdx] !== ROAD_NONE;
       const hasFly = Boolean(flyovers) && cellIdx >= 0 && flyovers![cellIdx] !== FLYOVER_NONE;
       if (cellIdx < 0 || (!hasGround && !hasFly)) {
+        if (v.poolSlot >= 0) this.vehiclePool.slots.free(v.poolSlot);
         continue;
       }
 
@@ -1174,6 +1232,7 @@ export class TrafficSimulation {
       const candidateEdgeIds =
         newGraph.edgesByCell.get(lookupIdx) ?? newGraph.edgesByCell.get(cellIdx);
       if (!candidateEdgeIds || candidateEdgeIds.length === 0) {
+        if (v.poolSlot >= 0) this.vehiclePool.slots.free(v.poolSlot);
         continue;
       }
 
@@ -1182,7 +1241,10 @@ export class TrafficSimulation {
           ? (newGraph.nodeByCell.get(TOTAL_CELLS + cellIdx) ??
             newGraph.edges[candidateEdgeIds[0]].nodeA)
           : findNearestRoadNode(newGraph, roads, v.gx, v.gz, 2);
-      if (nearestStart < 0) continue;
+      if (nearestStart < 0) {
+        if (v.poolSlot >= 0) this.vehiclePool.slots.free(v.poolSlot);
+        continue;
+      }
 
       let targetNode = v.destNode;
       if (targetNode < 0 || targetNode >= newGraph.nodes.length) {
@@ -1193,7 +1255,10 @@ export class TrafficSimulation {
       const rerouted = findAStarRoute(newGraph, nearestStart, targetNode, this.edgeCongestion);
       if (!rerouted || rerouted.length === 0) {
         const links = newGraph.adj.get(nearestStart);
-        if (!links || links.length === 0) continue;
+        if (!links || links.length === 0) {
+          if (v.poolSlot >= 0) this.vehiclePool.slots.free(v.poolSlot);
+          continue;
+        }
         v.route = [{ edgeId: links[0].edgeId, forward: links[0].forward }];
         v.originNode = nearestStart;
         v.destNode = links[0].toNode;
@@ -1206,16 +1271,29 @@ export class TrafficSimulation {
       v.stepIndex = 0;
       v.distOnEdge = 0;
       v.waitingForRoute = false;
-      updateVehicleTransform(v, newGraph, heights, driveSide);
+      v.idleWithTaskSec = 0;
+      updateVehicleTransform(v, newGraph, heights, driveSide, true);
+      if (v.poolSlot >= 0) {
+        this.vehiclePool.writeCurrSlot(v.poolSlot, v.x, v.y, v.z, v.yaw, v.gx, v.gz, v.speed, true);
+      }
       surviving.push(v);
     }
 
     this.vehicles = surviving;
 
-    this.pedestrians = this.pedestrians.filter((p) => {
-      if (p.mode === 'park') return true;
-      return isValidCell(p.gx, p.gz) && roads[cellIndex(p.gx, p.gz)] !== ROAD_NONE;
-    });
+    const survivingPeds: PedestrianAgent[] = [];
+    for (let i = 0; i < this.pedestrians.length; i++) {
+      const p = this.pedestrians[i];
+      const keep =
+        p.mode === 'park' ||
+        (isValidCell(p.gx, p.gz) && roads[cellIndex(p.gx, p.gz)] !== ROAD_NONE);
+      if (keep) {
+        survivingPeds.push(p);
+      } else if (p.poolSlot >= 0) {
+        this.pedestrianPool.slots.free(p.poolSlot);
+      }
+    }
+    this.pedestrians = survivingPeds;
   }
 
   private pickTripEndpoints(
@@ -1326,9 +1404,42 @@ export class TrafficSimulation {
     syncImmediate = false,
     seaLanes?: Uint8Array
   ): void {
+    const moveStartMs = performance.now();
     this.simClockSec += dt;
     const cappedVehicleLimit = Math.max(0, Math.min(MAX_VEHICLES, vehicleCap));
     const cappedPedLimit = Math.max(0, Math.min(MAX_PEDESTRIANS, pedCap));
+
+    // Snapshot prev transforms for smooth 60fps render interpolation
+    for (let i = 0; i < this.vehicles.length; i++) {
+      const v = this.vehicles[i];
+      v.prevX = v.x;
+      v.prevY = v.y;
+      v.prevZ = v.z;
+      v.prevYaw = v.yaw;
+      if (v.poolSlot >= 0) {
+        this.vehiclePool.capturePrevSlot(v.poolSlot, v.x, v.y, v.z, v.yaw);
+      }
+    }
+    for (let i = 0; i < this.pedestrians.length; i++) {
+      const p = this.pedestrians[i];
+      p.prevX = p.x;
+      p.prevY = p.y;
+      p.prevZ = p.z;
+      p.prevYaw = p.yaw;
+      if (p.poolSlot >= 0) {
+        this.pedestrianPool.capturePrevSlot(p.poolSlot, p.x, p.y, p.z, p.yaw);
+      }
+    }
+    for (let i = 0; i < this.ships.length; i++) {
+      const s = this.ships[i];
+      s.prevX = s.x;
+      s.prevY = s.y;
+      s.prevZ = s.z;
+      s.prevYaw = s.yaw;
+      if (s.poolSlot >= 0) {
+        this.shipPool.capturePrevSlot(s.poolSlot, s.x, s.y, s.z, s.yaw);
+      }
+    }
 
     let hasTransit = false;
     for (let i = 0; i < facilities.length; i++) {
@@ -1340,18 +1451,31 @@ export class TrafficSimulation {
       }
     }
 
-    if (this.vehicles.length > cappedVehicleLimit) {
-      this.vehicles.length = cappedVehicleLimit;
+    while (this.vehicles.length > cappedVehicleLimit) {
+      const removed = this.vehicles.pop();
+      if (removed && removed.poolSlot >= 0) this.vehiclePool.slots.free(removed.poolSlot);
     }
-    if (this.pedestrians.length > cappedPedLimit) {
-      this.pedestrians.length = cappedPedLimit;
+    while (this.pedestrians.length > cappedPedLimit) {
+      const removed = this.pedestrians.pop();
+      if (removed && removed.poolSlot >= 0) this.pedestrianPool.slots.free(removed.poolSlot);
     }
+
+    let totalLaneLength = 0;
+    for (let e = 0; e < this.graph.edges.length; e++) {
+      const edge = this.graph.edges[e];
+      totalLaneLength += edge.length * Math.max(1, edge.lanes);
+    }
+    const maxNetworkVehicles =
+      this.graph.edges.length === 0
+        ? 0
+        : Math.max(12, Math.floor(totalLaneLength * 1.15));
 
     const desiredVehicles =
       this.graph.edges.length === 0
         ? 0
         : Math.min(
             cappedVehicleLimit,
+            maxNetworkVehicles,
             Math.max(
               buildings.length > 0 ? Math.min(8, buildings.length * 2) : 0,
               Math.round(population * 0.28 + buildings.length * 1.1)
@@ -1361,13 +1485,17 @@ export class TrafficSimulation {
     this.spawnAccumSec += dt;
     if (this.vehicles.length < desiredVehicles && this.spawnAccumSec >= 0.08) {
       this.spawnAccumSec = 0;
-      const batch = syncImmediate ? Math.min(12, desiredVehicles - this.vehicles.length) : 2;
+      const batch = syncImmediate ? Math.min(12, desiredVehicles - this.vehicles.length) : 3;
       for (let b = 0; b < batch; b++) {
         const trip = this.pickTripEndpoints(roads, buildings, hasTransit, rand);
         if (!trip) break;
+        const alloc = this.vehiclePool.slots.alloc();
+        if (!alloc) break;
 
+        const startNode = this.graph.nodes[trip.startNode];
         const v: VehicleAgent = {
           id: this.nextVehicleId++,
+          poolSlot: alloc.slot,
           kind: trip.kind,
           colorVariant: Math.floor(
             rand() * (trip.kind === 'car' || trip.kind === 'suv' ? 5 : 3)
@@ -1379,15 +1507,20 @@ export class TrafficSimulation {
           stepIndex: 0,
           distOnEdge: 0,
           speed: 1.5,
+          prevX: 0,
+          prevY: 0,
+          prevZ: 0,
+          prevYaw: 0,
           x: 0,
           y: 0,
           z: 0,
           yaw: 0,
-          gx: this.graph.nodes[trip.startNode].gx,
-          gz: this.graph.nodes[trip.startNode].gz,
-          isFlyover: Boolean(this.graph.nodes[trip.startNode].isFlyover),
+          gx: startNode.gx,
+          gz: startNode.gz,
+          isFlyover: Boolean(startNode.isFlyover),
           tripElapsedSec: 0,
           freeFlowSec: 1,
+          idleWithTaskSec: 0,
           waitingForRoute: true,
         };
 
@@ -1402,8 +1535,10 @@ export class TrafficSimulation {
             v.route = steps;
             v.waitingForRoute = false;
             v.freeFlowSec = computeRouteFreeFlowSeconds(this.graph, steps);
-            updateVehicleTransform(v, this.graph, heights, driveSide);
+            updateVehicleTransform(v, this.graph, heights, driveSide, true);
             this.vehicles.push(v);
+          } else {
+            this.vehiclePool.slots.free(alloc.slot);
           }
         } else {
           const cached = this.router.getCachedRoute(this.graph, trip.startNode, trip.endNode);
@@ -1411,7 +1546,7 @@ export class TrafficSimulation {
             v.route = cached;
             v.waitingForRoute = false;
             v.freeFlowSec = computeRouteFreeFlowSeconds(this.graph, cached);
-            updateVehicleTransform(v, this.graph, heights, driveSide);
+            updateVehicleTransform(v, this.graph, heights, driveSide, true);
             this.vehicles.push(v);
           } else {
             this.vehicles.push(v);
@@ -1421,7 +1556,7 @@ export class TrafficSimulation {
       }
     }
 
-    // 2. Process bounded per-frame A* pathfinding queue (<= 4ms & <= 18 reqs)
+    // 2. Process bounded per-tick A* pathfinding queue (<= 4ms & <= 18 reqs)
     const vehiclesById = this.vehiclesByIdPool;
     vehiclesById.clear();
     for (let i = 0; i < this.vehicles.length; i++) {
@@ -1434,11 +1569,19 @@ export class TrafficSimulation {
       heights,
       driveSide
     );
+    this.lastProfiler.routingMs = this.router.lastPathComputeMs;
 
-    // Drop any vehicles whose queued path had no valid route after processing
+    // Drop vehicles whose queued path failed or waited excessively
     for (let i = this.vehicles.length - 1; i >= 0; i--) {
       const v = this.vehicles[i];
-      if (!v.waitingForRoute && v.route.length === 0) {
+      if (v.waitingForRoute) {
+        v.idleWithTaskSec += dt;
+        if (v.idleWithTaskSec > 30) {
+          if (v.poolSlot >= 0) this.vehiclePool.slots.free(v.poolSlot);
+          this.vehicles.splice(i, 1);
+        }
+      } else if (v.route.length === 0) {
+        if (v.poolSlot >= 0) this.vehiclePool.slots.free(v.poolSlot);
         this.vehicles.splice(i, 1);
       }
     }
@@ -1492,20 +1635,33 @@ export class TrafficSimulation {
         let maxAllowedDist = edge.length + 0.5;
         if (i > 0) {
           const ahead = laneVehicles[i - 1];
-          const gap = ahead.distOnEdge - v.distOnEdge;
+          const aheadSameStep =
+            !ahead.waitingForRoute &&
+            ahead.route.length > 0 &&
+            ahead.route[ahead.stepIndex] === step;
+          const aheadDist = aheadSameStep
+            ? ahead.distOnEdge
+            : edge.length + (ahead.waitingForRoute || ahead.route.length === 0 ? 0.6 : ahead.distOnEdge);
+          const gap = aheadDist - v.distOnEdge;
           if (gap < TRAFFIC_SAFE_HEADWAY) {
             const brake = Math.max(0, (gap - 0.36) / (TRAFFIC_SAFE_HEADWAY - 0.36));
-            targetSpeed = Math.min(targetSpeed, ahead.speed * brake);
+            targetSpeed = Math.min(targetSpeed, Math.max(0.18, ahead.speed * brake));
           }
-          maxAllowedDist = Math.max(v.distOnEdge, ahead.distOnEdge - 0.38);
+          maxAllowedDist = Math.max(v.distOnEdge, aheadDist - 0.38);
         }
 
         const accel = targetSpeed > v.speed ? 4.2 : 7.5;
         v.speed += (targetSpeed - v.speed) * Math.min(1, dt * accel);
         v.speed = Math.max(0, v.speed);
 
-        let nextDist = Math.min(maxAllowedDist, v.distOnEdge + v.speed * dt);
+        const nextDist = Math.min(maxAllowedDist, v.distOnEdge + v.speed * dt);
+        const advanced = Math.abs(nextDist - v.distOnEdge) > 1e-4;
         v.tripElapsedSec += dt;
+        v.idleWithTaskSec = advanced ? 0 : v.idleWithTaskSec + dt;
+        if (v.idleWithTaskSec > 35) {
+          v.route = [];
+          continue;
+        }
 
         if (nextDist >= edge.length) {
           const overflow = nextDist - edge.length;
@@ -1515,6 +1671,7 @@ export class TrafficSimulation {
               this.graph.edges[v.route[v.stepIndex].edgeId].length * 0.5,
               overflow
             );
+            v.idleWithTaskSec = 0;
           } else {
             const ratio = Math.max(1, v.tripElapsedSec / Math.max(0.5, v.freeFlowSec));
             this.commuteSamples.push(ratio);
@@ -1535,6 +1692,7 @@ export class TrafficSimulation {
                 v.stepIndex = 0;
                 v.distOnEdge = 0;
                 v.tripElapsedSec = 0;
+                v.idleWithTaskSec = 0;
                 v.freeFlowSec = computeRouteFreeFlowSeconds(this.graph, cached);
               } else if (syncImmediate) {
                 const solved = this.router.solveAndCache(
@@ -1548,12 +1706,14 @@ export class TrafficSimulation {
                   v.stepIndex = 0;
                   v.distOnEdge = 0;
                   v.tripElapsedSec = 0;
+                  v.idleWithTaskSec = 0;
                   v.freeFlowSec = computeRouteFreeFlowSeconds(this.graph, solved);
                 } else {
                   v.route = [];
                 }
               } else {
                 v.waitingForRoute = true;
+                v.idleWithTaskSec = 0;
                 this.router.enqueueRequest(v.id, v.originNode, v.destNode);
               }
             } else {
@@ -1563,16 +1723,54 @@ export class TrafficSimulation {
         } else {
           v.distOnEdge = nextDist;
         }
+      }
+    }
 
-        if (!v.waitingForRoute && v.route.length > 0) {
-          updateVehicleTransform(v, this.graph, heights, driveSide);
+    // Enforce minimum post-transition same-lane spacing cleanly before world transforms
+    poolIdx = 0;
+    lanes.clear();
+    for (let i = 0; i < this.vehicles.length; i++) {
+      const v = this.vehicles[i];
+      if (v.waitingForRoute || v.route.length === 0) continue;
+      const step = v.route[v.stepIndex];
+      if (!step) continue;
+      const edge = this.graph.edges[step.edgeId];
+      if (!edge) continue;
+      const key = `${step.edgeId}:${step.forward ? 1 : 0}:${edge.lanes >= 2 ? v.laneSlot : 0}`;
+      let arr = lanes.get(key);
+      if (!arr) {
+        arr = this.laneBucketPool[poolIdx];
+        if (!arr) {
+          arr = [];
+          this.laneBucketPool.push(arr);
+        } else {
+          arr.length = 0;
         }
+        poolIdx++;
+        lanes.set(key, arr);
+      }
+      arr.push(v);
+    }
+    for (const laneVehicles of lanes.values()) {
+      if (laneVehicles.length > 1) {
+        laneVehicles.sort((a, b) => b.distOnEdge - a.distOnEdge);
+        for (let i = 1; i < laneVehicles.length; i++) {
+          const ahead = laneVehicles[i - 1];
+          const v = laneVehicles[i];
+          if (ahead.distOnEdge - v.distOnEdge < 0.32) {
+            v.distOnEdge = Math.max(0, ahead.distOnEdge - 0.32);
+          }
+        }
+      }
+      for (let i = 0; i < laneVehicles.length; i++) {
+        updateVehicleTransform(laneVehicles[i], this.graph, heights, driveSide, false);
       }
     }
 
     for (let i = this.vehicles.length - 1; i >= 0; i--) {
       const v = this.vehicles[i];
       if (!v.waitingForRoute && v.route.length === 0) {
+        if (v.poolSlot >= 0) this.vehiclePool.slots.free(v.poolSlot);
         this.vehicles.splice(i, 1);
       }
     }
@@ -1604,7 +1802,6 @@ export class TrafficSimulation {
     for (let eIdx = 0; eIdx < this.graph.edges.length; eIdx++) {
       const edge = this.graph.edges[eIdx];
       const targetCong = Math.min(1, edgeCounts[eIdx] / Math.max(1, edge.capacity));
-      // Smoothly damp edge congestion so traffic colors/speeds don't flicker
       const prev = this.edgeCongestion[eIdx];
       const next = syncImmediate ? targetCong : prev + (targetCong - prev) * Math.min(1, dt * 3.0);
       this.edgeCongestion[eIdx] = next;
@@ -1643,6 +1840,39 @@ export class TrafficSimulation {
 
     // 6. Step Maritime Ships (Cargo ships, Cruise ferries, Sailboats along sea lanes & deep bay)
     this.stepShips(dt, heights, facilities, seaLanes, rand, syncImmediate);
+
+    // 7. Refresh intrusive spatial hashes & typed transform pools
+    const shStartMs = performance.now();
+    this.vehiclePool.spatial.clear();
+    for (let i = 0; i < this.vehicles.length; i++) {
+      const v = this.vehicles[i];
+      if (v.poolSlot >= 0) {
+        this.vehiclePool.writeCurrSlot(v.poolSlot, v.x, v.y, v.z, v.yaw, v.gx, v.gz, v.speed, false);
+        this.vehiclePool.idleWithTaskSec[v.poolSlot] = v.idleWithTaskSec;
+        if (!v.waitingForRoute && v.route.length > 0) {
+          this.vehiclePool.spatial.insert(v.poolSlot, v.gx, v.gz);
+        }
+      }
+    }
+    this.pedestrianPool.spatial.clear();
+    for (let i = 0; i < this.pedestrians.length; i++) {
+      const p = this.pedestrians[i];
+      if (p.poolSlot >= 0) {
+        this.pedestrianPool.writeCurrSlot(p.poolSlot, p.x, p.y, p.z, p.yaw, p.gx, p.gz, p.speed, false);
+        this.pedestrianPool.spatial.insert(p.poolSlot, p.gx, p.gz);
+      }
+    }
+    this.shipPool.spatial.clear();
+    for (let i = 0; i < this.ships.length; i++) {
+      const s = this.ships[i];
+      if (s.poolSlot >= 0) {
+        this.shipPool.writeCurrSlot(s.poolSlot, s.x, s.y, s.z, s.yaw, s.gx, s.gz, s.speed, false);
+        this.shipPool.spatial.insert(s.poolSlot, s.gx, s.gz);
+      }
+    }
+    const shEndMs = performance.now();
+    this.lastProfiler.spatialHashMs = shEndMs - shStartMs;
+    this.lastProfiler.trafficMoveMs = Math.max(0, shEndMs - moveStartMs - this.lastProfiler.routingMs);
   }
 
   private stepShips(
@@ -1698,8 +1928,9 @@ export class TrafficSimulation {
         (deepWaterCells.length > 20 ? 5 : 0)
     );
 
-    if (this.ships.length > desiredShips) {
-      this.ships.length = desiredShips;
+    while (this.ships.length > desiredShips) {
+      const removed = this.ships.pop();
+      if (removed && removed.poolSlot >= 0) this.shipPool.slots.free(removed.poolSlot);
     }
 
     this.shipSpawnAccumSec += dt;
@@ -1708,35 +1939,45 @@ export class TrafficSimulation {
       const useLane = seaCells.length > 0 && rand() < 0.72;
       const pool = useLane ? seaCells : deepWaterCells;
       if (pool.length > 0) {
-        const start = pool[Math.floor(rand() * pool.length)];
-        const kind: ShipKind = useLane
-          ? rand() < (hasCruisePort ? 0.45 : 0.32)
-            ? 'cruise_ferry'
-            : 'cargo_ship'
-          : 'sailboat';
-        const w = cellToWorld(start.gx, start.gz);
-        this.ships.push({
-          id: this.nextShipId++,
-          kind,
-          gx: start.gx,
-          gz: start.gz,
-          targetGx: start.gx,
-          targetGz: start.gz,
-          progress: 1,
-          speed: kind === 'sailboat' ? 0.75 : kind === 'cruise_ferry' ? 1.15 : 0.95,
-          x: w.x,
-          y: WATER_LEVEL + 0.04,
-          z: w.z,
-          yaw: rand() * Math.PI * 2,
-          colorVariant: Math.floor(rand() * 4),
-          phase: rand() * Math.PI * 2,
-        });
+        const alloc = this.shipPool.slots.alloc();
+        if (alloc) {
+          const start = pool[Math.floor(rand() * pool.length)];
+          const kind: ShipKind = useLane
+            ? rand() < (hasCruisePort ? 0.45 : 0.32)
+              ? 'cruise_ferry'
+              : 'cargo_ship'
+            : 'sailboat';
+          const w = cellToWorld(start.gx, start.gz);
+          const initYaw = rand() * Math.PI * 2;
+          this.ships.push({
+            id: this.nextShipId++,
+            poolSlot: alloc.slot,
+            kind,
+            gx: start.gx,
+            gz: start.gz,
+            targetGx: start.gx,
+            targetGz: start.gz,
+            progress: 1,
+            speed: kind === 'sailboat' ? 0.75 : kind === 'cruise_ferry' ? 1.15 : 0.95,
+            prevX: w.x,
+            prevY: WATER_LEVEL + 0.04,
+            prevZ: w.z,
+            prevYaw: initYaw,
+            x: w.x,
+            y: WATER_LEVEL + 0.04,
+            z: w.z,
+            yaw: initYaw,
+            colorVariant: Math.floor(rand() * 4),
+            phase: rand() * Math.PI * 2,
+          });
+        }
       }
     }
 
     for (let i = this.ships.length - 1; i >= 0; i--) {
       const s = this.ships[i];
       if (!isWaterCell(heights, s.gx, s.gz)) {
+        if (s.poolSlot >= 0) this.shipPool.slots.free(s.poolSlot);
         this.ships.splice(i, 1);
         continue;
       }
@@ -1809,9 +2050,11 @@ export class TrafficSimulation {
     this.pedSpawnAccumSec += dt;
     if (this.pedestrians.length < desiredPeds && this.pedSpawnAccumSec >= 0.12) {
       this.pedSpawnAccumSec = 0;
-      const toSpawn = Math.min(3, desiredPeds - this.pedestrians.length);
+      const toSpawn = Math.min(4, desiredPeds - this.pedestrians.length);
       for (let s = 0; s < toSpawn; s++) {
         if (parks.length > 0 && (this.graph.edges.length === 0 || rand() < 0.35)) {
+          const alloc = this.pedestrianPool.slots.alloc();
+          if (!alloc) break;
           const pk = parks[Math.floor(rand() * parks.length)];
           const base = cellToWorld(pk.gx, pk.gz);
           const off = pk.footprint === 2 ? CELL_SIZE * 0.5 : 0;
@@ -1822,6 +2065,7 @@ export class TrafficSimulation {
           const y = getCellHeight(heights, pk.gx, pk.gz) + 0.08;
           this.pedestrians.push({
             id: this.nextPedId++,
+            poolSlot: alloc.slot,
             mode: 'park',
             gx: pk.gx,
             gz: pk.gz,
@@ -1834,6 +2078,10 @@ export class TrafficSimulation {
             parkCenterZ: base.z + off,
             parkHalfSpan: span,
             angle,
+            prevX: x,
+            prevY: y,
+            prevZ: z,
+            prevYaw: angle + Math.PI / 2,
             x,
             y,
             z,
@@ -1845,6 +2093,8 @@ export class TrafficSimulation {
           const ci = Math.floor(rand() * edge.cells.length);
           const c = edge.cells[ci];
           if (roads[cellIndex(c.gx, c.gz)] === ROAD_HIGHWAY) continue;
+          const alloc = this.pedestrianPool.slots.alloc();
+          if (!alloc) break;
           const neighbors: Array<{ gx: number; gz: number }> = [];
           for (let d = 0; d < 4; d++) {
             const nx = c.gx + ORTHO_DIRS[d][0];
@@ -1855,8 +2105,10 @@ export class TrafficSimulation {
           }
           const target = neighbors.length > 0 ? neighbors[Math.floor(rand() * neighbors.length)] : c;
           const w = cellToWorld(c.gx, c.gz);
+          const y = getCellHeight(heights, c.gx, c.gz) + 0.08;
           this.pedestrians.push({
             id: this.nextPedId++,
+            poolSlot: alloc.slot,
             mode: 'road',
             gx: c.gx,
             gz: c.gz,
@@ -1869,8 +2121,12 @@ export class TrafficSimulation {
             parkCenterZ: 0,
             parkHalfSpan: 0,
             angle: 0,
+            prevX: w.x,
+            prevY: y,
+            prevZ: w.z,
+            prevYaw: 0,
             x: w.x,
-            y: getCellHeight(heights, c.gx, c.gz) + 0.08,
+            y,
             z: w.z,
             yaw: 0,
             colorVariant: Math.floor(rand() * 5),
@@ -2486,8 +2742,10 @@ export class TrafficRenderer {
     nightFactor: number,
     rainFactor: number,
     ships: ReadonlyArray<ShipAgent> = [],
-    elapsedSec = 0
+    elapsedSec = 0,
+    interpAlpha = 1
   ): void {
+    const a = Math.max(0, Math.min(1, interpAlpha));
     let carCount = 0;
     let suvCount = 0;
     let busCount = 0;
@@ -2504,8 +2762,13 @@ export class TrafficRenderer {
       const v = vehicles[i];
       if (v.waitingForRoute || v.route.length === 0) continue;
 
-      _dummy.position.set(v.x, v.y, v.z);
-      _dummy.rotation.set(0, v.yaw, 0);
+      const vx = a >= 0.999 ? v.x : v.prevX + (v.x - v.prevX) * a;
+      const vy = a >= 0.999 ? v.y : v.prevY + (v.y - v.prevY) * a;
+      const vz = a >= 0.999 ? v.z : v.prevZ + (v.z - v.prevZ) * a;
+      const vyaw = a >= 0.999 ? v.yaw : lerpAngleRad(v.prevYaw, v.yaw, a);
+
+      _dummy.position.set(vx, vy, vz);
+      _dummy.rotation.set(0, vyaw, 0);
       _dummy.scale.setScalar(1);
       _dummy.updateMatrix();
 
@@ -2540,8 +2803,8 @@ export class TrafficRenderer {
       }
 
       if (shadowCount < this.shadowMesh.instanceMatrix.count) {
-        _dummy.position.set(v.x, v.y - 0.004, v.z);
-        _dummy.rotation.set(0, v.yaw, 0);
+        _dummy.position.set(vx, vy - 0.004, vz);
+        _dummy.rotation.set(0, vyaw, 0);
         _dummy.scale.set(
           v.kind === 'truck' || v.kind === 'bus' ? 1.18 : 1.0,
           1,
@@ -2552,8 +2815,8 @@ export class TrafficRenderer {
       }
 
       if (showHeadlights && hlCount < this.headlightMesh.instanceMatrix.count) {
-        _dummy.position.set(v.x, v.y, v.z);
-        _dummy.rotation.set(0, v.yaw, 0);
+        _dummy.position.set(vx, vy, vz);
+        _dummy.rotation.set(0, vyaw, 0);
         _dummy.scale.setScalar(1);
         _dummy.updateMatrix();
         this.headlightMesh.setMatrixAt(hlCount++, _dummy.matrix);
@@ -2582,16 +2845,20 @@ export class TrafficRenderer {
     this.headlightMesh.visible = showHeadlights && hlCount > 0;
     if (showHeadlights && hlCount > 0) this.headlightMesh.instanceMatrix.needsUpdate = true;
 
-    // Ships with gentle wave pitch/roll bobbing
+    // Ships with gentle wave pitch/roll bobbing & tick interpolation
     let cargoShipCount = 0;
     let cruiseCount = 0;
     let sailCount = 0;
     for (let i = 0; i < ships.length; i++) {
       const s = ships[i];
+      const sx = a >= 0.999 ? s.x : s.prevX + (s.x - s.prevX) * a;
+      const sy = a >= 0.999 ? s.y : s.prevY + (s.y - s.prevY) * a;
+      const sz = a >= 0.999 ? s.z : s.prevZ + (s.z - s.prevZ) * a;
+      const syaw = a >= 0.999 ? s.yaw : lerpAngleRad(s.prevYaw, s.yaw, a);
       const bob = Math.sin(elapsedSec * 1.4 + s.phase) * 0.025;
       const roll = Math.sin(elapsedSec * 1.1 + s.phase) * 0.04;
-      _dummy.position.set(s.x, s.y + bob, s.z);
-      _dummy.rotation.set(0, s.yaw, roll);
+      _dummy.position.set(sx, sy + bob, sz);
+      _dummy.rotation.set(0, syaw, roll);
       _dummy.scale.setScalar(1);
       _dummy.updateMatrix();
       if (s.kind === 'cargo_ship') {
@@ -2622,8 +2889,12 @@ export class TrafficRenderer {
     let pedCount = 0;
     for (let i = 0; i < pedestrians.length && pedCount < MAX_PEDESTRIANS; i++) {
       const p = pedestrians[i];
-      _dummy.position.set(p.x, p.y, p.z);
-      _dummy.rotation.set(0, p.yaw, 0);
+      const px = a >= 0.999 ? p.x : p.prevX + (p.x - p.prevX) * a;
+      const py = a >= 0.999 ? p.y : p.prevY + (p.y - p.prevY) * a;
+      const pz = a >= 0.999 ? p.z : p.prevZ + (p.z - p.prevZ) * a;
+      const pyaw = a >= 0.999 ? p.yaw : lerpAngleRad(p.prevYaw, p.yaw, a);
+      _dummy.position.set(px, py, pz);
+      _dummy.rotation.set(0, pyaw, 0);
       _dummy.scale.setScalar(1);
       _dummy.updateMatrix();
       this.pedMesh.setMatrixAt(pedCount, _dummy.matrix);

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 
-export const MODELS_BASE_URL = `${import.meta.env.BASE_URL}models/`;
+export const MODELS_BASE_URL = `${import.meta.env?.BASE_URL ?? '/'}models/`;
 
 export type ModelStatus = 'pending' | 'requested' | 'loaded' | 'failed';
 

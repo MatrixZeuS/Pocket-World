@@ -50,6 +50,7 @@ export interface SimState {
   dayTime: number; // 0..1 (0 = midnight, 0.25 = dawn, 0.5 = noon, 0.75 = dusk)
   mode: GameMode;
   sandbox: boolean;
+  starter: boolean;
   negativeMonths: number;
   taxRates: TaxRates;
   serviceBudgetPct: number;
@@ -125,7 +126,8 @@ export function createEmptyMetrics(): CityMetricsSummary {
 
 export function createInitialSimState(
   mode: GameMode = 'relaxed',
-  sandbox = false
+  sandbox = false,
+  starter = false
 ): SimState {
   return {
     speed: 1,
@@ -137,6 +139,7 @@ export function createInitialSimState(
     dayTime: 0.42, // bright morning-noon start
     mode,
     sandbox,
+    starter,
     negativeMonths: 0,
     taxRates: { ...DEFAULT_TAX_RATES },
     serviceBudgetPct: 100,
@@ -147,7 +150,7 @@ export function createInitialSimState(
     population: 0,
     demand: { ...INITIAL_DEMAND },
     metrics: createEmptyMetrics(),
-    spawnCooldownSec: BUILDING_SPAWN_INTERVAL_SEC * 0.65,
+    spawnCooldownSec: starter ? 0.45 : BUILDING_SPAWN_INTERVAL_SEC * 0.65,
     accumulator: 0,
     tickCounter: 0,
   };
@@ -172,6 +175,25 @@ export interface SimWorldContext {
   nextBuildingId: number;
 }
 
+export interface SimProfilerSnapshot {
+  fieldsMs: number;
+  utilitiesMs: number;
+  economyMs: number;
+  spawnsMs: number;
+  routingMs: number;
+  trafficMoveMs: number;
+  entitiesMs: number;
+  spatialHashMs: number;
+  totalTickMs: number;
+}
+
+export interface FixedTickSubMetrics {
+  routingMs?: number;
+  trafficMoveMs?: number;
+  entitiesMs?: number;
+  spatialHashMs?: number;
+}
+
 export interface SimStepResult {
   spawnedBuildings: BuildingRecord[];
   buildingsAnimating: boolean;
@@ -182,6 +204,8 @@ export interface SimStepResult {
   newlyUnlockedMilestone: MilestoneDef | null;
   crisisWarning: string | null;
   advisorTips: string[];
+  interpAlpha: number;
+  profiler: SimProfilerSnapshot;
 }
 
 function applyMonthlyCrisisShutdown(
@@ -236,6 +260,7 @@ export interface SimTrafficInput {
   trafficOverloaded?: boolean;
   liveCellCongestion?: Float32Array;
   ticksPerSec?: number;
+  onFixedTick?: (fixedDt: number) => FixedTickSubMetrics | void;
 }
 
 /**
@@ -307,10 +332,15 @@ export function recomputeCitySimulationNow(
 
   sim.metrics = evalRes.metrics;
   sim.population = evalRes.metrics.population;
-  sim.demand = evalRes.demand;
+  sim.demand = sim.starter && sim.population < 25
+    ? { ...evalRes.demand, residential: Math.max(evalRes.demand.residential, 0.48) }
+    : evalRes.demand;
 
-  const ms = computeUnlockedMilestones(sim.population, sim.unlockedMilestones);
+  const ms = computeUnlockedMilestones(sim.population, sim.unlockedMilestones, sim.starter);
   sim.unlockedMilestones = ms.unlocked;
+  if (sim.starter && ms.newlyUnlocked?.id === 'village') {
+    sim.starter = false;
+  }
 
   const advisorTips = generateAdvisorSuggestions(
     sim.metrics,
@@ -346,6 +376,18 @@ export function stepSimulation(
   let newlyUnlockedMilestone: MilestoneDef | null = null;
   let crisisWarning: string | null = null;
 
+  const profiler: SimProfilerSnapshot = {
+    fieldsMs: 0,
+    utilitiesMs: 0,
+    economyMs: 0,
+    spawnsMs: 0,
+    routingMs: 0,
+    trafficMoveMs: 0,
+    entitiesMs: 0,
+    spatialHashMs: 0,
+    totalTickMs: 0,
+  };
+
   if (sim.speed === 0) {
     return {
       spawnedBuildings,
@@ -368,6 +410,8 @@ export function stepSimulation(
         getNightFactor(sim.dayTime),
         Boolean(traffic?.trafficOverloaded)
       ),
+      interpAlpha: 1,
+      profiler,
     };
   }
 
@@ -375,6 +419,7 @@ export function stepSimulation(
   const clampedDt = Math.min(Math.max(dtReal, 0), 0.1);
   sim.accumulator += clampedDt * sim.speed;
 
+  const totalStartMs = performance.now();
   while (sim.accumulator >= fixedDt) {
     sim.accumulator -= fixedDt;
     sim.tickCounter++;
@@ -430,6 +475,18 @@ export function stepSimulation(
       }
     }
 
+    // Fixed-tick traffic, routing, citizen pool & service requests
+    if (traffic?.onFixedTick) {
+      const sub = traffic.onFixedTick(fixedDt);
+      if (sub) {
+        profiler.routingMs += sub.routingMs ?? 0;
+        profiler.trafficMoveMs += sub.trafficMoveMs ?? 0;
+        profiler.entitiesMs += sub.entitiesMs ?? 0;
+        profiler.spatialHashMs += sub.spatialHashMs ?? 0;
+      }
+    }
+
+    const tFields0 = performance.now();
     // Time-sliced BFS if road graph changed
     if (fields.bfsDirty || fields.bfsInProgress) {
       stepRoadComponentsBFS(world.roads, fields, 320);
@@ -453,6 +510,8 @@ export function stepSimulation(
       traffic?.liveCellCongestion,
       sim.policies
     );
+    const tFields1 = performance.now();
+    profiler.fieldsMs += tFields1 - tFields0;
 
     const nightFactor = getNightFactor(sim.dayTime);
     const utilTotals = distributeUtilities(
@@ -468,6 +527,8 @@ export function stepSimulation(
     if (utilTotals.newlyAbandoned > 0) {
       buildingsChanged = true;
     }
+    const tUtil1 = performance.now();
+    profiler.utilitiesMs += tUtil1 - tFields1;
 
     const allowLevelChanges = sim.tickCounter % 8 === 0;
     const evalRes = evaluateCityEconomyAndDemand(
@@ -496,19 +557,27 @@ export function stepSimulation(
 
     sim.metrics = evalRes.metrics;
     sim.population = evalRes.metrics.population;
-    sim.demand = evalRes.demand;
+    sim.demand = sim.starter && sim.population < 25
+      ? { ...evalRes.demand, residential: Math.max(evalRes.demand.residential, 0.48) }
+      : evalRes.demand;
 
-    const ms = computeUnlockedMilestones(sim.population, sim.unlockedMilestones);
+    const ms = computeUnlockedMilestones(sim.population, sim.unlockedMilestones, sim.starter);
     sim.unlockedMilestones = ms.unlocked;
     if (ms.newlyUnlocked) {
       newlyUnlockedMilestone = ms.newlyUnlocked;
+      if (sim.starter && ms.newlyUnlocked.id === 'village') {
+        sim.starter = false;
+      }
     }
+    const tEcon1 = performance.now();
+    profiler.economyMs += tEcon1 - tUtil1;
 
     // Demand-driven building spawning (up to 3 lots per cycle so large newly zoned blocks fill in briskly)
     sim.spawnCooldownSec -= fixedDt;
     if (sim.spawnCooldownSec <= 0) {
+      const interval = sim.starter ? BUILDING_SPAWN_INTERVAL_SEC * 0.45 : BUILDING_SPAWN_INTERVAL_SEC;
       sim.spawnCooldownSec =
-        BUILDING_SPAWN_INTERVAL_SEC * (0.75 + rand() * 0.5);
+        interval * (0.75 + rand() * 0.5);
       for (let spawnAttempt = 0; spawnAttempt < 3; spawnAttempt++) {
         const res = trySpawnRandomBuilding(
           world.terrain,
@@ -526,7 +595,19 @@ export function stepSimulation(
         buildingsChanged = true;
       }
     }
+    const tSpawn1 = performance.now();
+    profiler.spawnsMs += tSpawn1 - tEcon1;
   }
+
+  profiler.totalTickMs = Number((performance.now() - totalStartMs).toFixed(3));
+  profiler.fieldsMs = Number(profiler.fieldsMs.toFixed(3));
+  profiler.utilitiesMs = Number(profiler.utilitiesMs.toFixed(3));
+  profiler.economyMs = Number(profiler.economyMs.toFixed(3));
+  profiler.spawnsMs = Number(profiler.spawnsMs.toFixed(3));
+  profiler.routingMs = Number(profiler.routingMs.toFixed(3));
+  profiler.trafficMoveMs = Number(profiler.trafficMoveMs.toFixed(3));
+  profiler.entitiesMs = Number(profiler.entitiesMs.toFixed(3));
+  profiler.spatialHashMs = Number(profiler.spatialHashMs.toFixed(3));
 
   const advisorTips = generateAdvisorSuggestions(
     sim.metrics,
@@ -551,5 +632,7 @@ export function stepSimulation(
     newlyUnlockedMilestone,
     crisisWarning,
     advisorTips,
+    interpAlpha: Math.max(0, Math.min(1, sim.accumulator / fixedDt)),
+    profiler,
   };
 }

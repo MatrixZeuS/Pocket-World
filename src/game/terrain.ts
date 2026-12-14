@@ -345,6 +345,186 @@ export function generateTerrain(seed: string): TerrainState {
   return { seed: cleanSeed, heights, trees, treeGrid };
 }
 
+export const STARTER_MEADOW_BOUNDS = {
+  minGx: 59,
+  maxGx: 88,
+  minGz: 52,
+  maxGz: 86,
+} as const;
+
+export const STARTER_ROAD_ENTRY_CELLS: ReadonlyArray<{ gx: number; gz: number }> = [
+  { gx: 78, gz: 68 },
+  { gx: 79, gz: 68 },
+  { gx: 80, gz: 68 },
+  { gx: 81, gz: 68 },
+  { gx: 82, gz: 68 },
+  { gx: 83, gz: 68 },
+  { gx: 84, gz: 68 },
+  { gx: 85, gz: 68 },
+  { gx: 86, gz: 68 },
+];
+
+export const STARTER_CAMERA_FOCUS_CELL = { gx: 72, gz: 68 } as const;
+
+/**
+ * Generates a beginner-friendly 128x128 valley map for Guided Start:
+ * - A wide flat meadow plateau (gx 59..88, gz 52..86 at 1.40m) free of dense trees
+ * - A steady north-to-south river along gx 50..54 with a gentle pump-ready bank at gx 55
+ * - Scenic alpine ridge to the north and coastal harbor bay to the south
+ */
+export function generateStarterTerrain(seed: string): TerrainState {
+  const cleanSeed = seed.trim() || 'cedar-101';
+  const seedInt = hashSeedString(cleanSeed);
+  const rand = createMulberry32(seedInt);
+  const base = generateTerrain(cleanSeed);
+  const heights = new Float32Array(base.heights);
+
+  const plateauHeight = 1.4;
+  const bankHeight = 0.36;
+
+  for (let gz = 0; gz < GRID_SIZE; gz++) {
+    for (let gx = 0; gx < GRID_SIZE; gx++) {
+      const idx = cellIndex(gx, gz);
+      let h = heights[idx];
+
+      // Carve clean straight-friendly north-to-south starter river corridor along gx = 50..54 (gz = 18..104)
+      if (gz >= 18 && gz <= 104) {
+        if (gx >= 50 && gx <= 54) {
+          const zEdgeT =
+            gz < 24
+              ? smoothstep((gz - 18) / 6)
+              : gz > 98
+                ? smoothstep((104 - gz) / 6)
+                : 1;
+          const riverTarget = -1.25;
+          h = h + (riverTarget - h) * zEdgeT;
+        }
+      }
+
+      // Build smooth flat starter plateau (gx 59..88, gz 52..86) with gentle transition ring
+      const dxPlateau =
+        gx < STARTER_MEADOW_BOUNDS.minGx
+          ? STARTER_MEADOW_BOUNDS.minGx - gx
+          : gx > STARTER_MEADOW_BOUNDS.maxGx
+            ? gx - STARTER_MEADOW_BOUNDS.maxGx
+            : 0;
+      const dzPlateau =
+        gz < STARTER_MEADOW_BOUNDS.minGz
+          ? STARTER_MEADOW_BOUNDS.minGz - gz
+          : gz > STARTER_MEADOW_BOUNDS.maxGz
+            ? gz - STARTER_MEADOW_BOUNDS.maxGz
+            : 0;
+
+      // Gentle riverbank shelf along gx 55..58 beside the plateau (valid for Water Pump + smooth climb)
+      if (gz >= 46 && gz <= 92 && gx >= 55 && gx <= 58) {
+        const shelfHeights = [bankHeight, 0.72, 1.06, 1.32];
+        const shelfTarget = shelfHeights[gx - 55];
+        const zBlend =
+          gz < 52
+            ? smoothstep((gz - 46) / 6)
+            : gz > 86
+              ? smoothstep((92 - gz) / 6)
+              : 1;
+        h = h + (shelfTarget - h) * zBlend;
+      }
+
+      if (dxPlateau === 0 && dzPlateau === 0) {
+        h = plateauHeight;
+      } else {
+        // Softly blend outside the plateau except across the river channel at gx <= 58
+        const dist = Math.hypot(dxPlateau, dzPlateau);
+        if (dist <= 8 && !(gx <= 58 && gz >= 46 && gz <= 92)) {
+          const blend = 1 - smoothstep(dist / 8);
+          h = Math.max(WATER_LEVEL + 0.28, h + (plateauHeight - h) * blend);
+        }
+      }
+
+      heights[idx] = Math.max(MIN_HEIGHT, Math.min(MAX_HEIGHT, h));
+    }
+  }
+
+  // Keep central valley clearing & road approach completely free of trees, and reduce tree density overall
+  const trees: TreeInstance[] = [];
+  const treeGrid = new Uint8Array(TOTAL_CELLS);
+  for (let i = 0; i < base.trees.length; i++) {
+    const t = base.trees[i];
+    if (
+      t.gx >= 55 &&
+      t.gx <= 90 &&
+      t.gz >= 49 &&
+      t.gz <= 89
+    ) {
+      continue;
+    }
+    const idx = cellIndex(t.gx, t.gz);
+    const h = heights[idx];
+    if (h <= WATER_LEVEL + 0.2 || h > 5.8) continue;
+    if (getCellSlope(heights, t.gx, t.gz) > SLOPE_LIMIT * 0.96) continue;
+    if (rand() > 0.45) continue; // ~55% fewer trees outside the clearing
+    treeGrid[idx] = 1;
+    trees.push(t);
+  }
+
+  return { seed: cleanSeed, heights, trees, treeGrid };
+}
+
+export interface StarterMapVerification {
+  ok: boolean;
+  flatMeadowCount: number;
+  hasPumpBank: boolean;
+  hasEntryRoad: boolean;
+  reason?: string;
+}
+
+export function verifyStarterMap(
+  terrain: TerrainState,
+  roads?: Uint8Array
+): StarterMapVerification {
+  let flatMeadowCount = 0;
+  for (let gz = STARTER_MEADOW_BOUNDS.minGz; gz <= STARTER_MEADOW_BOUNDS.maxGz; gz++) {
+    for (let gx = STARTER_MEADOW_BOUNDS.minGx; gx <= STARTER_MEADOW_BOUNDS.maxGx; gx++) {
+      if (isCellBuildable(terrain.heights, gx, gz) && getCellSlope(terrain.heights, gx, gz) <= 0.1) {
+        flatMeadowCount++;
+      }
+    }
+  }
+
+  let hasPumpBank = false;
+  for (let gz = 52; gz <= 86; gz++) {
+    const gx = 55;
+    if (isCellBuildable(terrain.heights, gx, gz) && isWaterCell(terrain.heights, gx - 1, gz)) {
+      hasPumpBank = true;
+      break;
+    }
+  }
+
+  let hasEntryRoad = true;
+  for (let i = 0; i < STARTER_ROAD_ENTRY_CELLS.length; i++) {
+    const c = STARTER_ROAD_ENTRY_CELLS[i];
+    if (!isCellBuildable(terrain.heights, c.gx, c.gz)) {
+      hasEntryRoad = false;
+      break;
+    }
+    if (roads && roads[cellIndex(c.gx, c.gz)] === 0) {
+      hasEntryRoad = false;
+      break;
+    }
+  }
+
+  const ok = flatMeadowCount >= 600 && hasPumpBank && hasEntryRoad;
+  return {
+    ok,
+    flatMeadowCount,
+    hasPumpBank,
+    hasEntryRoad,
+    ...(ok
+      ? {}
+      : {
+          reason: `flatMeadowCount=${flatMeadowCount}, hasPumpBank=${hasPumpBank}, hasEntryRoad=${hasEntryRoad}`,
+        }),
+  };
+}
+
 export function isWaterCell(heights: Float32Array, gx: number, gz: number): boolean {
   if (!isValidCell(gx, gz)) return true;
   return heights[cellIndex(gx, gz)] <= WATER_LEVEL + 0.04;

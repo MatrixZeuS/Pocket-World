@@ -22,6 +22,7 @@ import {
   DriveSide,
   GAME_NAME,
   GRID_SIZE,
+  GUIDED_FIRST_MILESTONE_POP,
   MILESTONES,
   MilestoneDef,
   MilestoneId,
@@ -42,8 +43,14 @@ import type { ModelDebugEntry, ModelLoadingState } from '../game/modelManager';
 import { OverlayMode } from '../game/overlays';
 import { RoadPathMode, RoadToolMode } from '../game/roads';
 import { DemandMeters, SimSpeed } from '../game/sim';
+import { STRINGS } from '../game/strings';
 import { generateRandomSeed } from '../game/terrain';
 import { TrafficStatsSnapshot } from '../game/traffic';
+import {
+  StartMode,
+  TutorialState,
+  getDockCategoryUnlockState,
+} from '../game/unlocks';
 import { ZonePaintMode, ZoneType } from '../game/zones';
 import {
   AssetIcon,
@@ -89,6 +96,8 @@ export interface CityUIProps {
   nightFactor: number;
   mode: GameMode;
   sandbox: boolean;
+  starter: boolean;
+  tutorialState: TutorialState;
   negativeMonths: number;
   demand: DemandMeters;
   metrics: CityMetricsSummary;
@@ -143,7 +152,7 @@ export interface CityUIProps {
   onRetryModelLoad?: () => void;
 
   onContinue: () => void;
-  onStart: (seed: string, mode: GameMode, sandbox: boolean) => void;
+  onStart: (seed: string, mode: GameMode, sandbox: boolean, startMode?: StartMode) => void;
   onSelectCategory: (cat: DockCategory) => void;
   onToggleBulldoze: () => void;
   onEnterInfoView: (initialOverlay?: OverlayMode) => void;
@@ -160,7 +169,7 @@ export interface CityUIProps {
   onToggleDayNight: () => void;
   onUndo: () => void;
   onRedo: () => void;
-  onNewMap: (seed: string, mode: GameMode, sandbox: boolean) => void;
+  onNewMap: (seed: string, mode: GameMode, sandbox: boolean, startMode?: StartMode) => void;
   onSetModeAndSandbox: (mode: GameMode, sandbox: boolean) => void;
   onSetTaxRates: (rates: TaxRates) => void;
   onSetServiceBudgetPct: (pct: number) => void;
@@ -178,6 +187,7 @@ export interface CityUIProps {
   onToggleFacilityEnabled: (id: number) => void;
   onBulldozeInspected: () => void;
   onClearInspected: () => void;
+  onShowNotice?: (message: string) => void;
   onPlayUiSound?: () => void;
 }
 
@@ -287,9 +297,11 @@ const INFO_VIEW_ITEMS: Array<{ id: OverlayMode; label: string }> = [
 
 type EconomyTab = 'overview' | 'taxes' | 'services' | 'policies' | 'loans';
 
-function getMilestoneRequirementLabel(id: MilestoneId): string {
+function getMilestoneRequirementLabel(id: MilestoneId, starter = false): string {
   const m = MILESTONES.find((item) => item.id === id);
-  return m ? `${m.name} (${m.population.toLocaleString()})` : id;
+  if (!m) return id;
+  const pop = starter && id === 'village' ? GUIDED_FIRST_MILESTONE_POP : m.population;
+  return `${m.name} (${pop.toLocaleString()})`;
 }
 
 function getMilestoneBannerFileId(id: MilestoneId): string {
@@ -1053,6 +1065,8 @@ export function CityUI(props: CityUIProps) {
     nightFactor,
     mode,
     sandbox,
+    starter,
+    tutorialState,
     negativeMonths,
     demand,
     metrics,
@@ -1131,6 +1145,7 @@ export function CityUI(props: CityUIProps) {
     onToggleFacilityEnabled,
     onBulldozeInspected,
     onClearInspected,
+    onShowNotice,
     onPlayUiSound,
   } = props;
 
@@ -1148,10 +1163,12 @@ export function CityUI(props: CityUIProps) {
   const [newMapOpen, setNewMapOpen] = useState(false);
   const [hoveredFacility, setHoveredFacility] = useState<FacilityDef | null>(null);
 
+  const [titleStartMode, setTitleStartMode] = useState<StartMode>('guided');
   const [titleMode, setTitleMode] = useState<GameMode>(mode);
   const [titleSandbox, setTitleSandbox] = useState<boolean>(sandbox);
   const [titleSeed, setTitleSeed] = useState<string>(() => (hasSavedCity ? generateRandomSeed() : seed));
   const [seedInput, setSeedInput] = useState(seed);
+  const [newMapStartMode, setNewMapStartMode] = useState<StartMode>('guided');
   const [newMapMode, setNewMapMode] = useState<GameMode>(mode);
   const [newMapSandbox, setNewMapSandbox] = useState<boolean>(sandbox);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -1228,6 +1245,7 @@ export function CityUI(props: CityUIProps) {
   const handleOpenNewMap = () => {
     playTick();
     setSeedInput(seed);
+    setNewMapStartMode(tutorialState.startMode === 'guided' ? 'guided' : 'free');
     setNewMapMode(mode);
     setNewMapSandbox(sandbox);
     setNewMapOpen(true);
@@ -1237,7 +1255,7 @@ export function CityUI(props: CityUIProps) {
     e.preventDefault();
     playTick();
     const cleaned = seedInput.trim() || generateRandomSeed();
-    onNewMap(cleaned, newMapMode, newMapSandbox);
+    onNewMap(cleaned, newMapMode, newMapSandbox, newMapStartMode);
     setNewMapOpen(false);
   };
 
@@ -1423,7 +1441,7 @@ export function CityUI(props: CityUIProps) {
             transition={{ duration: 0.24, ease: 'easeOut' }}
             className="pointer-events-auto w-full max-w-[392px] rounded-[12px] bg-panel-base/95 border border-white/[0.10] shadow-[0_20px_56px_rgba(10,16,26,0.72)] overflow-hidden max-h-[88dvh] overflow-y-auto"
           >
-            <div className="p-5 sm:p-6 space-y-5">
+            <div className="p-5 space-y-4">
               {/* Brand lockup with custom SVG skyline & river bridge emblem */}
               <div className="flex items-center gap-3.5">
                 <svg
@@ -1442,7 +1460,7 @@ export function CityUI(props: CityUIProps) {
                   <h1 className="text-[26px] font-semibold tracking-tight text-text-title leading-tight">
                     {GAME_NAME}
                   </h1>
-                  <p className="text-[12px] text-text-muted mt-0.5 truncate">
+                  <p className="text-[12px] text-text-body mt-0.5 truncate">
                     Living valley · Bridges · Skyline · Traffic
                   </p>
                 </div>
@@ -1450,7 +1468,7 @@ export function CityUI(props: CityUIProps) {
 
               {/* Resume Saved City CTA when a player save exists */}
               {hasSavedCity && savedCityMeta && (
-                <div className="space-y-2 pb-4 border-b border-white/[0.08]">
+                <div className="space-y-2 pb-3.5 border-b border-white/[0.08]">
                   <button
                     type="button"
                     data-start="true"
@@ -1472,7 +1490,62 @@ export function CityUI(props: CityUIProps) {
               )}
 
               {/* New City Configuration */}
-              <div className="space-y-3.5 text-left">
+              <div className="space-y-3 text-left">
+                <div>
+                  <span className="block text-[12px] font-medium text-text-body mb-1.5">
+                    {STRINGS.startFlow.sectionLabel}
+                  </span>
+                  <div className="space-y-1.5">
+                    <button
+                      type="button"
+                      data-testid="start-mode-guided"
+                      onClick={() => {
+                        playTick();
+                        setTitleStartMode('guided');
+                      }}
+                      aria-pressed={titleStartMode === 'guided'}
+                      className={`w-full min-h-[48px] rounded-[6px] border px-3 py-2 text-left transition cursor-pointer ${
+                        titleStartMode === 'guided'
+                          ? 'border-selection bg-selection/15 text-text-title'
+                          : 'border-white/[0.08] bg-panel-nested text-text-body hover:bg-white/[0.06]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[14px] font-semibold text-text-title whitespace-nowrap">
+                          {STRINGS.startFlow.guidedTitle}
+                        </span>
+                        <span className="text-[12px] font-medium text-selection whitespace-nowrap">
+                          {STRINGS.startFlow.guidedBadge}
+                        </span>
+                      </div>
+                      <div className="text-[12px] text-text-body mt-0.5 leading-snug">
+                        {STRINGS.startFlow.guidedSubtitle}
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="start-mode-free"
+                      onClick={() => {
+                        playTick();
+                        setTitleStartMode('free');
+                      }}
+                      aria-pressed={titleStartMode === 'free'}
+                      className={`w-full min-h-[48px] rounded-[6px] border px-3 py-2 text-left transition cursor-pointer ${
+                        titleStartMode === 'free'
+                          ? 'border-selection bg-selection/15 text-text-title'
+                          : 'border-white/[0.08] bg-panel-nested text-text-body hover:bg-white/[0.06]'
+                      }`}
+                    >
+                      <div className="text-[14px] font-semibold text-text-title whitespace-nowrap">
+                        {STRINGS.startFlow.freeTitle}
+                      </div>
+                      <div className="text-[12px] text-text-body mt-0.5 leading-snug">
+                        {STRINGS.startFlow.freeSubtitle}
+                      </div>
+                    </button>
+                  </div>
+                </div>
+
                 <div>
                   <label htmlFor="title-seed-input" className="block text-[12px] font-medium text-text-body mb-1.5">
                     Valley Seed
@@ -1485,7 +1558,7 @@ export function CityUI(props: CityUIProps) {
                       onChange={(e) => setTitleSeed(e.target.value)}
                       placeholder="cedar-101"
                       maxLength={40}
-                      className="flex-1 min-w-0 h-10 rounded-[6px] border border-white/[0.10] bg-panel-nested px-3 text-[13px] text-text-title placeholder:text-text-muted focus:outline-none focus:border-selection"
+                      className="flex-1 min-w-0 h-11 rounded-[6px] border border-white/[0.10] bg-panel-nested px-3 text-[13px] text-text-title placeholder:text-text-muted focus:outline-none focus:border-selection"
                     />
                     <button
                       type="button"
@@ -1495,7 +1568,7 @@ export function CityUI(props: CityUIProps) {
                       }}
                       title="Random valley seed"
                       aria-label="Random valley seed"
-                      className="w-10 h-10 shrink-0 rounded-[6px] border border-white/[0.10] bg-panel-nested text-text-body hover:bg-white/[0.08] flex items-center justify-center transition cursor-pointer"
+                      className="w-11 h-11 shrink-0 rounded-[6px] border border-white/[0.10] bg-panel-nested text-text-body hover:bg-white/[0.08] flex items-center justify-center transition cursor-pointer"
                     >
                       <DiceIcon className="w-4 h-4" />
                     </button>
@@ -1512,14 +1585,14 @@ export function CityUI(props: CityUIProps) {
                         setTitleMode('relaxed');
                       }}
                       aria-pressed={titleMode === 'relaxed'}
-                      className={`min-h-[50px] rounded-[6px] border px-3 py-2 text-left transition cursor-pointer ${
+                      className={`min-h-[46px] rounded-[6px] border px-3 py-2 text-left transition cursor-pointer ${
                         titleMode === 'relaxed'
                           ? 'border-selection bg-selection/15 text-text-title'
                           : 'border-white/[0.08] bg-panel-nested text-text-body hover:bg-white/[0.06]'
                       }`}
                     >
                       <div className="text-[13px] font-semibold whitespace-nowrap">Relaxed</div>
-                      <div className="text-[11px] text-text-muted">Debt allowed</div>
+                      <div className="text-[11px] text-text-body">Debt allowed</div>
                     </button>
                     <button
                       type="button"
@@ -1528,14 +1601,14 @@ export function CityUI(props: CityUIProps) {
                         setTitleMode('classic');
                       }}
                       aria-pressed={titleMode === 'classic'}
-                      className={`min-h-[50px] rounded-[6px] border px-3 py-2 text-left transition cursor-pointer ${
+                      className={`min-h-[46px] rounded-[6px] border px-3 py-2 text-left transition cursor-pointer ${
                         titleMode === 'classic'
                           ? 'border-selection bg-selection/15 text-text-title'
                           : 'border-white/[0.08] bg-panel-nested text-text-body hover:bg-white/[0.06]'
                       }`}
                     >
                       <div className="text-[13px] font-semibold whitespace-nowrap">Classic</div>
-                      <div className="text-[11px] text-text-muted">Strict budget</div>
+                      <div className="text-[11px] text-text-body">Strict budget</div>
                     </button>
                   </div>
                 </div>
@@ -1543,7 +1616,7 @@ export function CityUI(props: CityUIProps) {
                 <label className="flex items-center justify-between min-h-[44px] rounded-[6px] border border-white/[0.08] bg-panel-nested px-3 py-2 cursor-pointer hover:bg-white/[0.06] transition">
                   <div>
                     <div className="text-[13px] font-semibold text-text-title">Sandbox Mode</div>
-                    <div className="text-[11px] text-text-muted">Unlimited municipal treasury</div>
+                    <div className="text-[11px] text-text-body">Unlimited municipal treasury</div>
                   </div>
                   <input
                     type="checkbox"
@@ -1559,11 +1632,12 @@ export function CityUI(props: CityUIProps) {
 
               <button
                 type="button"
+                data-testid="start-city-btn"
                 data-start={hasSavedCity ? undefined : 'true'}
                 onClick={() => {
                   playTick();
                   const cleanSeed = titleSeed.trim() || generateRandomSeed();
-                  onStart(cleanSeed, titleMode, titleSandbox);
+                  onStart(cleanSeed, titleMode, titleSandbox, titleStartMode);
                 }}
                 className={`w-full min-h-[46px] rounded-[8px] px-5 py-2.5 text-[14px] font-semibold transition cursor-pointer whitespace-nowrap ${
                   hasSavedCity
@@ -1736,12 +1810,20 @@ export function CityUI(props: CityUIProps) {
               {devStats && (
                 <div
                   data-testid="dev-overlay"
-                  className="max-w-[260px] rounded-[8px] bg-panel-base/95 border border-white/[0.08] px-2.5 py-2 text-[10px] font-mono text-selection space-y-0.5 shadow-[0_8px_24px_rgba(10,16,26,0.42)]"
+                  className="max-w-[300px] rounded-[8px] bg-panel-base/95 border border-white/[0.08] px-2.5 py-2 text-[10px] font-mono text-selection space-y-0.5 shadow-[0_8px_24px_rgba(10,16,26,0.42)]"
                 >
                   <div>FPS {devStats.fps} ({devStats.frameMs}ms) · {devStats.qualityLabel}</div>
                   <div>Draws {devStats.drawCalls} · Tris {devStats.triangles.toLocaleString()}</div>
                   <div>Veh {devStats.activeVehicles} · Ship {trafficStats.activeShips} · Ped {devStats.activePedestrians}</div>
                   <div>Tex {devStats.textureCount} ({devStats.textureMb}MB) · Geo {devStats.memGeometries} · B {buildingCount} R {roadCount} Z {zonedCount}</div>
+                  {devStats.simulatedCitizens !== undefined && (
+                    <div>Cit {devStats.simulatedCitizens} sim / {devStats.aggregatedCitizens ?? 0} agg</div>
+                  )}
+                  {devStats.tickProfiler && (
+                    <div>
+                      Tick {devStats.tickProfiler.totalTickMs.toFixed(2)}ms (F {devStats.tickProfiler.fieldsMs.toFixed(2)} · T {devStats.tickProfiler.trafficMoveMs.toFixed(2)} · R {devStats.tickProfiler.routingMs.toFixed(2)} · E {devStats.tickProfiler.entitiesMs.toFixed(2)})
+                    </div>
+                  )}
                 </div>
               )}
             </aside>
@@ -1760,6 +1842,7 @@ export function CityUI(props: CityUIProps) {
                     <button
                       key={item.id}
                       type="button"
+                      data-testid={`overlay-btn-${item.id}`}
                       aria-pressed={active}
                       onClick={() => {
                         playTick();
@@ -1782,10 +1865,10 @@ export function CityUI(props: CityUIProps) {
 
           {/* TOP CENTER: Exit info view pill (when Info View active) OR Milestone/Notice Banner */}
           <div
-            className={`absolute top-4 z-20 flex flex-col items-center gap-2 pointer-events-none ${
+            className={`absolute z-20 flex flex-col items-center gap-2 pointer-events-none ${
               infoViewActive
-                ? 'left-[236px] xl:left-[38%] xl:-translate-x-1/2'
-                : 'left-1/2 -translate-x-1/2 md:top-16 xl:top-4 xl:left-[38%]'
+                ? 'top-4 left-[236px] xl:left-[38%] xl:-translate-x-1/2'
+                : 'top-[68px] left-1/2 -translate-x-1/2 max-w-[min(92vw,480px)]'
             }`}
           >
             {infoViewActive && (
@@ -1847,7 +1930,9 @@ export function CityUI(props: CityUIProps) {
                   initial={{ opacity: 0, y: -6 }}
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: -6 }}
-                  className="rounded-[6px] bg-panel-base/95 border border-white/[0.08] px-3.5 py-1.5 text-[12px] font-medium text-text-title shadow-[0_8px_24px_rgba(10,16,26,0.45)]"
+                  role="status"
+                  data-testid="hud-notice"
+                  className="rounded-[6px] bg-panel-base/95 border border-white/[0.08] px-3.5 py-1.5 text-[12px] font-medium text-text-title text-center shadow-[0_8px_24px_rgba(10,16,26,0.45)]"
                 >
                   {noticeMessage}
                 </motion.div>
@@ -1913,6 +1998,7 @@ export function CityUI(props: CityUIProps) {
                     <button
                       key={btn.speed}
                       type="button"
+                      data-testid={`speed-btn-${btn.speed}`}
                       aria-label={btn.label}
                       aria-pressed={active}
                       onClick={() => {
@@ -2370,7 +2456,7 @@ export function CityUI(props: CityUIProps) {
                                   onSelectRoadMode(opt.id);
                                 }}
                                 aria-pressed={active}
-                                title={unlocked ? `${opt.specLeft} · ${opt.specRight}` : `Unlocks at ${getMilestoneRequirementLabel(opt.milestone)}`}
+                                title={unlocked ? `${opt.specLeft} · ${opt.specRight}` : `Unlocks at ${getMilestoneRequirementLabel(opt.milestone, starter)}`}
                                 className={`p-2.5 rounded-[6px] bg-panel-nested border text-left flex flex-col gap-2 cursor-pointer transition ${
                                   !unlocked
                                     ? 'border-white/[0.06] opacity-65 hover:opacity-85'
@@ -2387,7 +2473,7 @@ export function CityUI(props: CityUIProps) {
                                 </div>
                                 <RoadCrossSectionSvg mode={opt.id} />
                                 <div className={`flex items-center justify-between gap-1 text-[10.5px] ${active ? 'text-text-body' : 'text-text-muted'}`}>
-                                  <span className="truncate">{unlocked ? opt.specLeft : `Req: ${getMilestoneRequirementLabel(opt.milestone)}`}</span>
+                                  <span className="truncate">{unlocked ? opt.specLeft : `Req: ${getMilestoneRequirementLabel(opt.milestone, starter)}`}</span>
                                   <span className="font-semibold tabular-nums shrink-0">{opt.specRight}</span>
                                 </div>
                               </button>
@@ -2490,6 +2576,7 @@ export function CityUI(props: CityUIProps) {
                             return (
                               <div
                                 key={item.fam}
+                                data-testid={`zone-fam-${item.fam}`}
                                 className={`p-3 rounded-[6px] bg-panel-nested border flex flex-col gap-2 ${
                                   selected
                                     ? 'border-selection shadow-[0_0_12px_rgba(79,157,255,0.3)]'
@@ -2505,6 +2592,7 @@ export function CityUI(props: CityUIProps) {
                                 <div className="grid grid-cols-2 gap-1.5">
                                   <button
                                     type="button"
+                                    data-testid={`zone-${item.fam}-low`}
                                     aria-pressed={selected && zoneDensity === 'low'}
                                     onClick={() => {
                                       playTick();
@@ -2520,8 +2608,9 @@ export function CityUI(props: CityUIProps) {
                                   </button>
                                   <button
                                     type="button"
+                                    data-testid={`zone-${item.fam}-high`}
                                     aria-pressed={selected && zoneDensity === 'high'}
-                                    title={highDensityUnlocked ? `High density ${item.label}` : 'Unlocks at Village (500 pop)'}
+                                    title={highDensityUnlocked ? `High density ${item.label}` : `Unlocks at ${getMilestoneRequirementLabel('village', starter)}`}
                                     onClick={() => {
                                       playTick();
                                       handleZoneFamilyDensity(item.fam, 'high');
@@ -2534,7 +2623,7 @@ export function CityUI(props: CityUIProps) {
                                           : 'bg-panel-base/70 border-white/[0.08] text-text-body hover:text-text-title'
                                     }`}
                                   >
-                                    {highDensityUnlocked ? 'High' : 'High (500)'}
+                                    {highDensityUnlocked ? 'High' : `High (${starter ? GUIDED_FIRST_MILESTONE_POP : 500})`}
                                   </button>
                                 </div>
                               </div>
@@ -2601,65 +2690,81 @@ export function CityUI(props: CityUIProps) {
                                         <span className={`text-[12px] font-semibold tabular-nums ${active ? 'text-on-selection-tint' : 'text-text-title'}`}>
                                           ${def.cost.toLocaleString()}
                                         </span>
-                                        <span className={`text-[11px] tabular-nums truncate ${active ? 'text-text-body' : 'text-text-muted'}`}>
-                                          {unlocked
-                                            ? `$${def.upkeep}/mo · ${def.serviceRadius > 0 ? `${def.serviceRadius} cells` : def.powerOutput > 0 ? `${def.powerOutput} MW` : `${def.waterOutput} kL`}`
-                                            : `Req: ${getMilestoneRequirementLabel(def.milestone)}`}
-                                        </span>
-                                      </div>
-                                    </button>
-                                  );
-                                })}
-                              </div>
-                            </>
-                          );
-                        })()}
-                      </>
-                    )}
-                  </motion.section>
-                )}
-              </AnimatePresence>
+                                          <span className={`text-[11px] tabular-nums truncate ${active ? 'text-text-body' : 'text-text-muted'}`}>
+                                            {unlocked
+                                              ? `$${def.upkeep}/mo · ${def.serviceRadius > 0 ? `${def.serviceRadius} cells` : def.powerOutput > 0 ? `${def.powerOutput} MW` : `${def.waterOutput} kL`}`
+                                              : `Req: ${getMilestoneRequirementLabel(def.milestone, starter)}`}
+                                          </span>
+                                        </div>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </>
+                            );
+                          })()}
+                        </>
+                      )}
+                    </motion.section>
+                  )}
+                </AnimatePresence>
 
-              {/* Compact Quick Pad Build Dock */}
-              <nav
-                aria-label="Build categories"
-                className="pointer-events-auto absolute bottom-3 left-1/2 -translate-x-1/2 z-20 max-w-[calc(100vw-310px)]"
-              >
-                <div className="p-1.5 rounded-[8px] bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] flex items-center gap-0.5 overflow-x-auto no-scrollbar">
-                  {TOOLBAR_CATEGORIES.map((cat) => {
-                    const active = category === cat.id;
-                    return (
-                      <button
-                        key={cat.id}
-                        type="button"
-                        aria-pressed={active}
-                        onClick={() => {
-                          playTick();
-                          if (cat.id === 'select') {
-                            onSelectCategory('select');
-                            setDrawerOpen(false);
-                          } else if (category === cat.id) {
-                            setDrawerOpen((o) => !o);
-                          } else {
-                            onSelectCategory(cat.id);
-                            setDrawerOpen(true);
-                          }
-                        }}
-                        className={`w-[50px] shrink-0 py-1 rounded-[6px] border flex flex-col items-center gap-0.5 cursor-pointer transition ${
-                          active
-                            ? 'bg-selection/20 border-selection shadow-[0_0_10px_rgba(79,157,255,0.35)] text-text-title'
-                            : 'border-transparent hover:bg-white/[0.06] text-text-body'
-                        }`}
-                      >
-                        <DockCategorySvg category={cat.id} className="w-5 h-5" />
-                        <span className={`text-[10px] font-medium leading-none ${active ? 'text-text-title' : 'text-text-body'}`}>
-                          {cat.label}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </nav>
+                {/* Compact Quick Pad Build Dock */}
+                <nav
+                  aria-label="Build categories"
+                  className="pointer-events-none absolute bottom-3 left-[126px] right-[266px] z-20 flex justify-center xl:left-1/2 xl:right-auto xl:-translate-x-1/2 xl:max-w-[calc(100vw-540px)]"
+                >
+                  <div className="pointer-events-auto max-w-full p-1.5 rounded-[8px] bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] flex items-center gap-0.5 overflow-x-auto no-scrollbar">
+                    {TOOLBAR_CATEGORIES.map((cat) => {
+                      const active = category === cat.id;
+                      const unlock = getDockCategoryUnlockState(cat.id, {
+                        tutorialState,
+                        population,
+                        unlockedMilestones,
+                      });
+                      const unlocked = unlock.unlocked;
+                      return (
+                        <button
+                          key={cat.id}
+                          type="button"
+                          data-testid={`dock-cat-${cat.id}`}
+                          data-locked={!unlocked ? 'true' : undefined}
+                          aria-pressed={active}
+                          aria-disabled={!unlocked}
+                          title={!unlocked && unlock.reason ? `${STRINGS.unlocks.lockedTooltipPrefix}${unlock.reason}` : cat.label}
+                          onClick={() => {
+                            playTick();
+                            if (!unlocked) {
+                              if (unlock.reason) onShowNotice?.(unlock.reason);
+                              return;
+                            }
+                            if (cat.id === 'select') {
+                              onSelectCategory('select');
+                              setDrawerOpen(false);
+                            } else if (category === cat.id) {
+                              setDrawerOpen((o) => !o);
+                            } else {
+                              onSelectCategory(cat.id);
+                              setDrawerOpen(true);
+                            }
+                          }}
+                          className={`relative w-[50px] min-h-[44px] shrink-0 py-1.5 rounded-[6px] border flex flex-col items-center justify-center gap-0.5 transition ${
+                            !unlocked
+                              ? 'border-transparent opacity-40 text-text-muted cursor-not-allowed'
+                              : active
+                                ? 'bg-selection/20 border-selection shadow-[0_0_10px_rgba(79,157,255,0.35)] text-text-title cursor-pointer'
+                                : 'border-transparent hover:bg-white/[0.06] text-text-body cursor-pointer'
+                          }`}
+                        >
+                          <DockCategorySvg category={cat.id} className="w-5 h-5" />
+                          <span className={`text-[10px] font-medium leading-none ${active ? 'text-text-title' : 'text-text-body'}`}>
+                            {cat.label}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </nav>
             </>
           )}
 
@@ -2729,14 +2834,14 @@ export function CityUI(props: CityUIProps) {
         <div className="md:hidden">
           {/* Compact Top Bar + Thin Horizontal R/C/I Bars */}
           <header className="pointer-events-auto absolute top-0 inset-x-0 z-20 px-3 pt-[max(10px,env(safe-area-inset-top))] flex flex-col gap-1">
-            <div className="h-10 px-2.5 rounded-[8px] bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] flex items-center justify-between gap-2">
+            <div className="min-h-[48px] px-2.5 rounded-[8px] bg-panel-base/90 border border-white/[0.08] shadow-[0_8px_24px_rgba(10,16,26,0.42)] flex items-center justify-between gap-1.5">
               <button
                 type="button"
                 onClick={() => {
                   playTick();
                   setEconomyOpen(true);
                 }}
-                className="text-[12px] font-semibold text-text-title tabular-nums cursor-pointer"
+                className="min-h-[44px] px-1 text-[12px] font-semibold text-text-title tabular-nums cursor-pointer whitespace-nowrap"
               >
                 {sandbox ? 'Sandbox ∞' : `$${treasury.toLocaleString()}`}
               </button>
@@ -2746,7 +2851,7 @@ export function CityUI(props: CityUIProps) {
                   playTick();
                   setStatsOpen(true);
                 }}
-                className="flex items-center gap-1 text-[12px] font-semibold text-text-title tabular-nums cursor-pointer"
+                className="min-h-[44px] px-1 flex items-center gap-1 text-[12px] font-semibold text-text-title tabular-nums cursor-pointer whitespace-nowrap"
               >
                 <svg className="w-3.5 h-3.5 text-text-body" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                   <circle cx="12" cy="8" r="3" />
@@ -2760,7 +2865,7 @@ export function CityUI(props: CityUIProps) {
                   playTick();
                   setStatsOpen(true);
                 }}
-                className="flex items-center gap-1 text-[12px] font-semibold text-text-title tabular-nums cursor-pointer"
+                className="min-h-[44px] px-1 flex items-center gap-1 text-[12px] font-semibold text-text-title tabular-nums cursor-pointer whitespace-nowrap"
               >
                 <HappinessFaceIcon score={metrics.happiness} className="w-3.5 h-3.5" />
                 <span>{metrics.happiness}%</span>
@@ -2768,9 +2873,10 @@ export function CityUI(props: CityUIProps) {
               <div className="flex items-center gap-1">
                 <button
                   type="button"
+                  data-testid="mobile-speed-btn"
                   onClick={cycleSpeedMobile}
                   aria-label={`Playback speed ${simSpeed === 0 ? 'Paused' : `${simSpeed}x`}`}
-                  className="px-2 py-0.5 rounded-[4px] bg-selection/20 border border-selection text-text-title flex items-center gap-1 cursor-pointer"
+                  className="min-h-[44px] px-2.5 rounded-[4px] bg-selection/20 border border-selection text-text-title flex items-center gap-1 cursor-pointer whitespace-nowrap"
                 >
                   <span className="text-[11px] font-medium tabular-nums">
                     {simSpeed === 0 ? 'Pause' : `${simSpeed}x`}
@@ -2783,7 +2889,7 @@ export function CityUI(props: CityUIProps) {
                     setHudMinimized((m) => !m);
                   }}
                   aria-label={hudMinimized ? 'Expand HUD' : 'Minimize HUD'}
-                  className={`w-7 h-7 rounded-[4px] inline-flex items-center justify-center cursor-pointer ${
+                  className={`w-11 h-11 rounded-[4px] inline-flex items-center justify-center cursor-pointer ${
                     hudMinimized ? 'bg-selection/20 text-selection border border-selection' : 'bg-panel-nested text-text-body'
                   }`}
                 >
@@ -2796,7 +2902,7 @@ export function CityUI(props: CityUIProps) {
                     setSettingsOpen(true);
                   }}
                   aria-label="Settings"
-                  className="w-7 h-7 rounded-[4px] bg-panel-nested text-text-body inline-flex items-center justify-center cursor-pointer"
+                  className="w-11 h-11 rounded-[4px] bg-panel-nested text-text-body inline-flex items-center justify-center cursor-pointer"
                 >
                   <SettingsIcon className="w-3.5 h-3.5" />
                 </button>
@@ -2927,6 +3033,7 @@ export function CityUI(props: CityUIProps) {
                     <button
                       key={item.id}
                       type="button"
+                      data-testid={`overlay-btn-${item.id}`}
                       onClick={() => {
                         playTick();
                         onSelectOverlayMode(item.id);
@@ -3162,13 +3269,27 @@ export function CityUI(props: CityUIProps) {
                 >
                   {TOOLBAR_CATEGORIES.map((cat) => {
                     const active = category === cat.id;
+                    const unlock = getDockCategoryUnlockState(cat.id, {
+                      tutorialState,
+                      population,
+                      unlockedMilestones,
+                    });
+                    const unlocked = unlock.unlocked;
                     return (
                       <button
                         key={cat.id}
                         type="button"
+                        data-testid={`dock-cat-${cat.id}`}
+                        data-locked={!unlocked ? 'true' : undefined}
                         aria-pressed={active}
+                        aria-disabled={!unlocked}
+                        title={!unlocked && unlock.reason ? `${STRINGS.unlocks.lockedTooltipPrefix}${unlock.reason}` : cat.label}
                         onClick={() => {
                           playTick();
+                          if (!unlocked) {
+                            if (unlock.reason) onShowNotice?.(unlock.reason);
+                            return;
+                          }
                           if (cat.id === 'select') {
                             onSelectCategory('select');
                             setDrawerOpen(false);
@@ -3179,10 +3300,12 @@ export function CityUI(props: CityUIProps) {
                             setDrawerOpen(true);
                           }
                         }}
-                        className={`flex-shrink-0 w-12 py-1 rounded-[6px] flex flex-col items-center gap-0.5 cursor-pointer ${
-                          active
-                            ? 'bg-selection/20 border border-selection text-text-title'
-                            : 'border border-transparent text-text-body'
+                        className={`flex-shrink-0 w-12 min-h-[44px] py-1.5 rounded-[6px] flex flex-col items-center justify-center gap-0.5 ${
+                          !unlocked
+                            ? 'border border-transparent opacity-40 text-text-muted cursor-not-allowed'
+                            : active
+                              ? 'bg-selection/20 border border-selection text-text-title cursor-pointer'
+                              : 'border border-transparent text-text-body cursor-pointer'
                         }`}
                       >
                         <DockCategorySvg category={cat.id} className="w-5 h-5" />
@@ -3601,7 +3724,9 @@ export function CityUI(props: CityUIProps) {
                     </h2>
                     <p className="text-[11px] text-text-muted">
                       Tier: <span className="text-selection font-semibold">{currentMilestone.name}</span>
-                      {nextMilestone ? ` · Next: ${nextMilestone.name} (${nextMilestone.population.toLocaleString()})` : ' · Max Tier'}
+                      {nextMilestone
+                        ? ` · Next: ${nextMilestone.name} (${(starter && nextMilestone.id === 'village' ? GUIDED_FIRST_MILESTONE_POP : nextMilestone.population).toLocaleString()})`
+                        : ' · Max Tier'}
                     </p>
                   </div>
                   <button
@@ -3643,6 +3768,7 @@ export function CityUI(props: CityUIProps) {
                   <div className="space-y-1.5">
                     {MILESTONES.map((m) => {
                       const done = unlockedMilestones.includes(m.id);
+                      const popReq = starter && m.id === 'village' ? GUIDED_FIRST_MILESTONE_POP : m.population;
                       return (
                         <div
                           key={m.id}
@@ -3652,7 +3778,7 @@ export function CityUI(props: CityUIProps) {
                         >
                           <div className="flex justify-between font-semibold">
                             <span>{done ? '✓ ' : ''}{m.name}</span>
-                            <span className="tabular-nums">{m.population.toLocaleString()} pop</span>
+                            <span className="tabular-nums">{popReq.toLocaleString()} pop</span>
                           </div>
                           <div className="text-[11px] text-text-muted mt-0.5">{m.unlockSummary}</div>
                         </div>
@@ -3714,6 +3840,47 @@ export function CityUI(props: CityUIProps) {
                         className="w-10 h-10 rounded-[6px] border border-white/[0.08] bg-panel-nested flex items-center justify-center text-text-title hover:bg-white/10 cursor-pointer"
                       >
                         <DiceIcon className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+                  <div>
+                    <span className="block text-[12px] font-medium text-text-body mb-1">
+                      {STRINGS.startFlow.sectionLabel}
+                    </span>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        data-testid="new-map-start-guided"
+                        onClick={() => {
+                          playTick();
+                          setNewMapStartMode('guided');
+                        }}
+                        aria-pressed={newMapStartMode === 'guided'}
+                        className={`min-h-[44px] rounded-[6px] border px-3 py-2 text-left cursor-pointer ${
+                          newMapStartMode === 'guided'
+                            ? 'border-selection bg-selection/15 text-text-title'
+                            : 'border-white/[0.08] bg-panel-nested text-text-body'
+                        }`}
+                      >
+                        <div className="text-[12px] font-semibold">{STRINGS.startFlow.guidedTitle}</div>
+                        <div className="text-[10.5px] text-text-body">Starter valley</div>
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="new-map-start-free"
+                        onClick={() => {
+                          playTick();
+                          setNewMapStartMode('free');
+                        }}
+                        aria-pressed={newMapStartMode === 'free'}
+                        className={`min-h-[44px] rounded-[6px] border px-3 py-2 text-left cursor-pointer ${
+                          newMapStartMode === 'free'
+                            ? 'border-selection bg-selection/15 text-text-title'
+                            : 'border-white/[0.08] bg-panel-nested text-text-body'
+                        }`}
+                      >
+                        <div className="text-[12px] font-semibold">{STRINGS.startFlow.freeTitle}</div>
+                        <div className="text-[10.5px] text-text-body">All tools open</div>
                       </button>
                     </div>
                   </div>

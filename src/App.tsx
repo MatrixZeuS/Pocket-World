@@ -17,6 +17,7 @@ import { OverlayMode } from './game/overlays';
 import { RoadPathMode, RoadToolMode } from './game/roads';
 import { loadCitySaveFromStorage } from './game/save';
 import { SimSpeed, createEmptyMetrics, formatSimDate } from './game/sim';
+import { StartMode } from './game/unlocks';
 import { ZonePaintMode, ZoneType } from './game/zones';
 
 const INITIAL_CATEGORY_COVERAGE: Record<FacilityUiCategory, string> = {
@@ -138,6 +139,8 @@ export default function App() {
     nightFactor: 0,
     mode: initialSave.current.sim.mode,
     sandbox: initialSave.current.sim.sandbox,
+    starter: initialSave.current.sim.starter,
+    tutorialState: initialSave.current.tutorialState,
     negativeMonths: initialSave.current.sim.negativeMonths,
     demand: { ...INITIAL_DEMAND },
     metrics: createEmptyMetrics(),
@@ -299,9 +302,15 @@ export default function App() {
   }, []);
 
   const handleStart = useCallback(
-    (chosenSeed: string, chosenMode: GameMode, chosenSandbox: boolean) => {
+    (
+      chosenSeed: string,
+      chosenMode: GameMode,
+      chosenSandbox: boolean,
+      chosenStartMode: StartMode = 'guided'
+    ) => {
+      setCategory('select');
       engineRef.current?.audio.unlockAndStart();
-      engineRef.current?.startNewCityFromTitle(chosenSeed, chosenMode, chosenSandbox);
+      engineRef.current?.startNewCityFromTitle(chosenSeed, chosenMode, chosenSandbox, chosenStartMode);
       if (document.activeElement instanceof HTMLElement) {
         document.activeElement.blur();
       }
@@ -407,6 +416,8 @@ export default function App() {
         nightFactor={hud.nightFactor}
         mode={hud.mode}
         sandbox={hud.sandbox}
+        starter={hud.starter}
+        tutorialState={hud.tutorialState}
         negativeMonths={hud.negativeMonths}
         demand={hud.demand}
         metrics={hud.metrics}
@@ -471,7 +482,12 @@ export default function App() {
         onToggleDayNight={() => engineRef.current?.toggleDayNight()}
         onUndo={() => engineRef.current?.undo()}
         onRedo={() => engineRef.current?.redo()}
-        onNewMap={(seed, mode, sandbox) => engineRef.current?.newMap(seed, mode, sandbox)}
+        onNewMap={(seed, mode, sandbox, startMode = 'free') => {
+          if (startMode === 'guided') {
+            setCategory('select');
+          }
+          engineRef.current?.newMap(seed, mode, sandbox, startMode);
+        }}
         onSetModeAndSandbox={(mode, sandbox) => engineRef.current?.setModeAndSandbox(mode, sandbox)}
         onSetTaxRates={(rates) => engineRef.current?.setTaxRates(rates)}
         onSetServiceBudgetPct={(pct) => engineRef.current?.setServiceBudgetPct(pct)}
@@ -489,6 +505,7 @@ export default function App() {
         onToggleFacilityEnabled={(id) => engineRef.current?.toggleFacilityEnabled(id)}
         onBulldozeInspected={() => engineRef.current?.bulldozeInspectedCell()}
         onClearInspected={() => engineRef.current?.clearInspectedInfo()}
+        onShowNotice={(msg) => engineRef.current?.showNoticePublic(msg)}
         onPlayUiSound={() => engineRef.current?.audio.playUiTick()}
       />
 
